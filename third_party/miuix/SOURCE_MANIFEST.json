@@ -1,6 +1,6 @@
 {
-  "tag": "v0.9.5-rc01",
-  "commit": "542463a0863b393a3d6052237daae6c3da217e70",
+  "tag": "v0.9.5-rc02",
+  "commit": "e636bd6c07f14d588fe084f0c3a5b57eafe20230",
   "files": [
     {
       "path": "miuix-blur/src/androidMain/kotlin/top/yukonga/miuix/kmp/blur/internal/RenderEffectCompat.android.kt",
@@ -19,8 +19,8 @@
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/BackdropEffects.kt",
-      "sha256": "86c4885cd53cea6252bc8b453f791bd9d0e3eae935c6e78a4d8f1e25ccd082ee",
-      "upstreamSha256": "86c4885cd53cea6252bc8b453f791bd9d0e3eae935c6e78a4d8f1e25ccd082ee"
+      "sha256": "bd9a015ebc2b07ba56e016a18d689d8fca2193946e8e10481ba97e4db073b70c",
+      "upstreamSha256": "bd9a015ebc2b07ba56e016a18d689d8fca2193946e8e10481ba97e4db073b70c"
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/BlurDefaults.kt",
@@ -29,18 +29,18 @@
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/DrawBackdropModifier.kt",
-      "sha256": "61a1d58ccd3a506a05fadd8945b3059da5dec1219ec6f8d564a3de4214319543",
-      "upstreamSha256": "61a1d58ccd3a506a05fadd8945b3059da5dec1219ec6f8d564a3de4214319543"
+      "sha256": "63056092d9f1dd4157d0d4ff28eb59ffe9dc7812f34cd04ae365cceb085d2dc5",
+      "upstreamSha256": "63056092d9f1dd4157d0d4ff28eb59ffe9dc7812f34cd04ae365cceb085d2dc5"
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/LayerBackdrop.kt",
-      "sha256": "ad9161c1ee1123db5f83f0ad2d50d80c5b9f3ecfb5f4d5c3ddb09d529ff25a46",
-      "upstreamSha256": "ad9161c1ee1123db5f83f0ad2d50d80c5b9f3ecfb5f4d5c3ddb09d529ff25a46"
+      "sha256": "2783c16015213ec18e783d451745fbba402ecf22206cee1bc5a4574c04fdfc65",
+      "upstreamSha256": "2783c16015213ec18e783d451745fbba402ecf22206cee1bc5a4574c04fdfc65"
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/LayerBackdropModifier.kt",
-      "sha256": "5d32ec8ba11a5e8b817f483e63d42b7ec35d7923c48ef26cdc6792c786ea1427",
-      "upstreamSha256": "5d32ec8ba11a5e8b817f483e63d42b7ec35d7923c48ef26cdc6792c786ea1427"
+      "sha256": "5bb5872c77dd1514431a4ea9c27377287621e00ca4136239b9e014beafa949c7",
+      "upstreamSha256": "5bb5872c77dd1514431a4ea9c27377287621e00ca4136239b9e014beafa949c7"
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/ProgressiveBlur.kt",
@@ -54,8 +54,8 @@
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/internal/BlurEffect.kt",
-      "sha256": "24ac314e180ae0ff2180b0c61d49e52a4f4fff779485ab3d794fd972bb8d52f3",
-      "upstreamSha256": "24ac314e180ae0ff2180b0c61d49e52a4f4fff779485ab3d794fd972bb8d52f3"
+      "sha256": "26f42e272826e48b21fcafe8c00de48ca4b327a178b3dcafba41e69d405d5f51",
+      "upstreamSha256": "26f42e272826e48b21fcafe8c00de48ca4b327a178b3dcafba41e69d405d5f51"
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/internal/InverseLayerScope.kt",
@@ -74,8 +74,8 @@
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/internal/Shaders.kt",
-      "sha256": "756a9d9ca195c00ab9a3999585338b0e142c05eee57a29cfb6292ee2991c8944",
-      "upstreamSha256": "756a9d9ca195c00ab9a3999585338b0e142c05eee57a29cfb6292ee2991c8944"
+      "sha256": "b2cdda9ad74427454f8f63a11d629b5dc6ce2cbbf224517816956c9364688dbe",
+      "upstreamSha256": "b2cdda9ad74427454f8f63a11d629b5dc6ce2cbbf224517816956c9364688dbe"
     },
     {
       "path": "miuix-blur/src/commonMain/kotlin/top/yukonga/miuix/kmp/blur/internal/ShapeProvider.kt",
@@ -84,23 +84,23 @@
     },
     {
       "path": "miuix-core/src/androidMain/kotlin/top/yukonga/miuix/kmp/utils/Utils.android.kt",
-      "sha256": "965f26aeac2b8fa1dd1ef601edac457748032515ba85b48c994b70cc039d2094",
+      "sha256": "b1b86ced3d66c9b6de56efb9b5c47ae00537db8dc3e1c253adf94cd2249503a4",
       "upstreamSha256": "b1b86ced3d66c9b6de56efb9b5c47ae00537db8dc3e1c253adf94cd2249503a4"
     },
     {
       "path": "miuix-core/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/MiuixIcons.kt",
-      "sha256": "94c7934e86aecd984055e24cab24fb4b049b005188826414b47c0ea324a4fefd",
+      "sha256": "06ecbf9bba1742621ee40f11b217179ccc3fb44a163198181e29558a8c7f5fff",
       "upstreamSha256": "06ecbf9bba1742621ee40f11b217179ccc3fb44a163198181e29558a8c7f5fff"
     },
     {
       "path": "miuix-core/src/commonMain/kotlin/top/yukonga/miuix/kmp/utils/Utils.kt",
-      "sha256": "f752c33f50c1f46c8f6f05551826c35d1164cac5ae47a966bd6099c20acbca64",
+      "sha256": "56a6627869bf554819bb141a73aafd865019aed19e2759b6651f969388973d58",
       "upstreamSha256": "56a6627869bf554819bb141a73aafd865019aed19e2759b6651f969388973d58"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/Glass.kt",
-      "sha256": "106f40ac8d2613910f65e0fd0ec6fbf480742e0b9397daa7c7801ad2c2fd956d",
-      "upstreamSha256": "106f40ac8d2613910f65e0fd0ec6fbf480742e0b9397daa7c7801ad2c2fd956d"
+      "sha256": "5cd4790ff223711fc225c0b01a3b11150e3ed094f9c7f8b88dffad904433ee7d",
+      "upstreamSha256": "5cd4790ff223711fc225c0b01a3b11150e3ed094f9c7f8b88dffad904433ee7d"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassCard.kt",
@@ -124,8 +124,8 @@
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassDropdownPopup.kt",
-      "sha256": "2febd51115136dbde285c3c973364353ebfe4c38e1afbe50ee095afcad208579",
-      "upstreamSha256": "d2def14620ec8c0df444c57137a76af6e51fd550e026502d754cb63429099e49"
+      "sha256": "5ca3085ad21484d27f4eefcf38c2aff6cad8eaaa86656f159e1f1a4376c7b902",
+      "upstreamSha256": "5ca3085ad21484d27f4eefcf38c2aff6cad8eaaa86656f159e1f1a4376c7b902"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassDropdownPreference.kt",
@@ -169,13 +169,13 @@
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassPopup.kt",
-      "sha256": "9b94e12652a4894df85985a78ca53082b92309347e880bbbcda656a6527bc13f",
-      "upstreamSha256": "a2c8ba6cc2ba8437e02771646c28f5211ba6285756f455cca67d51dc3ae44323"
+      "sha256": "d9fd82beee7d2e5c2958030b678d46d15b59b59bff0e5dcad3cdb4c08a9585c4",
+      "upstreamSha256": "d9fd82beee7d2e5c2958030b678d46d15b59b59bff0e5dcad3cdb4c08a9585c4"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassPopupBackProgress.kt",
-      "sha256": "146c91e732c0bf7ca92984175f9570b6054da358bd6f6a37202aac52f5e39a3b",
-      "upstreamSha256": "146c91e732c0bf7ca92984175f9570b6054da358bd6f6a37202aac52f5e39a3b"
+      "sha256": "b00e32b81bad8eccbdd903918badd895af7e3487c725c050101ab369f366dcd5",
+      "upstreamSha256": "b00e32b81bad8eccbdd903918badd895af7e3487c725c050101ab369f366dcd5"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassPopupColumn.kt",
@@ -184,8 +184,8 @@
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassPopupSurface.kt",
-      "sha256": "7e169a40b480271bc65327a5f423a43651a3dfecf3e69f64cfc494dec5367731",
-      "upstreamSha256": "7e169a40b480271bc65327a5f423a43651a3dfecf3e69f64cfc494dec5367731"
+      "sha256": "4c1776a3b12f9884880b42808c5d9f58cc41e8f013222763a7715d26234c6e7e",
+      "upstreamSha256": "4c1776a3b12f9884880b42808c5d9f58cc41e8f013222763a7715d26234c6e7e"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassPress.kt",
@@ -204,17 +204,17 @@
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassTopAppBar.kt",
-      "sha256": "69a757a8894d82c8b8b4418a1d4f5bbf211e2853a30774cf9a462588e4cd38dc",
-      "upstreamSha256": "69a757a8894d82c8b8b4418a1d4f5bbf211e2853a30774cf9a462588e4cd38dc"
+      "sha256": "593659b13a8c19d41c7c966ee91123a7ecc72964fd901bd7a5fa2edb6b25862f",
+      "upstreamSha256": "593659b13a8c19d41c7c966ee91123a7ecc72964fd901bd7a5fa2edb6b25862f"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/GlassTransformPopup.kt",
-      "sha256": "21f532fe3ee034cd5d52553ce84550e159c43ed75d032fb8d8f6eb71ff9a7f07",
-      "upstreamSha256": "3a4b17de6c433d40d7666b2dccde57673f84a57e50ac26a13948124454bcabba"
+      "sha256": "7d6cc50eea5ed154a4f06df8b34a8ac0293018f2d42397845fe7d641221b65dd",
+      "upstreamSha256": "7d6cc50eea5ed154a4f06df8b34a8ac0293018f2d42397845fe7d641221b65dd"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/NavigationDragTarget.kt",
-      "sha256": "6a053a2202c4fbba06c1e20d26a6493fed7e5fca96a48ef4a02a65209213f659",
+      "sha256": "21f9cc5f4192ad838cabe4bd897ef979b459d721eef22e9311e607db4266b8bd",
       "upstreamSha256": "21f9cc5f4192ad838cabe4bd897ef979b459d721eef22e9311e607db4266b8bd"
     },
     {
@@ -224,12 +224,12 @@
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/internal/GlassShader.kt",
-      "sha256": "2c1e1ea8dd407a43637c6fc82d211b8e069675845861a65f62bd217fa45fc60a",
-      "upstreamSha256": "2c1e1ea8dd407a43637c6fc82d211b8e069675845861a65f62bd217fa45fc60a"
+      "sha256": "68d3c1b91c3cf58b4bfd6035ab9c7aed00ac7e9ef4bd7ebeef45ff56e087b36e",
+      "upstreamSha256": "68d3c1b91c3cf58b4bfd6035ab9c7aed00ac7e9ef4bd7ebeef45ff56e087b36e"
     },
     {
       "path": "miuix-glass/src/commonMain/kotlin/top/yukonga/miuix/kmp/glass/internal/GlassUniforms.kt",
-      "sha256": "482826c3d78564e6b0e2a19ca25b225d85d3af819c328581fb5ad80a3513a53d",
+      "sha256": "6de21d5d2b7f4775eca22bba62094f7d1ded27dbe6065971e64ceac1fb7a47f2",
       "upstreamSha256": "6de21d5d2b7f4775eca22bba62094f7d1ded27dbe6065971e64ceac1fb7a47f2"
     },
     {
@@ -239,112 +239,67 @@
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/ClockFill.kt",
-      "sha256": "241eadf64896394c6fd8eef7bfbda014577a16b15df483e22a2eb37e3700bf74",
+      "sha256": "766fd1ac2f0fc3b08e5f4a528cb5dc6bbf4efe290a6f54c29e6e3ad4f883027c",
       "upstreamSha256": "766fd1ac2f0fc3b08e5f4a528cb5dc6bbf4efe290a6f54c29e6e3ad4f883027c"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Close.kt",
-      "sha256": "3e00b9b587b0bd4ffbd79cab62484ef9dff656f02dea95973ade8ae27a983feb",
+      "sha256": "fb947ab34df531129dc1312b11c9788cd47818a0797895c0eac4900d729ae9e9",
       "upstreamSha256": "fb947ab34df531129dc1312b11c9788cd47818a0797895c0eac4900d729ae9e9"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Contacts.kt",
-      "sha256": "bf9899490bcec1e354e257c19786a232f5de81be6fbd9ef62ba8575b5ccb1c29",
+      "sha256": "0ea589908d9edf10905129a0890017ff551213b61f8fabb4be91dd1de90127b2",
       "upstreamSha256": "0ea589908d9edf10905129a0890017ff551213b61f8fabb4be91dd1de90127b2"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Delete.kt",
-      "sha256": "26b085509d5a05b01b85340f40d2ed1ef80dbd776131c5c8b607a157050c6edd",
+      "sha256": "2ffdb56e8f7f06799d1c7f3dfa42ec8939c6997555bd235b7328313573d30024",
       "upstreamSha256": "2ffdb56e8f7f06799d1c7f3dfa42ec8939c6997555bd235b7328313573d30024"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/HyperOSIconBuilder.kt",
-      "sha256": "23404b1cc21f12b2d294b07837176bb6a4236600ab0862a8bf53485e1b34b704",
+      "sha256": "b532cacb86d1e16ee4403721fa63a8d2c5a405bb6b561fb385523d92234a83f2",
       "upstreamSha256": "b532cacb86d1e16ee4403721fa63a8d2c5a405bb6b561fb385523d92234a83f2"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Info.kt",
-      "sha256": "9ba1bb37f8b7614b2d0256e380b57af95dfba2a8245e20f58567346483827ba0",
+      "sha256": "245728160976f542b22db6197fb9e62b7f67ebbc0e26f1a78cc2aa15d53de364",
       "upstreamSha256": "245728160976f542b22db6197fb9e62b7f67ebbc0e26f1a78cc2aa15d53de364"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Play.kt",
-      "sha256": "663a16be138b3910531ccc18d0e3929f3c69dc9e2d8692f698d646d6b49f80f8",
+      "sha256": "fc76c42ecefaa7e3721bcd2f086aa96b612da1d2f2c76e3a4c2515d9ab45eea3",
       "upstreamSha256": "fc76c42ecefaa7e3721bcd2f086aa96b612da1d2f2c76e3a4c2515d9ab45eea3"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/SelectAll.kt",
-      "sha256": "94a895a50d736fef14f8a73f2c1d43b64d8c272cbbed242302bc0ca8ce0259f9",
+      "sha256": "c7276f7f42030d970142c5ae3c7c583d9837f2710d3bc257b8ab11c60063e57b",
       "upstreamSha256": "c7276f7f42030d970142c5ae3c7c583d9837f2710d3bc257b8ab11c60063e57b"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/SettingsOutline.kt",
-      "sha256": "fece1afec8e3970493f7a984fb6567c2fa3be12ccce55d05483880cfbe74ae79",
+      "sha256": "fa22fd5a85f94681ed0ccfefc4e64aacb2bc4ed00739ea9c66ddac9141925792",
       "upstreamSha256": "fa22fd5a85f94681ed0ccfefc4e64aacb2bc4ed00739ea9c66ddac9141925792"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Sort.kt",
-      "sha256": "b2d83f828dd693c7e68b2858ae8d11fbc579d146c7e5cd3a655fb81edfc18b01",
+      "sha256": "84ccee8e42ca1aaa63d3700c9421fde715641c6e4459f4e48a9ed5f017c30f4e",
       "upstreamSha256": "84ccee8e42ca1aaa63d3700c9421fde715641c6e4459f4e48a9ed5f017c30f4e"
     },
     {
       "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/Tasks.kt",
-      "sha256": "83aa5ac167bf3df2a50e5adfacde0be75c76d294017e03bb9c8bb4b3262768eb",
+      "sha256": "6c34ee983c78e35c55682535c5895ae0d6151a8fc225352fc2993dd1a6cd5343",
       "upstreamSha256": "6c34ee983c78e35c55682535c5895ae0d6151a8fc225352fc2993dd1a6cd5343"
     },
     {
       "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Close.kt",
-      "sha256": "5749740374c05ca1923afe5834e44e05bdaafe764267ac1114381fa960ddba49",
+      "sha256": "023dd0c76b4c0c8ca06f165c0fe71be481bc0de251c0fde762e8cd9f44e38a79",
       "upstreamSha256": "023dd0c76b4c0c8ca06f165c0fe71be481bc0de251c0fde762e8cd9f44e38a79"
     },
     {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Contacts.kt",
-      "sha256": "1eb19eda46605ddf2167a8e914b569e2bd6d19ff9b868df60e019f55934ab933",
-      "upstreamSha256": "0ff82377e6e04f71b850491f703cf340a3f3344229f95c9aa759ea529c392385"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Delete.kt",
-      "sha256": "9709c9762c599f91eb4783db99b906ecfedde5f709442c57e729ecbe45570f73",
-      "upstreamSha256": "30833e8a1cfc44f1c760d059db05024815de49cc2004a7f67e55c4183a670e75"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Info.kt",
-      "sha256": "38116085399b11685d681e6b3de4a9c7a005dc1f26267a06fea8b2b103591f9c",
-      "upstreamSha256": "b8ed9f958f50d1684900b106c251a57ac7e84d681ce5d2389dd3b9632de2a9a5"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Play.kt",
-      "sha256": "057b528e1420e53db36236f985b6bd921cf101cda047cbf1932c2ae673435b8e",
-      "upstreamSha256": "9763f7bc1d6a962be81fc59d2cda650d83b31a5e53267ef9c1ea879b15c37ea6"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Recent.kt",
-      "sha256": "65b2a97d12a58ef1b0a606754417fae90209434aba6ccea04f677085a08fcdf2",
-      "upstreamSha256": "abb39cc3b79401efc89813f1ffe579f410c3dd3d003b1078bfb7a42b62ee6211"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/SelectAll.kt",
-      "sha256": "419a9de85d8f9f71d82044cab3461cfa847b5c28a51e06f47873349e76f3f080",
-      "upstreamSha256": "08a8641ad0e0e5dcffcf279032d94c940ef5c5975c905a06f6f2af78de566ca9"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Settings.kt",
-      "sha256": "12a8c60265a7533ada5fcdecf731fb2cfe4e3bf2e2153eb7a21f635f45a5fdd4",
-      "upstreamSha256": "8056f7c9f6fc35bcf67f5c5ca5c760754c6d7fa6e7251bd1cd18e25f053774c6"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Sort.kt",
-      "sha256": "3c0d3bdbec3388e6306df7c856c6cf3f752a635ba00c81798fd1614966f26f37",
-      "upstreamSha256": "dff09e6a2e941c45ef2a0114fbf052a9ccea5e57b0e3c31520ca72cf1ff939b0"
-    },
-    {
-      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Tasks.kt",
-      "sha256": "5908da0675e16034811a8f8facde011463195cde651fc9204bc8eca51841a4d7",
-      "upstreamSha256": "c5ba1474a2e0075f25b1bd44907bcdb098ae43b67e15acfd9ae66a394dccaf50"
-    },
-    {
       "path": "miuix-material/src/androidMain/kotlin/top/yukonga/miuix/kmp/material/RuntimeShader.android.kt",
-      "sha256": "9af9c2c2889d8f4b5f87f984328cd9b7504f84e02daa110c1b3b69f07f966952",
+      "sha256": "d091e228a8e8d88053c302073556119535bdac6d343fdef1160a4ad17a827402",
       "upstreamSha256": "d091e228a8e8d88053c302073556119535bdac6d343fdef1160a4ad17a827402"
     },
     {
@@ -354,7 +309,7 @@
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/EdgeStroke.kt",
-      "sha256": "9d700cedf18e90bdbe7f574f7fc95420d7233f5b8eaef35060864676d5788956",
+      "sha256": "65bfb2d499eddf4f675f21d61d036770d9e34105b6b66e352b755fb558b23e2e",
       "upstreamSha256": "65bfb2d499eddf4f675f21d61d036770d9e34105b6b66e352b755fb558b23e2e"
     },
     {
@@ -384,8 +339,8 @@
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/GlassOverlays.kt",
-      "sha256": "78092d49a6d5e0a7003dc49e2650afad8f7b79c59925d2826883fc74fa2e6b10",
-      "upstreamSha256": "78092d49a6d5e0a7003dc49e2650afad8f7b79c59925d2826883fc74fa2e6b10"
+      "sha256": "683099f4cd96280b830d0c61dd078d3a9fb293ad2e3bde6fd875c66887df7c7e",
+      "upstreamSha256": "683099f4cd96280b830d0c61dd078d3a9fb293ad2e3bde6fd875c66887df7c7e"
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/GlassShadow.kt",
@@ -394,8 +349,8 @@
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/GlassShape.kt",
-      "sha256": "6b99b0e0d1594fb47ac11505ff26d0b16c075a65a96c1901eaa7fcd783df4a59",
-      "upstreamSha256": "6b99b0e0d1594fb47ac11505ff26d0b16c075a65a96c1901eaa7fcd783df4a59"
+      "sha256": "b5023672c1e63a657a56e74ef3f87f7b0595438e6b46d603b201caa69c5d82a8",
+      "upstreamSha256": "b5023672c1e63a657a56e74ef3f87f7b0595438e6b46d603b201caa69c5d82a8"
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/GlassStyle.kt",
@@ -409,7 +364,7 @@
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/RuntimeShader.kt",
-      "sha256": "c712d8aa58eeebd644531c7ef24c526dc91a982be019ca38189457b32d0c16a3",
+      "sha256": "ee95838564f97e0707a3eb1151bea557f71749ec3039e8bb6bcef7e9385fa30e",
       "upstreamSha256": "ee95838564f97e0707a3eb1151bea557f71749ec3039e8bb6bcef7e9385fa30e"
     },
     {
@@ -424,8 +379,8 @@
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/internal/EdgeStrokeDrawing.kt",
-      "sha256": "820f210904b8d51230f655c20c08eaaf27b1f009a92b119d70e92da33b9fbaed",
-      "upstreamSha256": "820f210904b8d51230f655c20c08eaaf27b1f009a92b119d70e92da33b9fbaed"
+      "sha256": "29d1f9379b482c80c2d41ed8086287ed96b0f864497b19887df410f0b4c9979f",
+      "upstreamSha256": "29d1f9379b482c80c2d41ed8086287ed96b0f864497b19887df410f0b4c9979f"
     },
     {
       "path": "miuix-material/src/commonMain/kotlin/top/yukonga/miuix/kmp/material/internal/EdgeStrokeShader.kt",
@@ -443,6 +398,11 @@
       "upstreamSha256": "bd47301c596a3f62a47f12090d72a1d5ec3d9e9e877f6385254fd3b8d344fad2"
     },
     {
+      "path": "miuix-nav/src/androidMain/kotlin/top/yukonga/miuix/kmp/nav/core/NavSystemCornerRadius.android.kt",
+      "sha256": "ca8941bbaec1b6760c1584e259cfed740cb589ad71c6c10191f5b12d3adfce85",
+      "upstreamSha256": "ca8941bbaec1b6760c1584e259cfed740cb589ad71c6c10191f5b12d3adfce85"
+    },
+    {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/core/LiveNavTransitionScope.kt",
       "sha256": "5ec9be95fe36121058d603fdd61bf9e1da8aadece0719613dbb37ca97882d913",
       "upstreamSha256": "5ec9be95fe36121058d603fdd61bf9e1da8aadece0719613dbb37ca97882d913"
@@ -454,12 +414,12 @@
     },
     {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/core/NavBackStack.kt",
-      "sha256": "47bfad703f9039d12faef0626ae5905717e31d8d8d6856518d90d83a53ba9c32",
+      "sha256": "4f7ca1bd3df0a202dae1c6d1fbe11f8cc570b8ff4d943cf3421717f9b4b7a4bd",
       "upstreamSha256": "4f7ca1bd3df0a202dae1c6d1fbe11f8cc570b8ff4d943cf3421717f9b4b7a4bd"
     },
     {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/core/NavController.kt",
-      "sha256": "7d9b187a90636992f8564f758b1d3e3ef84e464dd8b7c246965568751a589eff",
+      "sha256": "ea5ea1792c3daf1ee695f3cff4a3263a2895a0d5dac29abc634692b3ec0e3578",
       "upstreamSha256": "ea5ea1792c3daf1ee695f3cff4a3263a2895a0d5dac29abc634692b3ec0e3578"
     },
     {
@@ -483,6 +443,11 @@
       "upstreamSha256": "de94a5378c33b2f539c4892c6109f4ab5e3ba6fa9961b6747bff361abe243241"
     },
     {
+      "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/core/NavSystemCornerRadius.kt",
+      "sha256": "078c7e84b75da21678ff53710c667da8ca344fa5cd8a3747f4b5b0841058c477",
+      "upstreamSha256": "078c7e84b75da21678ff53710c667da8ca344fa5cd8a3747f4b5b0841058c477"
+    },
+    {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/gesture/NavPredictiveBackDriver.kt",
       "sha256": "6782eb2c7e459e5398ab9e54f1432b8da71389453b29d4231c5db66478e34c7a",
       "upstreamSha256": "6782eb2c7e459e5398ab9e54f1432b8da71389453b29d4231c5db66478e34c7a"
@@ -499,12 +464,12 @@
     },
     {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/gesture/NavSwipeDismiss.kt",
-      "sha256": "d6f7bb9e904e8691409caeae73097f3118e27b35eba73960419081ed778bcb7d",
+      "sha256": "d16b3d37d63a48a3a2f73f4eec875eb624650536a9c445e7b5309aa057757a9e",
       "upstreamSha256": "d16b3d37d63a48a3a2f73f4eec875eb624650536a9c445e7b5309aa057757a9e"
     },
     {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/gesture/PredictiveBackHandler.kt",
-      "sha256": "a746079b3ff886a341670e82503911fe63aa43f2794978eed1c3b7e8eefd8421",
+      "sha256": "0fb1deef75e82c3eb6e6a13f23f926cc153542b98d1591a67fd6ea04ceb038a2",
       "upstreamSha256": "0fb1deef75e82c3eb6e6a13f23f926cc153542b98d1591a67fd6ea04ceb038a2"
     },
     {
@@ -514,7 +479,7 @@
     },
     {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/runtime/NavDriver.kt",
-      "sha256": "b0950f494e6d052e63b962ddeb8bc4fdc4bd9f5639d44554fdaccaa51833c768",
+      "sha256": "7bf819a442c30d01ae3b7f1a01ff1274e489328ed6f2d99893c7f806bbc6dabf",
       "upstreamSha256": "7bf819a442c30d01ae3b7f1a01ff1274e489328ed6f2d99893c7f806bbc6dabf"
     },
     {
@@ -579,7 +544,7 @@
     },
     {
       "path": "miuix-nav/src/commonMain/kotlin/top/yukonga/miuix/kmp/nav/transition/NavTransitionSource.kt",
-      "sha256": "5d21412714219541d8ff6989456dc7352286e9c3a558be2d061ee38f465fa9cb",
+      "sha256": "c3405a01ee0a4a370570f4b2803cbfd7483e41c7350d569e726fd95e71cf880d",
       "upstreamSha256": "c3405a01ee0a4a370570f4b2803cbfd7483e41c7350d569e726fd95e71cf880d"
     },
     {
@@ -629,13 +594,13 @@
     },
     {
       "path": "miuix-preference/src/commonMain/kotlin/top/yukonga/miuix/kmp/popup/DropdownEntriesContent.kt",
-      "sha256": "cd835c6907ac13195acd35b9b65875cc9934e5e52a05a8385fee413097d6fdac",
+      "sha256": "878908c6b36b1dfa50ff150f948b7a218a6c782c23e4563c91e4f71a51f65931",
       "upstreamSha256": "878908c6b36b1dfa50ff150f948b7a218a6c782c23e4563c91e4f71a51f65931"
     },
     {
       "path": "miuix-preference/src/commonMain/kotlin/top/yukonga/miuix/kmp/popup/OverlayDropdownPopup.kt",
-      "sha256": "ce0083047809b3f1797171eb29b50f6b03a460f517fc1c1ada9ef287b3b61f47",
-      "upstreamSha256": "ca3fe3086a447945333d6c40bdf70f011d37dfd1eba2bc1c30e3f70e17997a3d"
+      "sha256": "143153cad92947719537e50b565850525d66d35263913adbd35fcffb5073d435",
+      "upstreamSha256": "143153cad92947719537e50b565850525d66d35263913adbd35fcffb5073d435"
     },
     {
       "path": "miuix-preference/src/commonMain/kotlin/top/yukonga/miuix/kmp/preference/ArrowPreference.kt",
@@ -646,6 +611,11 @@
       "path": "miuix-preference/src/commonMain/kotlin/top/yukonga/miuix/kmp/preference/OverlayDropdownPreference.kt",
       "sha256": "51a1e625e46f518f6667ed40f5c6006ed4503ccacfe21fbef1385c9fc2b63a26",
       "upstreamSha256": "51a1e625e46f518f6667ed40f5c6006ed4503ccacfe21fbef1385c9fc2b63a26"
+    },
+    {
+      "path": "miuix-preference/src/commonMain/kotlin/top/yukonga/miuix/kmp/preference/SliderPreference.kt",
+      "sha256": "a7ec37a6f09b2c9cf2dac167cbe30a2093864092bcdd1339d4e6e94f0c625aa1",
+      "upstreamSha256": "a7ec37a6f09b2c9cf2dac167cbe30a2093864092bcdd1339d4e6e94f0c625aa1"
     },
     {
       "path": "miuix-preference/src/commonMain/kotlin/top/yukonga/miuix/kmp/preference/SwitchPreference.kt",
@@ -664,7 +634,7 @@
     },
     {
       "path": "miuix-squircle/src/commonMain/kotlin/top/yukonga/miuix/kmp/squircle/SquircleBackground.kt",
-      "sha256": "6d7866edba6e670f0f157e4ee3add01cbb4ab30f1ccb75580f168875bc063070",
+      "sha256": "cc917e80f58823fefb0413f88f9ee16da2b8f586236803182ee790dc58bcfaf5",
       "upstreamSha256": "cc917e80f58823fefb0413f88f9ee16da2b8f586236803182ee790dc58bcfaf5"
     },
     {
@@ -724,7 +694,7 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Badge.kt",
-      "sha256": "bbec6ce76019be6579cd90882c21e5245dbaf3e1958560edb1827e7981ebbc85",
+      "sha256": "39d27a86e43cbe71990f2f81e15da1617b08c5fb227037dde61349fa48bf6e68",
       "upstreamSha256": "39d27a86e43cbe71990f2f81e15da1617b08c5fb227037dde61349fa48bf6e68"
     },
     {
@@ -749,13 +719,18 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Divider.kt",
-      "sha256": "af92432d0f575aae205ae99a12a79528daaa00bd9d878970ab430b7f0799d81b",
+      "sha256": "79914b3b84966e4c1f8bfcf79b58c2959e99b6dffd340185afb1b6ca4a0f77f6",
       "upstreamSha256": "79914b3b84966e4c1f8bfcf79b58c2959e99b6dffd340185afb1b6ca4a0f77f6"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Dropdown.kt",
-      "sha256": "358fc4c0b8da516742d8a9165e93ce3ba155fdeb0761f9af5d4c83fa4e945b56",
+      "sha256": "f72b301767a7e809d3edfbeda27b9b7ed4ed5418b3b3efa91139ec237b3f1a30",
       "upstreamSha256": "f72b301767a7e809d3edfbeda27b9b7ed4ed5418b3b3efa91139ec237b3f1a30"
+    },
+    {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/FloatingToolbar.kt",
+      "sha256": "098fd60be055909d0c672afa4973f711f929d48812639056540ca31b28acc086",
+      "upstreamSha256": "098fd60be055909d0c672afa4973f711f929d48812639056540ca31b28acc086"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Icon.kt",
@@ -769,12 +744,12 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/ListPopup.kt",
-      "sha256": "c3771d4b4d2f7d50e4e74a03d4381d523ff6a1925c9420e38f342c03949edd8c",
-      "upstreamSha256": "889e1f75dd96fb85f91616276b99ebb9c01d7bad227318ca09db8d1211f26dbc"
+      "sha256": "3ca68617b2617aa805ad535eeac468d8b92dcdb393c7eda29828e97c1ec94db3",
+      "upstreamSha256": "3ca68617b2617aa805ad535eeac468d8b92dcdb393c7eda29828e97c1ec94db3"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/NavigationBar.kt",
-      "sha256": "67f28fc2261a2f6959dabf363531e25dcd1e8d5f339a5db820f2f6b847e63822",
+      "sha256": "f08371be377c928e9fa0ffd99821b3f1a8d3e665ef4540f1877f2bc65f0fafbd",
       "upstreamSha256": "f08371be377c928e9fa0ffd99821b3f1a8d3e665ef4540f1877f2bc65f0fafbd"
     },
     {
@@ -784,7 +759,7 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/ProgressIndicator.kt",
-      "sha256": "30d7ef74f80ba68f24eef54eca513367874d92d540ece68c63866b41d9bd9f89",
+      "sha256": "f7778ccfc87426658484f6a1943395805b07071f713ddb2cd8e1af4d6dca8ed1",
       "upstreamSha256": "f7778ccfc87426658484f6a1943395805b07071f713ddb2cd8e1af4d6dca8ed1"
     },
     {
@@ -793,13 +768,23 @@
       "upstreamSha256": "e84418af02581c6ed8cd4d97de96739e78c5fb9f5cc1169b9a794a60ed2e0fa2"
     },
     {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/RadioButton.kt",
+      "sha256": "633cbd1e005ae6d2a7e95f33b499d42d22cb13995d08800a4660ca5576eee0b3",
+      "upstreamSha256": "633cbd1e005ae6d2a7e95f33b499d42d22cb13995d08800a4660ca5576eee0b3"
+    },
+    {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Scaffold.kt",
       "sha256": "07e0ffaedb78bf0ac4d3272c4580492b2e3096b4c6f8404a152de23aa8b8e7d5",
       "upstreamSha256": "07e0ffaedb78bf0ac4d3272c4580492b2e3096b4c6f8404a152de23aa8b8e7d5"
     },
     {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/ScrollBar.kt",
+      "sha256": "a35d6381a9c71cda80a6183fd05cd7e2c532a97499ffabe0c7f244bf48bdd931",
+      "upstreamSha256": "a35d6381a9c71cda80a6183fd05cd7e2c532a97499ffabe0c7f244bf48bdd931"
+    },
+    {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Slider.kt",
-      "sha256": "59551f3568afd023c661defd59f773b9ba74ec52eb51d7578f2411ada0510cc3",
+      "sha256": "b345830cace98c58bd6c93827ac73d635761aaa68e4582e65d83d7e099f821df",
       "upstreamSha256": "b345830cace98c58bd6c93827ac73d635761aaa68e4582e65d83d7e099f821df"
     },
     {
@@ -833,8 +818,13 @@
       "upstreamSha256": "980413a69a8fbcb6b09cfd4f85772e4d0dd40bef2d31cc23270fc2155272aea9"
     },
     {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/Tooltip.kt",
+      "sha256": "d4dde328b6fb8cb7ce752df761cb6238c9efaafc43c20cf25a9491a529d8ebf8",
+      "upstreamSha256": "d4dde328b6fb8cb7ce752df761cb6238c9efaafc43c20cf25a9491a529d8ebf8"
+    },
+    {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/basic/TopAppBar.kt",
-      "sha256": "e5a3ff8d0bcf9346c52027dd5685dc94c174e1370155a33e0dd652ec3bf3247f",
+      "sha256": "262f4b003796e69950a5d4a5ad22f3ca22bebbbb0ab732625c7abaf40c92702b",
       "upstreamSha256": "262f4b003796e69950a5d4a5ad22f3ca22bebbbb0ab732625c7abaf40c92702b"
     },
     {
@@ -858,13 +848,18 @@
       "upstreamSha256": "69877c3ba87c7fd3e9563adcb3499f7e1b98eabd4efdca9e832772fb066ce50f"
     },
     {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/interfaces/ExperimentalScrollBarApi.kt",
+      "sha256": "b06522642cdc9b0b1849734f61596477f70cea091da8f7d3cccb310b6243e560",
+      "upstreamSha256": "b06522642cdc9b0b1849734f61596477f70cea091da8f7d3cccb310b6243e560"
+    },
+    {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/interfaces/HoldDownInteraction.kt",
-      "sha256": "6960b9fbd73947918aa2adaf9afa5ba62e9a79024ef4defa9850941e6d3bb9ff",
+      "sha256": "9fa77c0c5ca92b7bcfcb7e2506d3e7159ba939c1afb8d58c5c7e6312c3209bd6",
       "upstreamSha256": "9fa77c0c5ca92b7bcfcb7e2506d3e7159ba939c1afb8d58c5c7e6312c3209bd6"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/BottomSheetContentLayout.kt",
-      "sha256": "26baeeac0b15686eb58d52e175dbcaf9d8c0d83cdb6a25d8d1c7351aee638ef4",
+      "sha256": "2a1cce181bfa720dc32f84dd0f275ed0c69ea3de110d09b9e4eeebbebd3057c6",
       "upstreamSha256": "2a1cce181bfa720dc32f84dd0f275ed0c69ea3de110d09b9e4eeebbebd3057c6"
     },
     {
@@ -874,13 +869,18 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/CascadingListPopupLayout.kt",
-      "sha256": "d8034b0fad4fe0622f1733dd6eb4377edbc13a1446388f425052db10e110bcf7",
-      "upstreamSha256": "42f86ca8ebefbf945a1d3be4f00bc64b943af22f4abd170e66d4870427b3fff3"
+      "sha256": "9bea89286414373a3c0ca2c07461cc94a00a086d4dfa015af36aa9ae38cf3aad",
+      "upstreamSha256": "9bea89286414373a3c0ca2c07461cc94a00a086d4dfa015af36aa9ae38cf3aad"
+    },
+    {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/CascadingMorphContent.kt",
+      "sha256": "e14d8cef34e2ac904e58e7ee92da84143905ab665308e64a691329983863773f",
+      "upstreamSha256": "e14d8cef34e2ac904e58e7ee92da84143905ab665308e64a691329983863773f"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/DialogContentLayout.kt",
-      "sha256": "a36eb3bdf6ee714e556d6837be4ba36cc3dfd70f4ca32ad67caef8bb3d400ce2",
-      "upstreamSha256": "b5618322e0274d89c8b643ed17d930f1ba422cf9db901853bfeb6f425c9a5723"
+      "sha256": "bc8857bc0df97fb0d5dd77f0c19165ef3dd4a7b39db72ee1984b002890b97dff",
+      "upstreamSha256": "bc8857bc0df97fb0d5dd77f0c19165ef3dd4a7b39db72ee1984b002890b97dff"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/DialogMotion.kt",
@@ -894,13 +894,23 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/ListPopupLayout.kt",
-      "sha256": "449f5d7e1d6ef359e5e965d3c793f505241eb95cf05e548b68b79e0885703b93",
-      "upstreamSha256": "1de6b6d659aad674b21dcb15636a996870aa632a63183862ccd52873cb4af07e"
+      "sha256": "960711bf8c3a44414f57e1813928a13db92c8b7cda4f43f7527513a4e1c97ba5",
+      "upstreamSha256": "960711bf8c3a44414f57e1813928a13db92c8b7cda4f43f7527513a4e1c97ba5"
+    },
+    {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/MorphHeaderRow.kt",
+      "sha256": "53df5f7fb6864c74d16a79dcafce0d0e00e1759a2351f3f731645e7b953762f7",
+      "upstreamSha256": "53df5f7fb6864c74d16a79dcafce0d0e00e1759a2351f3f731645e7b953762f7"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/layout/SheetMotion.kt",
       "sha256": "653a797b2cfb8c5cbf40bfc78d53fbf44a4d91299831c01881ff42dc27e4ef67",
       "upstreamSha256": "653a797b2cfb8c5cbf40bfc78d53fbf44a4d91299831c01881ff42dc27e4ef67"
+    },
+    {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/overlay/OverlayBottomSheet.kt",
+      "sha256": "0958247d153c9b07d65ad82720cd43fd6c5f3a3c5763ad14980c73824592fe94",
+      "upstreamSha256": "0958247d153c9b07d65ad82720cd43fd6c5f3a3c5763ad14980c73824592fe94"
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/overlay/OverlayDialog.kt",
@@ -924,7 +934,7 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/theme/DismissState.kt",
-      "sha256": "8bc998b5561fafff2f108967aff38c5c62d84a42e3449f8c13c781ff59c65c47",
+      "sha256": "e81a9cab2bb7c9ab34200c1582a7e6f3d5ba074c338c17bfe849c96f5b3e9019",
       "upstreamSha256": "e81a9cab2bb7c9ab34200c1582a7e6f3d5ba074c338c17bfe849c96f5b3e9019"
     },
     {
@@ -1024,8 +1034,28 @@
     },
     {
       "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/window/WindowComponentHost.kt",
-      "sha256": "c4863c477c4293fcf5eaf1a0dd5cec966ebeda8a7cd80c4d1043e9e99d569128",
-      "upstreamSha256": "c4863c477c4293fcf5eaf1a0dd5cec966ebeda8a7cd80c4d1043e9e99d569128"
+      "sha256": "1983d11f9b736214f8152da04bf24f0619d2a94375b0bf051e43fc46e44ce51b",
+      "upstreamSha256": "1983d11f9b736214f8152da04bf24f0619d2a94375b0bf051e43fc46e44ce51b"
+    },
+    {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/window/WindowDialog.kt",
+      "sha256": "d35fc6b3bd4d7019c2b2527fe84ed9fd795ed1b94e4dfd0507fad739122da3aa",
+      "upstreamSha256": "d35fc6b3bd4d7019c2b2527fe84ed9fd795ed1b94e4dfd0507fad739122da3aa"
+    },
+    {
+      "path": "miuix-ui/src/commonMain/kotlin/top/yukonga/miuix/kmp/window/WindowListPopup.kt",
+      "sha256": "625687cf6d5cb40d874e9dadaa864bed44e967a354aedec8f70d8f44e8760476",
+      "upstreamSha256": "625687cf6d5cb40d874e9dadaa864bed44e967a354aedec8f70d8f44e8760476"
+    },
+    {
+      "path": "miuix-glass-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/glass/ChevronBackward.kt",
+      "sha256": "03a05cb487bdb15fa3bc9858c266387c5d545b5dbf9731e24f559a5504201561",
+      "upstreamSha256": "03a05cb487bdb15fa3bc9858c266387c5d545b5dbf9731e24f559a5504201561"
+    },
+    {
+      "path": "miuix-icons/src/commonMain/kotlin/top/yukonga/miuix/kmp/icon/extended/Back.kt",
+      "sha256": "d037495f0418907be75f9c1faae8f766d40b94f2c650453e6ab47ff7734bb65b",
+      "upstreamSha256": "d037495f0418907be75f9c1faae8f766d40b94f2c650453e6ab47ff7734bb65b"
     }
   ]
 }

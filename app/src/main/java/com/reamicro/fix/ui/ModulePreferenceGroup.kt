@@ -18,6 +18,9 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.transition.NavTransitionCorners
+import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 
 internal enum class ModuleGroupPosition(val roundsTop: Boolean, val roundsBottom: Boolean) {
     Single(true, true),
@@ -41,11 +44,12 @@ internal fun <T> LazyListScope.modulePreferenceGroup(
     groupKey: String,
     rows: List<T>,
     rowKey: (T) -> String,
+    destination: (T) -> NavKey? = { null },
     content: @Composable (T) -> Unit,
 ) {
     rows.forEachIndexed { index, row ->
         item(key = "$groupKey.${rowKey(row)}", contentType = "preference-row") {
-            ModulePreferenceSurface(moduleGroupPosition(index, rows.size)) { content(row) }
+            ModulePreferenceSurface(moduleGroupPosition(index, rows.size), destination(row), "$groupKey.${rowKey(row)}") { content(row) }
         }
     }
 }
@@ -53,15 +57,17 @@ internal fun <T> LazyListScope.modulePreferenceGroup(
 @Composable
 private fun ModulePreferenceSurface(
     position: ModuleGroupPosition,
+    destination: NavKey?,
+    sourceKey: String,
     content: @Composable () -> Unit,
 ) {
     val color = MiuixTheme.colorScheme.surfaceContainer
+    val top = if (position.roundsTop) CardDefaults.CornerRadius else 0.dp
+    val bottom = if (position.roundsBottom) CardDefaults.CornerRadius else 0.dp
     val surface = if (position == ModuleGroupPosition.Middle) {
         // A straight interior row needs neither a RuntimeShader nor an offscreen corner mask.
         Modifier.clipToBounds().background(color)
     } else {
-        val top = if (position.roundsTop) CardDefaults.CornerRadius else 0.dp
-        val bottom = if (position.roundsBottom) CardDefaults.CornerRadius else 0.dp
         Modifier.squircleSurface(color, top, top, bottom, bottom)
     }
     CompositionLocalProvider(LocalContentColor provides MiuixTheme.colorScheme.onSurfaceContainer) {
@@ -69,6 +75,10 @@ private fun ModulePreferenceSurface(
             modifier = Modifier
                 .padding(horizontal = 12.dp)
                 .then(if (position.roundsBottom) Modifier.padding(bottom = 12.dp) else Modifier)
+                .then(if (destination == null) Modifier else Modifier.navTransitionSource(
+                    destination, containerColor = color,
+                    corners = NavTransitionCorners(top, top, bottom, bottom), sourceKey = sourceKey,
+                ))
                 .semantics { isTraversalGroup = true }
                 // Extend opaque straight joins outside the row's mask for half-resolution sampling.
                 .then(if (!position.roundsBottom && color.alpha == 1f) Modifier.drawBehind {

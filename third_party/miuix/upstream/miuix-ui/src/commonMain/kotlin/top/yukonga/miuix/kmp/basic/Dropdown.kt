@@ -241,6 +241,48 @@ fun DropdownImpl(
 }
 
 /**
+ * The implementation of the spinner.
+ *
+ * @param entry the [DropdownItem] to be shown in the spinner.
+ * @param entryCount the count of the entries in the spinner.
+ * @param isSelected whether the entry is selected.
+ * @param index the index of the entry.
+ * @param spinnerColors the [DropdownColors] used to style the entry row.
+ * @param dialogMode whether the spinner is in dialog mode.
+ * @param onSelectedIndexChange the callback to be invoked when the selected index of the spinner is changed.
+ */
+@Deprecated(
+    message = "Use DropdownImpl instead. SpinnerItemImpl is a thin alias kept for compatibility.",
+    replaceWith = ReplaceWith(
+        "DropdownImpl(item = entry, optionSize = entryCount, isSelected = isSelected, " +
+            "index = index, dropdownColors = spinnerColors, enabled = entry.enabled, " +
+            "dialogMode = dialogMode, onSelectedIndexChange = onSelectedIndexChange)",
+    ),
+    level = DeprecationLevel.WARNING,
+)
+@Composable
+fun SpinnerItemImpl(
+    entry: DropdownItem,
+    entryCount: Int,
+    isSelected: Boolean,
+    index: Int,
+    spinnerColors: DropdownColors,
+    dialogMode: Boolean = false,
+    onSelectedIndexChange: (Int) -> Unit,
+) {
+    DropdownImpl(
+        item = entry,
+        optionSize = entryCount,
+        isSelected = isSelected,
+        index = index,
+        dropdownColors = spinnerColors,
+        enabled = entry.enabled,
+        dialogMode = dialogMode,
+        onSelectedIndexChange = onSelectedIndexChange,
+    )
+}
+
+/**
  * Colors used by dropdown option rows.
  *
  * @param contentColor The text color of an unselected option.
@@ -516,3 +558,59 @@ private val ChevronIconBaseModifier = Modifier
 private val IconCellModifier = Modifier
     .sizeIn(minWidth = DropdownDefaults.IconMinSize, minHeight = DropdownDefaults.IconMinSize)
     .padding(end = DropdownDefaults.IconEndPadding)
+
+@Deprecated(
+    message = "Use DropdownDefaults instead.",
+    replaceWith = ReplaceWith("DropdownDefaults"),
+)
+object SpinnerDefaults {
+    @Composable
+    fun spinnerColors(
+        contentColor: Color = MiuixTheme.colorScheme.onSurfaceContainer,
+        summaryColor: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        containerColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+        selectedContentColor: Color = MiuixTheme.colorScheme.primary,
+        selectedSummaryColor: Color = MiuixTheme.colorScheme.primary,
+        selectedContainerColor: Color = MiuixTheme.colorScheme.surfaceContainer,
+        selectedIndicatorColor: Color = MiuixTheme.colorScheme.primary,
+    ): DropdownColors = DropdownDefaults.dropdownColors(
+        contentColor = contentColor,
+        summaryColor = summaryColor,
+        containerColor = containerColor,
+        selectedContentColor = selectedContentColor,
+        selectedSummaryColor = selectedSummaryColor,
+        selectedContainerColor = selectedContainerColor,
+        selectedIndicatorColor = selectedIndicatorColor,
+    )
+
+    @Composable
+    fun dialogSpinnerColors(
+        contentColor: Color = MiuixTheme.colorScheme.onSurfaceContainer,
+        summaryColor: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        containerColor: Color = Color.Transparent,
+        selectedContentColor: Color = MiuixTheme.colorScheme.onTertiaryContainer,
+        selectedSummaryColor: Color = MiuixTheme.colorScheme.onTertiaryContainer,
+        selectedContainerColor: Color = MiuixTheme.colorScheme.tertiaryContainer,
+        selectedIndicatorColor: Color = MiuixTheme.colorScheme.onTertiaryContainer,
+    ): DropdownColors = DropdownDefaults.dialogDropdownColors(
+        contentColor = contentColor,
+        summaryColor = summaryColor,
+        containerColor = containerColor,
+        selectedContentColor = selectedContentColor,
+        selectedSummaryColor = selectedSummaryColor,
+        selectedContainerColor = selectedContainerColor,
+        selectedIndicatorColor = selectedIndicatorColor,
+    )
+}
+
+@Deprecated(
+    message = "Use DropdownColors instead.",
+    replaceWith = ReplaceWith("DropdownColors"),
+)
+typealias SpinnerColors = DropdownColors
+
+@Deprecated(
+    message = "Use DropdownItem instead.",
+    replaceWith = ReplaceWith("DropdownItem"),
+)
+typealias SpinnerEntry = DropdownItem

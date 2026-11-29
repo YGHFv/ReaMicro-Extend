@@ -17,7 +17,7 @@ internal object HostRuntimeQueries {
         it.isConstructor && it.paramTypeNames == parameters.toList()
     }.one("$name constructor")
 
-    fun navigation(bridge: DexKitBridge): Map<String, String> {
+    fun navigation(bridge: DexKitBridge, flow: HostDexCalls): Map<String, String> {
         val controller = requireNotNull(anchor(bridge, "No destination with route ").one("navigation controller").declaredClass)
         val controllerPop = controller.methods.filter {
             it.isMethod && !Modifier.isStatic(it.modifiers) && it.paramCount == 0 && it.returnTypeName == "boolean"
@@ -30,18 +30,29 @@ internal object HostRuntimeQueries {
                 } == true
         }.one("navigation scope navigate")
         val scope = requireNotNull(navigate.declaredClass)
-        val pop = scope.methods.filter {
-            it.isMethod && !Modifier.isStatic(it.modifiers) && it.paramCount == 0 && it.returnTypeName == "void" &&
-                it.invokes.any { m -> m.descriptor == controllerPop.descriptor } &&
-                it.invokes.any { m -> m.className == controller.name && m.paramTypeNames ==
-                    listOf("java.lang.Object", "kotlin.jvm.functions.Function1") }
-        }.one("navigation scope pop with start-route fallback")
+        val controllerField = scope.fields.single { !Modifier.isStatic(it.modifiers) }
+        val (pop, home) = scope.methods.filter { candidate ->
+            candidate.isMethod && !Modifier.isStatic(candidate.modifiers) && candidate.paramCount == 0 &&
+                candidate.returnTypeName == "void" && candidate.invokes.any { it.descriptor == controllerPop.descriptor }
+        }.flatMap { candidate ->
+            flow.calls(candidate.descriptor).mapNotNull { call ->
+                if (call.arguments.size != 3 || call.arguments[0] != HostDexCalls.Field(controllerField.descriptor)) return@mapNotNull null
+                val route = (call.arguments[1] as? HostDexCalls.Field)?.let { bridge.getFieldData(it.descriptor) } ?: return@mapNotNull null
+                val fallback = bridge.getMethodData(call.descriptor) ?: return@mapNotNull null
+                if (fallback.className != controller.name || Modifier.isStatic(fallback.modifiers) || fallback.returnTypeName != "void" ||
+                    fallback.paramTypeNames.last() != "kotlin.jvm.functions.Function1" ||
+                    !Modifier.isStatic(route.modifiers) || !Modifier.isFinal(route.modifiers) || route.typeName != route.declaredClassName) return@mapNotNull null
+                val routeParameter = fallback.paramTypeNames.first()
+                (candidate to route.descriptor).takeIf { routeParameter == "java.lang.Object" || routeParameter == route.typeName ||
+                    route.type.interfaces.any { it.name == routeParameter } }
+            }
+        }.distinct().singleOrNull() ?: error("Navigation scope pop with start-route fallback missing or ambiguous")
         return linkedMapOf(
             "class:scope" to scope.descriptor, "class:controller" to controller.descriptor,
             "method:navigate" to navigate.descriptor, "method:pop" to pop.descriptor,
             "method:controllerPop" to controllerPop.descriptor,
             "constructor:scope" to scope.constructor(controller.name).descriptor,
-            "field:controller" to scope.fields.single { !Modifier.isStatic(it.modifiers) }.descriptor,
+            "field:controller" to controllerField.descriptor, "field:home" to home,
         )
     }
 

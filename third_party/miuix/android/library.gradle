@@ -1,7 +1,7 @@
 // Copyright 2026, ReaMicro Extend contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Android dependency subset of rc01; derived icon subsets are identified in NOTICE.
+// Android source sets of rc02; selected icon files remain exact upstream sources.
 def upstreamModule = rootProject.file("third_party/miuix/upstream/${project.name}")
 def namespaces = [icons: 'icon', 'glass-icons': 'icon.glass']
 def moduleName = project.name.substring('miuix-'.length())
@@ -17,7 +17,7 @@ android {
             minorApiLevel = 2
         }
     }
-    defaultConfig { minSdk = moduleName in ['blur', 'glass'] ? 33 : 24 }
+    defaultConfig { minSdk = moduleName == 'blur' ? 33 : 24 }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -94,7 +94,6 @@ dependencies {
             implementation libs.lifecycle.runtime.compose
             implementation libs.lifecycle.viewmodel
             implementation libs.lifecycle.viewmodel.compose
-            implementation libs.kotlinx.collections.immutable
             implementation libs.kotlinx.serialization.json
             break
     }

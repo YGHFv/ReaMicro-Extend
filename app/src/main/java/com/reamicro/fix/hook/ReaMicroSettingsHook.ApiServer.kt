@@ -886,7 +886,7 @@ internal fun ReaMicroSettingsHook.confirmApiDebugUnlock() {
         actions.addView(
             settingsDialogButton(activity, "确认启用", colors, SettingsDialogButtonRole.Primary).apply {
                 setOnClickListener {
-                    settings.setApiDebugUnlocked(true)
+                    if (!saveSetting("api_debug_unlocked") { settings.setApiDebugUnlocked(true) }) return@setOnClickListener
                     bumpAboutVersion()
                     dialog.dismiss()
                     showToast("已启用测试配置")

@@ -60,7 +60,6 @@ internal fun ReaMicroSettingsHook.renderProfileBackgroundSettingsContent(innerPa
                 checked = snapshot.profileBackgroundEnabled,
                 onChanged = { checked, _ ->
                     settings.setProfileBackgroundEnabled(checked)
-                    if (checked) settings.setProfileBackgroundUseImage(true)
                     bumpProfileBackgroundVersion()
                     checked
                 },
@@ -428,7 +427,6 @@ internal fun ReaMicroSettingsHook.importProfileBackgroundImageFromUri(activity: 
         settings.setProfileBackgroundImage(target.absolutePath)
         settings.setProfileBackgroundImageUrl("")
         settings.setProfileBackgroundEnabled(true)
-        settings.setProfileBackgroundUseImage(true)
         showToast("\u5df2\u9009\u62e9\u80cc\u666f\u56fe\u7247\uff1a${target.name}")
         bumpProfileBackgroundVersion()
     }.onFailure {
@@ -444,9 +442,10 @@ internal fun ReaMicroSettingsHook.importProfileBackgroundRandomUrlFromClipboard(
         showToast("\u526a\u8d34\u677f\u4e2d\u6ca1\u6709\u56fe\u7247\u94fe\u63a5")
         return
     }
-    settings.setProfileBackgroundImageUrl(url)
-    settings.setProfileBackgroundEnabled(true)
-    settings.setProfileBackgroundUseImage(true)
+    if (!saveSetting(ModuleSettings.KEY_PROFILE_BACKGROUND_ENABLED) {
+        settings.setProfileBackgroundImageUrl(url)
+        settings.setProfileBackgroundEnabled(true)
+    }) return
     showToast("\u5df2\u4fdd\u5b58\u968f\u673a\u56fe\u7247\u94fe\u63a5")
     bumpProfileBackgroundVersion()
     ProfileBackgroundHook.refreshRandomBackgroundNow(activity, force = true)

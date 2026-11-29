@@ -50,7 +50,7 @@
 - 在线导入会生成标准 EPUB 结构，逐章写入 `xhtml`，生成目录与元数据，并清理正文开头重复章节标题。
 - 支持在线源封面下载与显示，包括同源 `http` 封面自动升级为 `https`、必要时放行明文封面请求。
 - 在线补全导入的图书支持在图书菜单中执行「更新章节」，从对应在线源获取目录并追加新增章节。
-- 发现页沿用宿主入口布局，兼容新版錾章入口；图书详情按状态、字数、章节、平台、更新时间和分类分项展示。
+- 开启「发现入口」后，阅微 `2.3.3`、`2.3.4` 正式版在「书院」右侧显示「发现」，`2.3.5 B4/B6` 则在原「同好」位置显示「发现」。图书详情按状态、字数、章节、平台、更新时间和分类分项展示。
 
 ### 关联补全
 
@@ -171,6 +171,7 @@ GitHub Actions 显式安装 Android SDK Platform 37.2，与各模块的 `compile
 CI 通过 `:app:detektDebug` 检查无用引用与复杂度，使用 Android 变体依赖、Java 类和生成的 BuildConfig 解析源码；报告位于 `app/build/reports/detekt/debug.html` 和 `debug.md`。规则发现仅报告，配置错误和执行失败会使 CI 失败。
 
 CI 分别构建并上传 debug 和 release 包，release 失败会直接报错，不会回退到 debug。
+有无签名密钥，CI 都先对未签名 release 运行 `tools/recompress-apk.py`：使用 `zipalign -z -P 16 4` 重压缩，逐项校验解压内容不变；配置了密钥才使用 `apksigner` 签名。上传前再次检查最终 APK 的 16 KiB 对齐，并计算该文件的 SHA-256。已签名的 debug 不做重压缩。
 GitHub Release 仅发布 release APK 和配套模块；debug APK 在 Actions 构建产物中单独下载。
 CI Release 和 LSPosed 模块仓库发布说明使用触发本次构建的完整提交信息（标题与正文），原样保留空行、列表和 Markdown；手动运行或重跑使用所选提交的信息。提交信息为空或读取失败时，回退为包含当前版本号、版本代码、提交短 SHA 和产物说明的 CI 构建信息。
 debug 始终使用调试签名；未配置正式密钥的 release 输出 `release-unsigned.apk`，签名后才能安装。
@@ -195,18 +196,18 @@ sdk.dir=C:/Users/<name>/AppData/Local/Android/Sdk
 
 `app/` 为 Android 模块，`module/` 为配套 Root 模块，`server/` 为 API 服务端；`source-files/` 保存内置书源，`third_party/` 保存第三方编辑器。
 
-界面使用 Miuix `0.9.5-rc01`，固定到上游提交 `542463a0863b393a3d6052237daae6c3da217e70`。
+界面使用 Miuix `0.9.5-rc02`，固定到上游提交 `e636bd6c07f14d588fe084f0c3a5b57eafe20230`。
 Android 构建适配层与源码编辑器统一使用 Compose Multiplatform `1.13.0-rc01`，版本集中声明在 `gradle/libs.versions.toml`。
-各模块统一使用 `compileSdk 37.2`，`targetSdk` 为 37；Android Gradle Plugin 为 `9.5.2`，Kotlin 为 `2.4.21`。
-`third_party/miuix/upstream/` 仅保留 Android 实际使用的 common/Android 依赖，未用组件与其他平台源码不纳入项目。
-图标裁剪为默认别名与 Regular 字重，保留的路径数据与上游一致；Android 性能配置也删除了未用类的规则。
-保留 205 个上游 Kotlin 文件，其中 150 个与上游一致，55 个裁去未使用的声明、引用或图标字重；保留部分的实现和图标路径不变，来源与校验值记录在 `SOURCE_MANIFEST.json`。
-`third_party/miuix/android/` 提供 Android 构建适配、窗口容器和项目集成组件。
-玻璃弹窗、卡片、输入框、下拉菜单、顶栏和导航栏使用 rc01 上游组件，支持不透明回退；自定义选项下拉同步其锚点生命周期，性能规则只保留实际编译的类。
+各模块统一使用 `compileSdk 37.2`，`targetSdk` 为 37；Android Gradle Plugin 为 `9.5.3`，Kotlin 为 `2.4.21`。Android 适配层不引入当前源码未使用的窗口尺寸分类和不可变集合依赖。
+`third_party/miuix/upstream/` 按应用、Android 适配层和组件依赖保留所需的 commonMain/Android 源文件，移除未使用的组件、图标及其他平台源码；不开启 R8 或资源压缩。
+图标模块保留 14 个实际使用的源文件及其全部声明和字重。共 211 个 Kotlin 文件均与上游逐字节一致，来源与 SHA-256 记录在 `SOURCE_MANIFEST.json`；449 条 Android 性能配置也直接采用上游版本。
+`third_party/miuix/android/` 提供 Android 构建适配和必要的窗口、菜单集成。背景录制与弹窗布局直接复用 RC2 上游实现，删除了旧的自定义背景录制器与 AOSP 弹窗布局。
+「界面设置」支持主题配色、材质模糊、超椭圆、滚动边缘触感、页面滑动、80–110% 整体缩放，以及页面转场、圆角、遮暗和防误触设置；手势设置统一收在此页。
 版本声明见 `gradle/libs.versions.toml`，源码来源与许可证见 [Miuix NOTICE](third_party/miuix/NOTICE)。
 
-- 宿主通过代码中的语义查询定位。`HostReaderFeatures` 按功能查找阅读器方法，`HostSemanticQueries` 为既有逻辑接口查询描述符；`HostQuerySession` 共用桥接与有上限的当前宿主缓存。
-- 当前适配基线为阅微 `2.3.4` 正式版，后续适配遵循上方的版本规则。首次加载和手动热重载校验宿主包名与 APK 身份，再按实际 DEX 内容扫描接口并区分缓存。
+- 宿主通过 DexKit `2.3.1` 查询类、方法、字段、调用关系和数值操作数。dexlib2 继续用于寄存器与分支分析、记录字段映射和运行时续体 DEX 生成；底层指令索引随查询会话释放，不再独立重扫单个 APK。仅有资源 split 时直接打开 base APK；有代码 split 时按宿主声明顺序扫描。
+- 当前适配基线为阅微 `2.3.4` 正式版，同时适配 `2.3.5 B4/B6`。B6 清单显示 `2.3.5 beta`，版本码与 2.3.4 相同（`2340`）；缓存按实际 DEX 内容区分。B6 将仿真翻页的外层回调参数擦除为 `Object`，模块按回调实际捕获的阅读器和翻页状态定位，不写死混淆名。
+- `2.3.3` 和 `2.3.4` 正式版没有「錾章」，「发现」与「书院」并排，关闭后恢复原生「书院」行。B4/B6 的「发现」替换第二行左侧「同好」的图标、文字和点击动作，关闭后恢复原生「同好」；双列卡片不新增行，右侧入口不变。
 - 两个受支持包名共用正文解析、段落批注和界面适配。设置、云盘、同步、阅读器和发现页按实际接口签名定位，跟进新版导航注册、錾章入口与个人页背景变化。
 - 模块启动会打印 `hook installed N/M, failed: [...]`，设置页「关于 → 模块自检」
   能看到明细。宿主升级后先看这一行定位掉线的 hook。

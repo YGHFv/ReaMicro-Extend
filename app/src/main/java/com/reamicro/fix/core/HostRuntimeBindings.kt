@@ -27,7 +27,7 @@ internal object HostRuntimeBindings {
                     "coroutines" -> restoreCoroutines(it, session.loader)
                     else -> restoreFiles(it, session.loader)
                 } }, find = { when (group) {
-                    "navigation" -> HostRuntimeQueries.navigation(it)
+                    "navigation" -> HostRuntimeQueries.navigation(it, HostDexCalls(session.apk))
                     "http" -> HostRuntimeQueries.http(it, session.apk)
                     "paging" -> HostRuntimeQueries.paging(it)
                     "coroutines" -> HostCoroutineQueries.runtime(it)
@@ -50,7 +50,7 @@ internal object HostRuntimeBindings {
                 HookRuntime.log("ReaMicro $key ${if (result.cached) "cached" else "resolved"}")
                 requireNotNull(value)
             }.onFailure { HookRuntime.logError("ReaMicro $key unavailable", it) }.getOrNull()
-            navigation = resolve("runtime.navigation", ::restoreNavigation, HostRuntimeQueries::navigation)
+            navigation = resolve("runtime.navigation", ::restoreNavigation) { HostRuntimeQueries.navigation(it, HostDexCalls(apkPath)) }
             http = resolve("runtime.http", ::restoreHttp) { HostRuntimeQueries.http(it, apkPath) }
             paging = resolve("runtime.paging", ::restorePaging, HostRuntimeQueries::paging)
             files = resolve("runtime.files", ::restoreFiles, HostRuntimeQueries::files)
@@ -168,11 +168,13 @@ internal object HostRuntimeBindings {
     }
 
     fun restoreNavigation(values: Map<String, String>, loader: ClassLoader): Navigation {
-        keys(values, "class" to "scope controller", "method" to "navigate pop controllerPop", "field" to "controller",
+        keys(values, "class" to "scope controller", "method" to "navigate pop controllerPop", "field" to "controller home",
             "constructor" to "scope")
         val m = Members(values, loader)
         val scope = m.type("scope")
         val controller = m.field("controller")
+        val home = m.field("home")
+        check(Modifier.isStatic(home.modifiers) && Modifier.isFinal(home.modifiers) && home.type == home.declaringClass)
         val navigate = m.method("navigate")
         val pop = m.method("pop")
         val controllerPop = m.method("controllerPop")

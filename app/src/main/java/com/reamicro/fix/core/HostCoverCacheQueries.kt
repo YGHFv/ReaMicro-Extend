@@ -93,7 +93,7 @@ internal object HostCoverCacheQueries {
             it.className == lru.name && !Modifier.isStatic(it.modifiers) &&
                 it.paramCount == 0 && it.returnTypeName == "long"
         }.one("native cover cache size")
-        check(-1L in flow.literals(size.descriptor))
+        check(-1L in size.constValues())
         val sizeField = flow.writes(size.descriptor).map { requireNotNull(bridge.getFieldData(it.field)) }
             .distinctBy { it.descriptor }.single { it.declaredClassName == lru.name && it.typeName == "long" }
         field("coverCache.lru.size", sizeField)

@@ -58,7 +58,7 @@ internal object HostHighlightTextQueries {
         val onMeasure = requireNotNull(bridge.getMethodData(base.getValue("method:org.epub.html.node.ContentDom#onMeasure")))
         val unit = onMeasure.invokes.filter { Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf("float", "long") && it.returnTypeName == "long" &&
             it.invokes.any { m -> m.descriptor == "Ljava/lang/Float;->floatToRawIntBits(F)I" } &&
-            it.usingNumbers.any { n -> n.longValue() == 0xffffffffL } }.one("text unit factory")
+            0xffffffffL in it.numericOperands() }.one("text unit factory")
         out["method:unit"] = unit.descriptor
         val unitFormatter = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings("Unspecified", ".sp", ".em", "Invalid")))
             .filter { Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf("long") && it.returnTypeName == "java.lang.String" }.one("text unit formatter")

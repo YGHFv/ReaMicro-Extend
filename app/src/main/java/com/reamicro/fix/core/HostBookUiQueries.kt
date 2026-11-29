@@ -297,7 +297,7 @@ internal object HostBookUiQueries {
             fun enabled(mask: Long): Boolean = flow.calls(scroll.descriptor, mapOf(2 to mask)).single { it.descriptor == scrollImpl.descriptor }
                 .arguments == listOf(HostDexCalls.Parameter(0), HostDexCalls.Parameter(1), HostDexCalls.Literal(1), HostDexCalls.Literal(1))
             check(!enabled(0))
-            val mask = scroll.usingNumbers.map { it.longValue() }.filter { it > 0 && it <= Int.MAX_VALUE && (it and (it - 1)) == 0L }
+            val mask = scroll.numericOperands().filter { it > 0 && it <= Int.MAX_VALUE && (it and (it - 1)) == 0L }
                 .distinct().filter(::enabled).single()
             val nativeScroll = valueCalls(rootValue).any { call ->
                 when (call.descriptor) {
@@ -471,7 +471,7 @@ internal object HostBookUiQueries {
                 put("method:$role", method.descriptor)
             }
             put("constructor:align", alignConstructor.descriptor)
-            put("value:align.candidates", flow.literals(alignName.descriptor).filter { it in Int.MIN_VALUE..Int.MAX_VALUE }.joinToString(","))
+            put("value:align.candidates", alignName.constValues().filter { it in Int.MIN_VALUE..Int.MAX_VALUE }.joinToString(","))
             put("field:repository.storage", storageField.descriptor)
             repository.methods.filter { it.isConstructor }.sortedBy { it.descriptor }.forEachIndexed { index, ctor ->
                 put("constructor:repository.$index", ctor.descriptor)

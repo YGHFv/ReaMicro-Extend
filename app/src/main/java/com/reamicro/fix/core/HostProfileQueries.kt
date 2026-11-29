@@ -80,7 +80,7 @@ internal object HostProfileQueries {
         check(color.methods.any { it.usingStrings.contains("Color(") })
         val fromArgb = found(MethodMatcher.create().paramTypes("int").returnType("long")).filter { m ->
             Modifier.isStatic(m.modifiers) && m.usingFields.any { it.field.declaredClassName == color.name } &&
-                m.usingNumbers.any { it.longValue() == 32L } && m.invokes.isEmpty()
+                32L in m.numericOperands() && m.invokes.isEmpty()
         }.one("ARGB color encoding")
         val toArgb = found(MethodMatcher.create().paramTypes("long").returnType("void")).filter { m ->
             m.invokes.any { it.descriptor == "Landroid/graphics/Paint;->setColor(I)V" }

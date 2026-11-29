@@ -154,11 +154,7 @@ internal object HostReaderPagerQueries {
                 it.receiver == HostDexCalls.Parameter(0) && it.value == HostDexCalls.Parameter(slot + 1)
             }.field)
         }
-        val rootCtors = contentCtor.callers.flatMap { requireNotNull(it.declaredClass).methods }.filter { it.isConstructor &&
-            it.paramTypeNames.containsAll(listOf(receiver.name, model.name)) }.distinctBy { it.descriptor }
-        val root = method("curl.root", rootCtors.flatMap { it.callers }.filter { Modifier.isStatic(it.modifiers) &&
-            it.returnTypeName == "void" && it.paramTypeNames.containsAll(listOf(receiver.name, model.name)) &&
-            it.paramTypeNames.takeLast(2) == listOf(composer.name, "int") }.one("curl root"))
+        val root = method("curl.root", curlRoot(bridge, flow, contentCtor, composer.name, listOf(receiver.name, model.name)))
         for ((role, cls) in listOf("owner" to receiver, "model" to model))
             index("curl.root.$role", root.paramTypeNames.indices.single { root.paramTypeNames[it] == cls.name })
         val restart = method("curl.restart", platform.callers.filter { it.className != contentClass.name && !Modifier.isStatic(it.modifiers) &&
@@ -171,4 +167,24 @@ internal object HostReaderPagerQueries {
             restartCall.arguments[it] == HostDexCalls.Parameter(version)
         } - 1)
     }
+
+    private fun curlRoot(bridge: DexKitBridge, flow: HostDexCalls, content: MethodData, composer: String,
+        roles: List<String>): MethodData = content.callers.flatMap { dispatch ->
+        requireNotNull(dispatch.declaredClass).methods.filter { it.isConstructor }.flatMap { constructor ->
+            constructor.callers.filter { root ->
+                val types = root.paramTypeNames
+                Modifier.isStatic(root.modifiers) && root.returnTypeName == "void" && types.takeLast(2) == listOf(composer, "int") &&
+                    roles.all { role -> types.count { it == role } == 1 } &&
+                    flow.calls(root.descriptor).filter { it.descriptor == constructor.descriptor }.any { creation ->
+                        val fields = flow.capturedFields(bridge, creation)
+                        flow.callsWithFields(dispatch.descriptor, fields.capturedNumbers()).any { call ->
+                            call.descriptor == content.descriptor && roles.all { role ->
+                                val source = call.arguments[content.paramTypeNames.indexOf(role) + 1] as? HostDexCalls.Field
+                                fields[source?.descriptor] == HostDexCalls.Parameter(types.indexOf(role))
+                            }
+                        }
+                    }
+            }
+        }
+    }.one("curl root")
 }

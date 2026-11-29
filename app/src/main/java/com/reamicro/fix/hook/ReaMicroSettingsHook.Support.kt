@@ -1019,46 +1019,20 @@ internal fun ReaMicroSettingsHook.settingsColorWithAlpha(color: Int, alpha: Floa
         Color.blue(color),
     )
 
-internal fun ReaMicroSettingsHook.setRotationEnabled(
-    enabled: Boolean,
-    currentState: RotationUiState,
-    updateRow: (String, Boolean) -> Unit,
-): Boolean {
-    settings.setRotationEnabled(enabled)
-    updateRow(ModuleSettings.KEY_ROTATION_ENABLED, enabled)
-    if (enabled) {
-        val nextState = if (
-            currentState.autoEnabled ||
-            currentState.portraitLockEnabled ||
-            currentState.landscapeLockEnabled
-        ) {
-            currentState
-        } else {
-            currentState.copy(autoEnabled = true)
-        }
-        rotationUiState = nextState
-        if (nextState.autoEnabled && !currentState.autoEnabled) {
-            settings.setRotationAutoEnabled(true)
-        }
-    }
-    applyCurrentRotation()
-    return enabled
-}
-
 internal fun ReaMicroSettingsHook.setRotationBaseEnabled(
     key: String,
     enabled: Boolean,
     updateRow: (String, Boolean) -> Unit,
 ): Boolean {
-    suppressRotationSnapshotSync()
     val nextState = currentRotationUiState().withBase(key, enabled)
-    rotationUiState = nextState
     when (key) {
         ModuleSettings.KEY_ROTATION_AUTO_ENABLED -> settings.setRotationAutoEnabled(enabled)
         ModuleSettings.KEY_ROTATION_PORTRAIT_LOCK_ENABLED -> settings.setRotationPortraitLockEnabled(enabled)
         ModuleSettings.KEY_ROTATION_LANDSCAPE_LOCK_ENABLED -> settings.setRotationLandscapeLockEnabled(enabled)
         else -> return false
     }
+    suppressRotationSnapshotSync()
+    rotationUiState = nextState
     ModuleSettings.ROTATION_BASE_KEYS.forEach { baseKey ->
         updateRow(baseKey, nextState.isEnabled(baseKey))
     }
@@ -1090,7 +1064,7 @@ internal fun ReaMicroSettingsHook.hasManualEditFeature(): Boolean =
     com.reamicro.fix.core.HostManualEditBindings.publisher != null
 
 internal fun ReaMicroSettingsHook.applyYouShuSourceEnabled(groupId: String, updateChecked: (Boolean) -> Unit) {
-    settings.setAssociationSearchSourceEnabled(groupId, true)
+    if (!saveSetting(groupId) { settings.setAssociationSearchSourceEnabled(groupId, true) }) return
     updateChecked(true)
     activityProvider()?.let { activity ->
         activity.runOnModuleUiThread {

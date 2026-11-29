@@ -632,18 +632,11 @@ internal object HostStorageQueries {
             }
         }
         private fun routes(out: Output) {
-            val nav = HostRuntimeQueries.navigation(bridge)
+            val nav = HostRuntimeQueries.navigation(bridge, calls)
             for (key in listOf("class:scope", "class:controller", "method:navigate", "method:pop", "method:controllerPop", "field:controller")) {
                 out.values[key] = nav.getValue(key)
             }
-            val homeNavigation = calls.calls(nav.getValue("method:pop")).single {
-                bridge.getMethodData(it.descriptor)?.let { target ->
-                    target.declaredClass?.descriptor == nav.getValue("class:controller") &&
-                        target.paramTypeNames == listOf("java.lang.Object", "kotlin.jvm.functions.Function1")
-                } == true
-            }
-            val homeField = requireNotNull(bridge.getFieldData((homeNavigation.arguments[1] as HostDexCalls.Field).descriptor))
-            check(Modifier.isStatic(homeField.modifiers))
+            val homeField = requireNotNull(bridge.getFieldData(nav.getValue("field:home")))
             val home = out.type("home", requireNotNull(homeField.type))
             val homeInit = home.methods.filter { it.name == "<clinit>" }.one("home route singleton")
             check(calls.writes(homeInit.descriptor).any { it.field == homeField.descriptor &&
@@ -723,7 +716,7 @@ internal object HostStorageQueries {
 
     /** Only the small bytecode facts not exposed by DexKit's reference graph are interpreted here. */
     private class StorageCode(apk: String) {
-        private val index = HostDexIndex.forApk(apk)
+        private val index = HostQuerySession.dexIndex(apk)
         fun hasMethod(id: String): Boolean = index.findMethod(id) != null
         fun classTokens(id: String): Set<String> = (index.method(id).implementation?.instructions ?: emptyList()).mapNotNull {
             if (it.opcode.toString() == "CONST_CLASS") ((it as? ReferenceInstruction)?.reference as? TypeReference)?.type else null

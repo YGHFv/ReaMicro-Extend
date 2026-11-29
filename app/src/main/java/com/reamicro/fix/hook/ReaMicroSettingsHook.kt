@@ -59,6 +59,8 @@ class ReaMicroSettingsHook(
     @Volatile internal var aboutVersionUiState: Any? = null
     @Volatile internal var currentSettingsNavGraphScope: Any? = null
     @Volatile internal var currentSettingsNavController: Any? = null
+    @Volatile private var nativeNavigationInstalled = false
+    internal var fallbackSettings: SemanticSettingsUiBridge? = null
 
     @Volatile internal var lastKnownNavGraphScope: Any? = null
     internal var pendingModuleSettingsRequest = false
@@ -134,6 +136,8 @@ class ReaMicroSettingsHook(
     fun install() {
         activeInstance = this
         com.reamicro.fix.reload.ModuleResources.cleanup {
+            nativeNavigationInstalled = false
+            fallbackSettings = null
             bookStructurePages.clear()
             navigationPages.clear()
             currentSettingsNavGraphScope = null
@@ -151,7 +155,8 @@ class ReaMicroSettingsHook(
         }
         HookRuntime.withManagementHooks {
             HostSettingsDialogs.install(classLoader, activityProvider)
-            if (!SemanticSettingsNavigation(this).install()) SemanticSettingsUiBridge(this).install()
+            nativeNavigationInstalled = SemanticSettingsNavigation(this).install()
+            if (!nativeNavigationInstalled) fallbackSettings = SemanticSettingsUiBridge(this).also { it.install() }
             hookModuleSettingsIntent()
         }
         if (!settings.snapshot().moduleEnabled) return
@@ -160,7 +165,7 @@ class ReaMicroSettingsHook(
             "externalSourceImportIntent" to ::hookExternalSourceImportIntent,
             "hostAccountSignOut" to ::hookHostAccountSignOut,
             "accountSecurityExtensions" to {
-                HookRuntime.withFeatureGate({ settings.snapshot().accountSwitchEntryEnabled }) {
+                HookRuntime.withFeatureGate({ settings.snapshot().let { it.canShowAccountSwitchEntry || it.canRunAccountDataExport } }) {
                     HostAccountSecurityBridge(this).install()
                 }
             },
@@ -305,11 +310,16 @@ class ReaMicroSettingsHook(
             activeInstance?.navigationPages?.prepareReload(activity)
         }
 
-        fun openDiscoverPage(): Boolean =
-            activeInstance?.let { hook ->
-                runCatching {
+        internal fun discoverRouteReady(): Boolean = activeInstance?.let {
+            it.nativeNavigationInstalled && it.navigationPages.canNavigate()
+        } == true
 
-                    hook.openInjectedRouteViaHostNavigation(InjectedRoute.Discover)
+        fun openDiscoverPage(): Boolean =
+            activeInstance?.takeIf { it.nativeNavigationInstalled }?.let { hook ->
+                runCatching {
+                    val settings = hook.settings.snapshot()
+                    settings.moduleEnabled && settings.onlineDiscoverEnabled && hook.navigationPages.canNavigate() &&
+                        hook.openInjectedRouteViaHostNavigation(InjectedRoute.Discover)
                 }.onFailure {
                     HookRuntime.log("$LOG_PREFIX open discover page failed: ${it.stackTraceToString()}")
                 }.getOrDefault(false)

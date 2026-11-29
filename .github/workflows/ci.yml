@@ -10,6 +10,7 @@ on:
       - "module/**"
       - "third_party/**"
       - "source-files/**"
+      - "tools/recompress-apk.py"
       - "config/detekt/**"
       - "gradle/**"
       - "gradle.properties"
@@ -121,7 +122,12 @@ jobs:
           retention-days: 14
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug
-      - name: Build release APK
+      - name: Build unsigned release APK and recompress with Zopfli
+        run: |
+          ./gradlew :app:assembleRelease
+          python3 tools/recompress-apk.py app/build/outputs/apk/release/app-release-unsigned.apk \
+            "$RUNNER_TEMP/reamicro-release-aligned.apk" --zipalign "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+      - name: Sign optimized release APK when configured
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -129,16 +135,18 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ] && [ -n "$RELEASE_KEY_PASSWORD" ]; then
-            mkdir -p signing
-            (umask 077; printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > signing/ci-release.jks)
-            export RELEASE_KEYSTORE_FILE="$GITHUB_WORKSPACE/signing/ci-release.jks"
+            KEYSTORE="$(mktemp "$RUNNER_TEMP/reamicro-signing-XXXXXX")"
+            trap 'rm -f "$KEYSTORE"' EXIT
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$KEYSTORE" \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" --ks-pass env:RELEASE_KEYSTORE_PASSWORD \
+              --key-pass env:RELEASE_KEY_PASSWORD --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/reamicro-release-signed.apk" "$RUNNER_TEMP/reamicro-release-aligned.apk"
             echo "RELEASE_SIGNING_ENABLED=true" >> "$GITHUB_ENV"
           else
-            unset RELEASE_KEYSTORE_FILE RELEASE_KEYSTORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
-            echo "Release signing secrets are incomplete; building unsigned release APK."
+            echo "Release signing secrets are incomplete; keeping the optimized release APK unsigned."
             echo "RELEASE_SIGNING_ENABLED=false" >> "$GITHUB_ENV"
           fi
-          ./gradlew :app:assembleRelease
 
       - name: Prepare and verify APK artifacts
         run: |
@@ -150,7 +158,7 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "artifacts/$DEBUG_APK"
           if [ "$RELEASE_SIGNING_ENABLED" = "true" ]; then
             RELEASE_APK="ReaMicro-Extend-${VERSION_NAME}-release.apk"
-            cp app/build/outputs/apk/release/app-release.apk "artifacts/$RELEASE_APK"
+            cp "$RUNNER_TEMP/reamicro-release-signed.apk" "artifacts/$RELEASE_APK"
             "$APKSIGNER" verify --verbose --print-certs "artifacts/$RELEASE_APK"
             DEBUG_CERT=$("$APKSIGNER" verify --print-certs "artifacts/$DEBUG_APK" | grep 'certificate SHA-256 digest:')
             RELEASE_CERT=$("$APKSIGNER" verify --print-certs "artifacts/$RELEASE_APK" | grep 'certificate SHA-256 digest:')
@@ -160,12 +168,13 @@ jobs:
             fi
           else
             RELEASE_APK="ReaMicro-Extend-${VERSION_NAME}-release-unsigned.apk"
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "artifacts/$RELEASE_APK"
+            cp "$RUNNER_TEMP/reamicro-release-aligned.apk" "artifacts/$RELEASE_APK"
             if "$APKSIGNER" verify "artifacts/$RELEASE_APK"; then
               echo "::error::Release APK unexpectedly has a signature."
               exit 1
             fi
           fi
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 "artifacts/$RELEASE_APK"
           set -- app/build/generated/reamicroModule/module/ReaMicro-Automation-Root-*.zip
           if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
             echo "::error::Expected exactly one generated Root module ZIP."
@@ -260,6 +269,3 @@ jobs:
             --title "$VERSION_NAME" \
             --notes-file "$RUNNER_TEMP/reamicro-release-notes.md"
           echo "已同步到模块仓库：$TAG"
-      - name: Remove CI signing material
-        if: always()
-        run: rm -f signing/ci-release.jks

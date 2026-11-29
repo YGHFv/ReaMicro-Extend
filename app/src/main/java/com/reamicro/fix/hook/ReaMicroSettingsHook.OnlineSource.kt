@@ -161,9 +161,9 @@ internal fun ReaMicroSettingsHook.confirmOnlineSourceDeletion(
             val result = runCatching { OnlineSourceStore.remove(activity.applicationContext, source.id, source) }
             activity.runOnModuleUiThread {
                 if (result.getOrDefault(false)) {
-                    settings.setOnlineSourceEnabled(source.id, false)
+                    val saved = saveSetting("online_source_enabled") { settings.setOnlineSourceEnabled(source.id, false) }
                     bumpOnlineSourceVersion()
-                    showToast("已移除在线源：${source.name}")
+                    if (saved) showToast("已移除在线源：${source.name}")
                     dialog.dismiss()
                     onRemoved()
                 } else if (dialog.isShowing) {
@@ -194,8 +194,7 @@ internal fun ReaMicroSettingsHook.renderOnlineSourceSwitch(source: OnlineSourceE
     }
     val onCheckedChange = functionProxy("OnlineSourceSwitch${source.id}", FUNCTION1_CLASS) { args ->
         val enabled = args?.getOrNull(0) as? Boolean ?: return@functionProxy targetUnit()
-        val applied = setOnlineSourceEnabled(source, enabled, ::updateChecked)
-        updateChecked(applied)
+        saveSetting("online_source_enabled") { updateChecked(setOnlineSourceEnabled(source, enabled, ::updateChecked)) }
         targetUnit()
     }
     nativeUi.settingsSwitch(checked, onCheckedChange, composer)
@@ -214,26 +213,25 @@ internal fun ReaMicroSettingsHook.setOnlineSourceEnabled(
     val context = activityProvider()?.applicationContext
     if (!OnlineSourceStore.isCurrent(source)) return false
     if (!source.hasLoginConfig || OnlineSourceAuth.hasSavedLogin(context, source)) {
-        return runCatching { OnlineSourceStore.withCurrent(source) {
+        return OnlineSourceStore.withCurrent(source) {
             settings.setOnlineSourceEnabled(source.id, true)
             true
-        } }.getOrDefault(false)
+        }
     }
     settings.setOnlineSourceEnabled(source.id, false)
     openOnlineSourceLoginDialog(source) { confirmed ->
         if (!OnlineSourceEnableRequests.current(source.id, request) ||
             !OnlineSourceStore.isCurrent(source) || !settings.snapshot().moduleEnabled) return@openOnlineSourceLoginDialog
         if (confirmed) {
-            val applied = runCatching { OnlineSourceStore.withCurrent(source) {
+            val applied = saveSetting("online_source_enabled") { OnlineSourceStore.withCurrent(source) {
                 settings.setOnlineSourceEnabled(source.id, true)
-            } }.isSuccess
-            if (!applied) { updateChecked(false); return@openOnlineSourceLoginDialog }
+            } }
+            if (!applied) return@openOnlineSourceLoginDialog
             updateChecked(true)
             bumpOnlineSourceVersion()
             showToast("已启用在线源：${source.name}")
         } else {
-            settings.setOnlineSourceEnabled(source.id, false)
-            updateChecked(false)
+            updateChecked(settings.isOnlineSourceEnabled(source.id))
         }
     }
     return false
@@ -939,14 +937,16 @@ internal fun ReaMicroSettingsHook.setAssociationSearchSourceEnabled(
     fun current(): Boolean = YouShuSourceRequests.current(this, request)
     fun openLogin() {
         if (!current()) return
-        settings.setAssociationSearchSourceEnabled(groupId, false)
+        if (!saveSetting(groupId) { settings.setAssociationSearchSourceEnabled(groupId, false) }) {
+            YouShuSourceRequests.complete(this, request)
+            return
+        }
         updateChecked(false)
         openYouShuLoginPage { loggedInAfterDialog ->
             if (!current()) return@openYouShuLoginPage
             if (loggedInAfterDialog) applyYouShuSourceEnabled(groupId, updateChecked)
             else {
-                settings.setAssociationSearchSourceEnabled(groupId, false)
-                updateChecked(false)
+                updateChecked(settings.snapshot().isSearchSourceGroupEnabled(groupId))
             }
             YouShuSourceRequests.complete(this, request)
         }
@@ -961,7 +961,7 @@ internal fun ReaMicroSettingsHook.setAssociationSearchSourceEnabled(
     val cookieHeader = YouShuLoginCookies.cookieHeader()
     if (!YouShuLoginCookies.hasLoginCookie(cookieHeader)) {
         openLogin()
-        return false
+        return settings.snapshot().isSearchSourceGroupEnabled(groupId)
     }
 
     verifyYouShuLoginAsync(
@@ -978,8 +978,7 @@ internal fun ReaMicroSettingsHook.setAssociationSearchSourceEnabled(
             }
             YouShuLoginStatus.EXPIRED -> openLogin()
             YouShuLoginStatus.UNKNOWN -> {
-                settings.setAssociationSearchSourceEnabled(groupId, previous)
-                updateChecked(previous)
+                updateChecked(settings.snapshot().isSearchSourceGroupEnabled(groupId))
                 activityProvider()?.let { activity ->
                     Toast.makeText(activity, "暂时无法确认优书网登录状态，请稍后重试", Toast.LENGTH_SHORT).show()
                 }

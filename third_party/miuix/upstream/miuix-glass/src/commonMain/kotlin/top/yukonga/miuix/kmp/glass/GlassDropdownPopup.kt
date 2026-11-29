@@ -37,6 +37,55 @@ object GlassDropdownDefaults {
     val StartCornerRadius: Dp = 4.dp
 }
 
+/**
+ * A glass dropdown menu anchored to a settings row.
+ *
+ * Keep it composed until the exit animation finishes.
+ *
+ * @param show Whether the panel is open. Row input and accessibility actions stop immediately
+ *   when this becomes false, while the exit animation finishes.
+ * @param onDismissRequest Called when an outside tap or Back requests dismissal.
+ * @param anchorBounds Row bounds in window coordinates (`boundsInWindow()`).
+ * @param backdrop Background sampled by the panel. Exclude the popup itself. `null` uses an
+ *   opaque fill while retaining the configured bloom stroke and shadow.
+ * @param modifier The modifier applied to the panel.
+ * @param anchor Optional row anchor. Hides the displayed value while open and aligns the panel
+ *   to bounds reported by [glassPopupAnchorValue], or [anchorBounds] if unavailable.
+ * @param sizing Panel size limits and window margin.
+ * @param visuals Panel surface appearance.
+ * @param cornerRadius Expanded panel corner radius.
+ * @param contentPadding Padding around the rows.
+ * @param content The rows. [GlassPopupItem] with `selected` shows a tick.
+ */
+@Composable
+fun BoxScope.GlassDropdownPopup(
+    show: Boolean,
+    onDismissRequest: () -> Unit,
+    anchorBounds: Rect,
+    backdrop: Backdrop?,
+    modifier: Modifier = Modifier,
+    anchor: GlassPopupAnchor? = null,
+    sizing: GlassPopupSizing = GlassPopupSizing(),
+    visuals: GlassPopupVisuals = GlassPopupDefaults.visuals(),
+    cornerRadius: Dp = GlassDropdownDefaults.CornerRadius,
+    contentPadding: PaddingValues = PaddingValues(vertical = GlassPopupDefaults.ContentPaddingVertical),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    GlassDropdownPopupContent(
+        show = show,
+        onDismissRequest = onDismissRequest,
+        anchorBounds = anchorBounds,
+        backdrop = backdrop,
+        modifier = modifier,
+        anchor = anchor,
+        sizing = sizing,
+        visuals = visuals,
+        cornerRadius = cornerRadius,
+        contentPadding = contentPadding,
+        content = content,
+    )
+}
+
 /** Shared dropdown renderer; the surface maps window bounds into the host. */
 @Composable
 internal fun BoxScope.GlassDropdownPopupContent(
@@ -154,7 +203,7 @@ internal fun BoxScope.GlassDropdownPopupContent(
 }
 
 /** Interpolates size and center independently for the dropdown's curved motion. */
-private fun arcFrame(
+internal fun arcFrame(
     anchor: Rect,
     valueAnchor: Rect?,
     end: Size,
@@ -180,10 +229,14 @@ private fun arcFrame(
     } else {
         placement.rect.right - startWidth / 2f
     }
-    val startCenterY = if (placement.alignTop) {
-        placement.rect.top + startHeight / 2f
-    } else {
-        placement.rect.bottom - startHeight / 2f
+    val targetAnchor = valueAnchor ?: anchor
+    val clampedAnchor = targetAnchor.top > placement.rect.top && targetAnchor.bottom < placement.rect.bottom
+    val minStartCenterY = placement.rect.top + startHeight / 2f
+    val maxStartCenterY = (placement.rect.bottom - startHeight / 2f).coerceAtLeast(minStartCenterY)
+    val startCenterY = when {
+        clampedAnchor -> targetAnchor.center.y.coerceIn(minStartCenterY, maxStartCenterY)
+        placement.alignTop -> minStartCenterY
+        else -> maxStartCenterY
     }
     val centerX = startCenterX + (placement.rect.center.x - startCenterX) * positionFraction
     val centerY = startCenterY + (placement.rect.center.y - startCenterY) * positionFraction

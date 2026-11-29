@@ -12,7 +12,7 @@ internal object HostCrashQueries {
     private fun List<MethodData>.one(role: String) = distinctBy { it.descriptor }.singleOrNull()
         ?: error("Crash reporting $role is missing or ambiguous")
     private fun ClassData.isA(name: String): Boolean = this.name == name || superClass?.isA(name) == true
-    fun query(bridge: DexKitBridge, apk: String): Map<String, String> {
+    fun query(bridge: DexKitBridge): Map<String, String> {
         fun anchor(vararg text: String) = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(*text)))
         val android = anchor("Fatal error during SentryAndroid.init(...)").one("Android SDK init")
         val core = anchor("Error in the 'OptionsConfiguration.configure' callback.", "Sentry has been already initialized. Previous configuration will be overwritten.").one("SDK init")
@@ -40,7 +40,7 @@ internal object HostCrashQueries {
         val predicate = requireNotNull(success.type).methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
             it.paramCount == 0 && it.returnTypeName == "boolean" && it.invokes.isEmpty() && it.usingFields.isEmpty()
         }.one("successful transport result")
-        check(HostDexCalls(apk).literals(predicate.descriptor) == listOf(1L))
+        check(predicate.constValues() == listOf(1L))
         val methods = linkedMapOf("androidInit" to android, "coreInit" to core, "ndkInit" to ndk,
             "androidNdkInit" to androidNdk, "preload" to preload, "performanceProvider" to performance,
             "preloadProvider" to preloadProvider, "send" to send, "successPredicate" to predicate)

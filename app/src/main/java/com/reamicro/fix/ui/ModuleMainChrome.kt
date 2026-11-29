@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,7 +40,6 @@ import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
@@ -49,15 +47,13 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.material.GlassDefaults
-import top.yukonga.miuix.kmp.material.GlassMaterials
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
-import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
-import top.yukonga.miuix.kmp.glass.glass
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.runtime.remember
 
 @Composable
 internal fun ModuleTopBar(
@@ -142,8 +138,7 @@ internal fun ModuleTopBar(
 @Composable
 internal fun ModuleBottomBar(
     titles: List<String>,
-    os3Icons: List<ImageVector>,
-    os4Icons: List<ImageVector>,
+    icons: List<ImageVector>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     config: ModuleThemeConfig,
@@ -152,98 +147,28 @@ internal fun ModuleBottomBar(
     val settings = config.active
     if (!settings.showNavigation) return
     val supported = isRuntimeShaderSupported()
-    val blurred = settings.blurEnabled && supported
-    val surface = MiuixTheme.colorScheme.surface
-    val dark = surface.luminance() < 0.5f
-    val style = GlassDefaults.style(dark)
-    if (settings.floatingNavigation) {
-        val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val captionInset by animateDpAsState(
-            targetValue = WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
-            animationSpec = tween(durationMillis = 300),
-            label = "moduleFloatingCaptionInset",
+    val blurred = settings.glassEnabled && settings.blurEnabled && supported
+    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    if (settings.bottomBarStyle == ModuleBottomBarStyle.Off) {
+        val surface = MiuixTheme.colorScheme.surface
+        val barBlurred = settings.blurEnabled && supported
+        val barColors = BlurDefaults.blurColors(
+            blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.8f))),
         )
-        val bottomInset = maxOf(navigationInset, captionInset)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(
-                    WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-                )
-                .padding(horizontal = if (config.style == ModuleUiStyle.OS4) 24.dp else 28.dp)
-                .padding(bottom = if (bottomInset > 0.dp) bottomInset + 8.dp else 28.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val width = Modifier.widthIn(max = 600.dp).fillMaxWidth()
-            if (config.style == ModuleUiStyle.OS3) {
-                val height = maxOf(64.dp, (33f + 28f * LocalDensity.current.fontScale).dp)
-                FloatingBottomBar(
-                    modifier = Modifier.widthIn(max = 600.dp),
-                    selectedIndex = selectedIndex,
-                    onSelected = onSelect,
-                    backdrop = backdrop,
-                    tabsCount = titles.size,
-                    isBlurEnabled = settings.glassEnabled && supported,
-                    height = height,
-                ) { activate ->
-                    os3Icons.forEachIndexed { index, icon ->
-                        FloatingBottomBarItem(
-                            selected = selectedIndex == index,
-                            onClick = { activate(index) },
-                            modifier = Modifier.defaultMinSize(minWidth = 76.dp),
-                        ) {
-                            Icon(icon, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(24.dp))
-                            Text(
-                                text = titles[index],
-                                color = LocalContentColor.current,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-            } else {
-                val items = remember(titles, os4Icons) {
-                    os4Icons.mapIndexed { index, icon -> GlassNavigationItem(icon = icon, label = titles[index]) }
-                }
-                GlassNavigationBar(
-                    items = items,
-                    selectedIndex = selectedIndex,
-                    onSelect = onSelect,
-                    backdrop = if (settings.glassEnabled && blurred) backdrop else null,
-                    defaultWindowInsetsPadding = false,
-                    style = style,
-                    modifier = width,
-                )
-            }
-        }
-    } else {
-        val useOs4Material = config.style == ModuleUiStyle.OS4 && settings.glassEnabled && blurred
-        val barModifier: Modifier = when {
-            useOs4Material -> Modifier.glass(
-                backdrop = backdrop,
-                shape = GlassShape(0.dp),
-                style = style,
-                material = GlassMaterials.actionBarMask(dark),
-                shading = false,
-            )
-            blurred -> Modifier.textureBlur(
-                backdrop = backdrop,
-                shape = RectangleShape,
-                blurRadius = 25f,
-                colors = BlurColors(blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.87f)))),
-            )
-            else -> Modifier
-        }
         NavigationBar(
+            modifier = if (barBlurred) {
+                Modifier.textureBlur(
+                    backdrop = backdrop,
+                    shape = RectangleShape,
+                    blurRadius = 25f,
+                    colors = barColors,
+                )
+            } else {
+                Modifier
+            },
+            color = if (barBlurred) Color.Transparent else surface,
             mode = settings.navigationMode,
-            color = if (blurred) Color.Transparent else surface,
-            modifier = barModifier,
         ) {
-            val icons = if (config.style == ModuleUiStyle.OS3) os3Icons else os4Icons
             icons.forEachIndexed { index, icon ->
                 NavigationBarItem(
                     selected = selectedIndex == index,
@@ -251,6 +176,75 @@ internal fun ModuleBottomBar(
                     icon = icon,
                     label = titles[index],
                 )
+            }
+        }
+        return
+    }
+    if (settings.bottomBarStyle == ModuleBottomBarStyle.OS4Glass) {
+        val glassItems = remember(titles, icons) {
+            icons.mapIndexed { index, icon ->
+                GlassNavigationItem(
+                    icon = icon,
+                    label = titles[index],
+                )
+            }
+        }
+        GlassNavigationBar(
+            items = glassItems,
+            selectedIndex = selectedIndex,
+            onSelect = onSelect,
+            backdrop = if (blurred) backdrop else null,
+            style = GlassDefaults.style(dark),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+        )
+        return
+    }
+    val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val captionInset by animateDpAsState(
+        targetValue = WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
+        animationSpec = tween(durationMillis = 300),
+        label = "moduleFloatingCaptionInset",
+    )
+    val bottomInset = maxOf(navigationInset, captionInset)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+            )
+            .padding(horizontal = 24.dp)
+            .padding(bottom = if (bottomInset > 0.dp) bottomInset + 8.dp else 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val height = maxOf(64.dp, (33f + 28f * LocalDensity.current.fontScale).dp)
+        FloatingBottomBar(
+            modifier = Modifier.widthIn(max = 600.dp),
+            selectedIndex = selectedIndex,
+            onSelected = onSelect,
+            backdrop = backdrop,
+            tabsCount = titles.size,
+            isBlurEnabled = blurred,
+            height = height,
+        ) { activate ->
+            icons.forEachIndexed { index, icon ->
+                FloatingBottomBarItem(
+                    selected = selectedIndex == index,
+                    onClick = { activate(index) },
+                    modifier = Modifier.defaultMinSize(minWidth = 76.dp),
+                ) {
+                    Icon(icon, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(24.dp))
+                    Text(
+                        text = titles[index],
+                        color = LocalContentColor.current,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

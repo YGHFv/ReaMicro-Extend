@@ -8,7 +8,7 @@ import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import org.luckypray.dexkit.result.MethodData
 
-/** Discover shares the stamps row when present, otherwise the original community row. */
+/** Locate the native profile entry used by Discover on each supported layout. */
 internal object HostDiscoverQueries {
     private fun List<MethodData>.one(label: String) = distinctBy { it.descriptor }.singleOrNull()
         ?: error("$label: expected one method, found ${distinctBy { it.descriptor }.map { it.descriptor }}")
@@ -26,9 +26,54 @@ internal object HostDiscoverQueries {
         val function = shared("clickable").paramTypes[4]
         put("class:composer", composer.descriptor); put("class:modifier", modifier.descriptor)
         put("class:vector", vector.descriptor); put("class:function0", function.descriptor)
-        val community = anchor("Colored.Book", "里程碑", "同好").filter { Modifier.isStatic(it.modifiers) &&
-            it.returnTypeName == "void" && composer.name in it.paramTypeNames }.one("community content")
+        val community = method(base.getValue("method:app.zhendong.reamicro.ui.profile.components.CommunityKt#Community"))
         save("community", community)
+        val icon = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+            it.paramTypeNames == listOf(vector.name, "java.lang.String", modifier.name, "long", composer.name, "int", "int") }.one("community trailing icon")
+        save("icon", icon)
+        val divider = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+            it.paramTypeNames == listOf(modifier.name, "long", composer.name, "int", "int") }.one("community divider")
+        save("divider", divider)
+        val aspectCtor = anchor("aspectRatio ", " must be > 0").filter { it.isConstructor && it.paramTypeNames == listOf("float") }.one("aspect ratio element")
+        save("aspectRatio", aspectCtor.callers.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == modifier.name &&
+            it.paramTypeNames == listOf(modifier.name, "float") }.one("aspect ratio modifier"))
+        val vertical = requireNotNull(bridge.getClassData(ui.getValue("class:verticalAlignment")))
+        put("class:verticalAlignment", vertical.descriptor)
+        put("constructor:verticalAlignment", vertical.methods.filter { it.isConstructor && it.paramTypeNames == listOf("float") }.one("vertical alignment constructor").descriptor)
+        val lazyRow = shared("lazyRow")
+        put("class:lazyState", lazyRow.paramTypes[1].descriptor)
+        save("lazyState", lazyRow.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == lazyRow.paramTypeNames[1] &&
+            it.paramTypeNames == listOf("int", composer.name, "int", "int") }.one("remember lazy list state"))
+        val weightType = requireNotNull(anchor("FontWeight(weight=").one("font weight identity").declaredClass)
+        put("class:fontWeight", weightType.descriptor)
+        put("constructor:fontWeight", weightType.methods.filter { it.isConstructor && it.paramTypeNames == listOf("int") }.one("font weight constructor").descriptor)
+        if ("同好" !in community.usingStrings) {
+            val grid = community.invokes.filter { it.usingStrings.containsAll(listOf("Colored.Book", "錾章", "同好")) &&
+                it.paramTypeNames == listOf("long", "long", modifier.name, HostClasses.Kotlin.FUNCTION1, composer.name, "int") &&
+                it.invokes.any { callee -> callee.descriptor == divider.descriptor } }.one("community grid")
+            val row = grid.invokes.filter { it.paramCount == 11 &&
+                it.paramTypeNames[0] == "java.lang.String" && it.paramTypeNames[2] == "java.lang.String" &&
+                it.paramTypeNames.drop(4) == listOf("long", "long", modifier.name, function.name, function.name, composer.name, "int")
+            }.one("community grid row")
+            val rows = flow.calls(grid.descriptor).filter { it.descriptor == row.descriptor }
+            check(rows.size == 2 && rows.first().arguments[2] == HostDexCalls.Text("錾章") &&
+                rows.last().arguments[0] == HostDexCalls.Text("同好")) { "Community grid rows changed" }
+            val cell = row.invokes.filter { it.paramTypeNames == listOf("int", "long", composer.name, modifier.name,
+                row.paramTypeNames[3], "java.lang.String") && it.invokes.any { callee -> callee.descriptor == icon.descriptor }
+            }.one("community grid cell")
+            val cells = flow.calls(row.descriptor).filter { it.descriptor == cell.descriptor }
+            val clickable = shared("clickable").descriptor
+            check(cells.size == 2 && cells.withIndex().all { (side, call) ->
+                val padding = call.arguments[3] as? HostDexCalls.Call
+                val click = padding?.arguments?.firstOrNull() as? HostDexCalls.Call
+                call.arguments[5] == HostDexCalls.Parameter(side * 2) && call.arguments[4] == HostDexCalls.Parameter(side * 2 + 1) &&
+                    click?.descriptor == clickable && click.arguments[4] == HostDexCalls.Parameter(7 + side)
+            }) { "Community grid labels, painters or clicks changed" }
+            val painter = grid.invokes.filter { it.paramTypeNames == listOf(vector.name, composer.name) &&
+                it.returnTypeName == row.paramTypeNames[1] }.one("community vector painter")
+            save("grid", grid); save("gridRow", row); save("painter", painter)
+            return@buildMap
+        }
         val stamps = "錾章" in community.usingStrings
         val routeName = "app.zhendong.reamicro.Route.${if (stamps) "Stamps" else "Community"}"
         val serializer = anchor(routeName).one("Discover anchor route serializer")
@@ -54,11 +99,9 @@ internal object HostDiscoverQueries {
             check(community.invokes.any { it.descriptor == target.descriptor }) { "Community does not call native $key" }
             save(key, target)
         }
-        val icon = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
-            it.paramTypeNames == listOf(vector.name, "java.lang.String", modifier.name, "long", composer.name, "int", "int") }.one("community trailing icon")
         val image = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
             it.paramTypeNames == listOf(vector.name, "java.lang.String", modifier.name, composer.name, "int", "int") }.one("community vector image")
-        save("icon", icon); save("image", image)
+        save("image", image)
         val rowImage = if (stamps) community.invokes.filter { Modifier.isStatic(it.modifiers) &&
             it.returnTypeName == "void" && it.paramCount == 10 &&
             it.paramTypeNames.slice(1..2) == listOf("java.lang.String", modifier.name) &&
@@ -80,22 +123,6 @@ internal object HostDiscoverQueries {
             it.paramTypeNames == listOf(modifier.name, "float") && calls.any { call -> call.descriptor == it.descriptor &&
                 call.arguments[1] == HostDexCalls.Call(dp.descriptor, listOf(HostDexCalls.Literal(24))) } }.one("community icon size")
         save("size", size)
-        val divider = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
-            it.paramTypeNames == listOf(modifier.name, "long", composer.name, "int", "int") }.one("community divider")
-        save("divider", divider)
-        val aspectCtor = anchor("aspectRatio ", " must be > 0").filter { it.isConstructor && it.paramTypeNames == listOf("float") }.one("aspect ratio element")
-        save("aspectRatio", aspectCtor.callers.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == modifier.name &&
-            it.paramTypeNames == listOf(modifier.name, "float") }.one("aspect ratio modifier"))
-        val vertical = requireNotNull(bridge.getClassData(ui.getValue("class:verticalAlignment")))
-        put("class:verticalAlignment", vertical.descriptor)
-        put("constructor:verticalAlignment", vertical.methods.filter { it.isConstructor && it.paramTypeNames == listOf("float") }.one("vertical alignment constructor").descriptor)
-        val lazyRow = shared("lazyRow")
-        put("class:lazyState", lazyRow.paramTypes[1].descriptor)
-        save("lazyState", lazyRow.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == lazyRow.paramTypeNames[1] &&
-            it.paramTypeNames == listOf("int", composer.name, "int", "int") }.one("remember lazy list state"))
-        val weightType = requireNotNull(anchor("FontWeight(weight=").one("font weight identity").declaredClass)
-        put("class:fontWeight", weightType.descriptor)
-        put("constructor:fontWeight", weightType.methods.filter { it.isConstructor && it.paramTypeNames == listOf("int") }.one("font weight constructor").descriptor)
         for (key in listOf("community", "icon", "image", "spacer", "divider", "text")) {
             val target = method(getValue("method:$key"))
             put("value:$key.composer", target.paramTypeNames.indices.single { target.paramTypeNames[it] == composer.name }.toString())
@@ -110,7 +137,7 @@ internal object HostDiscoverQueries {
 
     /** Follow only the discriminator's selected branch; do not match a sibling route. */
     private class Branches(apk: String, id: String) {
-        private val method = HostDexIndex.forApk(apk).method(id)
+        private val method = HostQuerySession.dexIndex(apk).method(id)
         fun references(discriminator: String, tag: Int, target: String): Boolean {
             val body = requireNotNull(method.implementation); val code = body.instructions.toList()
             val offsets = IntArray(code.size); var offset = 0

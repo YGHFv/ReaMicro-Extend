@@ -539,7 +539,7 @@ internal object HostSemanticCatalog {
         MemberRule("app.zhendong.reamicro.ui.home.components.HomeSearchBarKt#CloudResultList", "app.zhendong.reamicro.ui.home.components.HomeSearchBarKt", listOf("(L*;ILjava/util/List;L*;L*;I)V"), true, listOf("(", ")", "115网盘", "本地存储", "百度网盘", "阿里云盘"), emptyList(), emptyList()),
         MemberRule("app.zhendong.reamicro.ui.home.components.HomeSearchBarKt#ImportErrorDialog", "app.zhendong.reamicro.ui.home.components.HomeSearchBarKt", listOf("(Ljava/lang/String;Ljava/lang/String;L*;L*;I)V"), true, emptyList(), emptyList(), emptyList()),
         MemberRule("app.zhendong.reamicro.ui.home.components.HomeSearchBarKt#LocalResultList", "app.zhendong.reamicro.ui.home.components.HomeSearchBarKt", listOf("(L*;Ljava/util/List;L*;L*;I)V"), true, listOf(")", "本地存储("), emptyList(), emptyList()),
-        MemberRule("app.zhendong.reamicro.ui.profile.components.CommunityKt#Community", "app.zhendong.reamicro.ui.profile.components.CommunityKt", listOf("(L*;IZL*;I)V"), true, listOf("Colored.Book", "同好", "同步", "笔记", "里程碑"), emptyList(), emptyList()),
+        MemberRule("app.zhendong.reamicro.ui.profile.components.CommunityKt#Community", "app.zhendong.reamicro.ui.profile.components.CommunityKt", listOf("(L*;IZL*;I)V", "(L*;IL*;ZL*;I)V"), true, listOf("同步", "笔记", "里程碑"), emptyList(), emptyList()),
     )
     private fun methods9(): List<MemberRule> = listOf(
         MemberRule("app.zhendong.reamicro.ui.reader.ReaderScreenKt#BottomSheet", "app.zhendong.reamicro.ui.reader.ReaderScreenKt", listOf("(L*;L*;L*;L*;I)V"), true, emptyList(), emptyList(), emptyList()),

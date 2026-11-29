@@ -135,7 +135,7 @@ internal fun ReaMicroSettingsHook.openSyncBookLimitDialog(onSaved: () -> Unit = 
             if (value == null || value !in 1..ModuleSettings.MAX_SYNC_BOOK_LIMIT) {
                 status.text = "请输入 1～${ModuleSettings.MAX_SYNC_BOOK_LIMIT} 的整数"
             } else {
-                settings.setSyncBookLimit(value)
+                if (!saveSetting(ModuleSettings.KEY_SYNC_BOOK_LIMIT) { settings.setSyncBookLimit(value) }) return@setOnClickListener
                 bumpSyncSettingsVersion()
                 dialog.dismiss()
                 onSaved()

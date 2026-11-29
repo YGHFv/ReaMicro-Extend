@@ -3,7 +3,9 @@ package com.reamicro.fix.core
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.*
 import com.android.tools.smali.dexlib2.iface.reference.*
+import java.lang.reflect.Modifier
 import java.util.ArrayDeque
+import org.luckypray.dexkit.DexKitBridge
 
 /** Small, conservative reaching-value analysis for native API call arguments.
  * A value survives a control-flow merge only when every incoming path agrees.
@@ -27,7 +29,7 @@ internal class HostDexCalls(apk: String) {
     data class Comparison(val operation: String, val left: Value, val right: Value)
     data object Unknown : Value
 
-    private val index = HostDexIndex.forApk(apk)
+    private val index = HostQuerySession.dexIndex(apk)
     private data class Analysis(val calls: List<Call>, val writes: List<Write>, val casts: List<Cast>,
         val equalityTexts: List<EqualityText>, val nullDefaults: List<NullDefault>, val comparisons: List<Comparison> = emptyList())
     private val cache = HashMap<String, Analysis>()
@@ -38,6 +40,17 @@ internal class HostDexCalls(apk: String) {
     fun callsWithFields(descriptor: String, fields: Map<String, Long>): List<Call> =
         analyze(index.method(descriptor), knownFields = fields).calls
     fun writes(descriptor: String): List<Write> = analysis(descriptor).writes
+    fun capturedFields(bridge: DexKitBridge, construction: Call): Map<String, Value> =
+        writes(construction.descriptor).filter { it.receiver == Parameter(0) }.groupBy { it.field }
+            .mapNotNull { (descriptor, writes) ->
+                val field = bridge.getFieldData(descriptor) ?: return@mapNotNull null
+                if (!Modifier.isFinal(field.modifiers)) return@mapNotNull null
+                val value = writes.map { write ->
+                    val source = write.value
+                    if (source is Parameter) construction.arguments.getOrNull(source.index) else source
+                }.distinct().singleOrNull() ?: return@mapNotNull null
+                descriptor to value
+            }.toMap()
     fun writes(descriptor: String, parameters: Map<Int, Long>): List<Write> =
         analyze(index.method(descriptor), parameters).writes
     fun casts(descriptor: String): List<Cast> = analysis(descriptor).casts
@@ -49,8 +62,6 @@ internal class HostDexCalls(apk: String) {
     fun equalityTexts(descriptor: String): List<EqualityText> = analysis(descriptor).equalityTexts
     fun nullDefaults(descriptor: String): List<NullDefault> = analysis(descriptor).nullDefaults
     fun comparisons(descriptor: String): List<Comparison> = analysis(descriptor).comparisons
-    fun literals(descriptor: String): List<Long> = (index.method(descriptor).implementation?.instructions ?: emptyList())
-        .filter { it.opcode.toString().startsWith("CONST") }.mapNotNull { (it as? WideLiteralInstruction)?.wideLiteral }.distinct()
     private fun analysis(descriptor: String): Analysis = cache.getOrPut(descriptor) { analyze(index.method(descriptor)) }
     fun referencingType(type: String): List<String> = index.referencingType(type)
     private fun descriptor(m: MethodReference) = "${m.definingClass}->${m.name}(${m.parameterTypes.joinToString("")})${m.returnType}"
@@ -279,3 +290,8 @@ internal class HostDexCalls(apk: String) {
         return Analysis(calls, writes, casts, labels, nullDefaults, comparisons)
     }
 }
+
+internal fun Map<String, HostDexCalls.Value>.capturedNumbers(): Map<String, Long> = mapNotNull { (field, value) ->
+    if (value is HostDexCalls.Literal && field.substringAfterLast(':') in setOf("I", "B", "S", "Z", "J", "C"))
+        field to value.value else null
+}.toMap()

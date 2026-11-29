@@ -37,7 +37,7 @@ internal fun ReaMicroSettingsHook.renderAiApiSwitch(config: AiApiConfig, compose
     }
     val onCheckedChange = functionProxy("AiApiSwitch${config.id}", FUNCTION1_CLASS) { args ->
         val enabled = args?.getOrNull(0) as? Boolean ?: return@functionProxy targetUnit()
-        if (AiApiStore.setEnabled(activityProvider()?.applicationContext, config.id, enabled)) {
+        if (saveSetting("ai_api_enabled") { check(AiApiStore.setEnabled(activityProvider()?.applicationContext, config.id, enabled)) }) {
             updateChecked(enabled)
             bumpAiApiVersion()
         } else {

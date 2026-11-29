@@ -72,6 +72,10 @@ internal class SemanticSettingsUiBridge(private val hook: ReaMicroSettingsHook) 
 
     /** Uses the existing platform dialog controls while the full host Compose screen ABI is unavailable. */
     internal fun openSettings(): Unit = page("补全计划") { card, colors, current ->
+        if (!hook.settings.snapshot().moduleEnabled) {
+            action(card, colors, "启用补全") { hook.changeModuleEnabled(true) }
+            return@page
+        }
         card.addView(hook.settingsDialogStatus(current.context,
             "设置保存到当前宿主；可用功能由 DexKit 扫描确认。", colors))
         action(card, colors, "阅读") { readerSettings() }
@@ -84,7 +88,6 @@ internal class SemanticSettingsUiBridge(private val hook: ReaMicroSettingsHook) 
     }
 
     private fun readerSettings(): Unit = page("阅读") { card, colors, _ ->
-        toggle(card, colors, "长按功能", { it.readerLongPressEnabled }, hook.settings::setReaderLongPressEnabled)
         toggle(card, colors, "自动翻页", { it.readerAutoPageEnabled }, hook.settings::setReaderAutoPageEnabled)
         toggle(card, colors, "编辑覆盖", { it.readerEditOverwriteEnabled }, hook.settings::setReaderEditOverwriteEnabled)
         toggle(card, colors, "覆盖检查", { it.readerOverwriteCheckEnabled }, hook.settings::setReaderOverwriteCheckEnabled)
@@ -158,6 +161,7 @@ internal class SemanticSettingsUiBridge(private val hook: ReaMicroSettingsHook) 
 
     private fun accountSettings(): Unit = page("账户与编辑") { card, colors, _ ->
         toggle(card, colors, "账号数据导出", { it.accountExportEnabled }, hook.settings::setAccountExportEnabled)
+        toggle(card, colors, "账号切换入口", { it.accountSwitchEntryEnabled }, hook.settings::setAccountSwitchEntryEnabled)
         toggle(card, colors, "文件编辑", { it.editFileEnabled }, hook.settings::setEditFileEnabled)
     }
 
@@ -202,7 +206,10 @@ internal class SemanticSettingsUiBridge(private val hook: ReaMicroSettingsHook) 
             if (!ModuleResources.accepting || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
             runCatching {
                 dialog.get()?.dismiss()
-                val current = hook.settingsDialog(activity)
+                val nativeDialog = HostSettingsDialogs.ready
+                val current = if (nativeDialog) hook.settingsDialog(activity) else Dialog(activity).apply {
+                    requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+                }
                 dialog = WeakReference(current)
                 val colors = hook.SettingsDialogColors(activity)
                 val card = hook.settingsDialogCard(activity, colors)
@@ -215,7 +222,12 @@ internal class SemanticSettingsUiBridge(private val hook: ReaMicroSettingsHook) 
                 }
                 card.addView(close)
                 current.setOnCancelListener { if (!isRoot) openSettings() }
-                hook.showSettingsDialog(current, hook.settingsDialogScroll(activity, card), activity)
+                val contentView = hook.settingsDialogScroll(activity, card)
+                if (nativeDialog) hook.showSettingsDialog(current, contentView, activity)
+                else {
+                    current.setContentView(contentView)
+                    current.show()
+                }
             }.onFailure {
                 HookRuntime.logError("ReaMicro module settings dialog failed", it)
                 toast("设置暂时无法打开，请查看模块日志")
@@ -225,18 +237,20 @@ internal class SemanticSettingsUiBridge(private val hook: ReaMicroSettingsHook) 
 
     private fun toggle(card: LinearLayout, colors: ReaMicroSettingsHook.SettingsDialogColors, title: String,
         read: (ModuleSettingsSnapshot) -> Boolean, write: (Boolean) -> Unit) {
-        val row = hook.settingsDialogSwitchRow(card.context, title, read(hook.settings.snapshot()), colors)
+        var accepted = read(hook.settings.snapshot())
+        val row = hook.settingsDialogSwitchRow(card.context, title, accepted, colors)
         var updating = false
         row.setOnCheckedChangeListener { _, checked ->
             if (updating) return@setOnCheckedChangeListener
-            val saved = runCatching { write(checked) }.onFailure {
-                HookRuntime.logError("ReaMicro settings save failed: $title", it)
-            }.isSuccess
-            val actual = read(hook.settings.snapshot())
+            hook.saveSetting(title) {
+                write(checked)
+                val actual = read(hook.settings.snapshot())
+                accepted = actual
+                check(actual == checked)
+            }
             updating = true
-            row.isChecked = actual
+            row.isChecked = accepted
             updating = false
-            if (!saved || actual != checked) toast("保存失败，设置未更改")
         }
         card.addView(row)
     }

@@ -3,6 +3,10 @@ package com.reamicro.fix.ui
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -13,21 +17,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.LocalTaskAccount
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Check
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal enum class AccountDialog { Closed, Records, Tasks, Manage, Import, Remark, Delete }
+internal enum class AccountDialog { Closed, Manage, Import, Remark, Delete }
 
 internal class ModuleAccountsUi {
     var dialog by mutableStateOf(AccountDialog.Closed)
@@ -50,8 +53,6 @@ internal class ModuleAccountsUi {
 internal fun ModuleTaskAccountDialogs(
     ui: ModuleAccountsUi,
     accounts: List<LocalTaskAccount>,
-    selected: String?,
-    onSelect: (String?) -> Unit,
     onImport: (String) -> Unit,
     onChooseFile: () -> Unit,
     onSaveRemark: (LocalTaskAccount, String) -> Unit,
@@ -59,7 +60,6 @@ internal fun ModuleTaskAccountDialogs(
 ) {
     val value = if (ui.open) AccountWindowSession(ui.dialog, ui.editing, ui.credential, ui.error) else null
     RetainedWindowContent(value) { session, show, onDismissFinished ->
-        val filter = session.kind == AccountDialog.Records || session.kind == AccountDialog.Tasks
         AppWindowDialog(
             show = show,
             onDismissFinished = onDismissFinished,
@@ -67,7 +67,6 @@ internal fun ModuleTaskAccountDialogs(
                 AccountDialog.Import -> R.string.accounts_import
                 AccountDialog.Remark -> R.string.accounts_remark
                 AccountDialog.Delete -> R.string.accounts_delete
-                AccountDialog.Records, AccountDialog.Tasks -> R.string.accounts_filter
                 else -> R.string.accounts_manage
             }),
             onClose = ui::close,
@@ -87,46 +86,9 @@ internal fun ModuleTaskAccountDialogs(
             primaryEnabled = !ui.busy && (session.kind != AccountDialog.Import || session.credential.text.isNotBlank()),
             dangerous = session.kind == AccountDialog.Delete,
         ) {
-            when {
-                filter -> {
-                    BasicComponent(
-                        modifier = Modifier.semantics { this.selected = selected == null },
-                        title = stringResource(R.string.accounts_all),
-                        endActions = { if (selected == null) Icon(MiuixIcons.Basic.Check, null, tint = MiuixTheme.colorScheme.primary) },
-                        onClick = { onSelect(null); ui.close() },
-                    )
-                    accounts.forEach { account ->
-                        BasicComponent(
-                            modifier = Modifier.semantics { this.selected = selected == account.id },
-                            title = account.name,
-                            summary = account.id,
-                            endActions = { if (selected == account.id) Icon(MiuixIcons.Basic.Check, null, tint = MiuixTheme.colorScheme.primary) },
-                            onClick = { onSelect(account.id); ui.close() },
-                        )
-                    }
-                }
-                session.kind == AccountDialog.Manage -> {
-                    Text(stringResource(R.string.accounts_description), style = MiuixTheme.textStyles.body2)
-                    Spacer(Modifier.height(12.dp))
-                    CapsuleTextButton(label = stringResource(R.string.accounts_import)) { ui.show(AccountDialog.Import) }
-                    accounts.forEach { account ->
-                        val deleteDescription = stringResource(R.string.accounts_delete_named, account.label)
-                        BasicComponent(
-                            title = account.name,
-                            summary = account.id,
-                            onClick = { ui.editing = account; ui.remark.setTextAndPlaceCursorAtEnd(account.remark); ui.show(AccountDialog.Remark) },
-                            endActions = {
-                                TextButton(
-                                    text = stringResource(R.string.accounts_delete_action),
-                                    modifier = Modifier.semantics { contentDescription = deleteDescription },
-                                    colors = ButtonDefaults.textButtonColors(textColor = MiuixTheme.colorScheme.error),
-                                    onClick = { ui.editing = account; ui.show(AccountDialog.Delete) },
-                                )
-                            },
-                        )
-                    }
-                }
-                session.kind == AccountDialog.Import -> {
+            when (session.kind) {
+                AccountDialog.Manage -> AccountManageBody(ui = ui, accounts = accounts)
+                AccountDialog.Import -> {
                     Text(stringResource(R.string.accounts_import_description), style = MiuixTheme.textStyles.body2)
                     Spacer(Modifier.height(12.dp))
                     ModuleDialogTextField(
@@ -137,9 +99,9 @@ internal fun ModuleTaskAccountDialogs(
                         enabled = !ui.busy,
                     )
                     Spacer(Modifier.height(12.dp))
-                    TextButton(stringResource(R.string.accounts_choose_file), onClick = onChooseFile, enabled = !ui.busy)
+                    CapsuleTextButton(label = stringResource(R.string.accounts_choose_file), enabled = !ui.busy, onClick = onChooseFile)
                 }
-                session.kind == AccountDialog.Remark -> {
+                AccountDialog.Remark -> {
                     Text(session.account?.label.orEmpty(), style = MiuixTheme.textStyles.body2)
                     Spacer(Modifier.height(12.dp))
                     ModuleDialogTextField(state = ui.remark,
@@ -147,12 +109,13 @@ internal fun ModuleTaskAccountDialogs(
                         label = stringResource(R.string.accounts_remark_hint), enabled = !ui.busy,
                         modifier = Modifier.fillMaxWidth(), lineLimits = TextFieldLineLimits.SingleLine)
                 }
-                session.kind == AccountDialog.Delete -> {
+                AccountDialog.Delete -> {
                     Text(
                         stringResource(R.string.accounts_delete_confirm, session.account?.label.orEmpty()),
                         style = MiuixTheme.textStyles.body2,
                     )
                 }
+                AccountDialog.Closed -> Unit
             }
             if (ui.busy) Text(stringResource(
                 if (session.kind == AccountDialog.Delete) R.string.accounts_deleting else R.string.accounts_saving,
@@ -168,3 +131,71 @@ private data class AccountWindowSession(
     val credential: TextFieldState,
     val error: String,
 )
+
+@Composable
+private fun AccountManageBody(
+    ui: ModuleAccountsUi,
+    accounts: List<LocalTaskAccount>,
+) {
+    Text(stringResource(R.string.accounts_description), style = MiuixTheme.textStyles.body2)
+    Spacer(Modifier.height(12.dp))
+    CapsuleTextButton(label = stringResource(R.string.accounts_import)) { ui.show(AccountDialog.Import) }
+    Spacer(Modifier.height(12.dp))
+    if (accounts.isEmpty()) {
+        Text(
+            stringResource(R.string.accounts_empty_hint),
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    } else {
+        ModuleDialogCard {
+            accounts.forEachIndexed { index, account ->
+                val deleteDescription = stringResource(R.string.accounts_delete_named, account.label)
+                BasicComponent(
+                    title = account.label,
+                    summary = if (account.remark.isNotBlank()) "${account.name} · ${account.id}" else account.id,
+                    onClick = {
+                        ui.editing = account
+                        ui.remark.setTextAndPlaceCursorAtEnd(account.remark)
+                        ui.show(AccountDialog.Remark)
+                    },
+                    endActions = {
+                        if (useModuleGlass()) {
+                            GlassDialogButton(
+                                onClick = { ui.editing = account; ui.show(AccountDialog.Delete) },
+                                modifier = Modifier.semantics { contentDescription = deleteDescription },
+                                role = GlassDialogButtonRole.Destructive,
+                                cornerRadius = 50.dp,
+                                minWidth = 36.dp,
+                                minHeight = 34.dp,
+                                insideMargin = PaddingValues(horizontal = 12.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.accounts_delete_action),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        } else {
+                            TextButton(
+                                text = stringResource(R.string.accounts_delete_action),
+                                modifier = Modifier.semantics { contentDescription = deleteDescription },
+                                colors = ButtonDefaults.textButtonColors(
+                                    color = Color.Transparent,
+                                    textColor = MiuixTheme.colorScheme.error,
+                                ),
+                                onClick = { ui.editing = account; ui.show(AccountDialog.Delete) },
+                            )
+                        }
+                    },
+                )
+                if (index < accounts.lastIndex) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.45f),
+                    )
+                }
+            }
+        }
+    }
+}

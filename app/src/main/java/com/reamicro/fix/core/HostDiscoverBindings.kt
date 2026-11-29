@@ -29,6 +29,7 @@ internal object HostDiscoverBindings {
 
     class Contract internal constructor(val values: Map<String, String>, val loader: ClassLoader) {
         private val members = HostRuntimeBindings.Members(values, loader)
+        val hasGrid get() = "method:grid" in values
         fun type(key: String) = members.type(key)
         fun method(key: String) = members.method(key)
         fun field(key: String) = members.field(key)
@@ -42,12 +43,18 @@ internal object HostDiscoverBindings {
     private fun restore(values: Map<String, String>, loader: ClassLoader, ui: Map<String, String>): Contract {
         val required = linkedSetOf<String>()
         fun keys(kind: String, names: String) { names.split(' ').forEach { required += "$kind:$it" } }
-        keys("class", "composer modifier vector function0 callback fontWeight verticalAlignment lazyState")
-        keys("method", "community callback text weight clickable icon image rowImage spacer paddingAll size divider aspectRatio lazyState")
+        keys("class", "composer modifier vector function0 fontWeight verticalAlignment lazyState")
+        keys("method", "community icon divider aspectRatio lazyState")
         keys("constructor", "fontWeight verticalAlignment")
-        keys("field", "route callbackTag")
-        keys("value", "callbackTag community.composer icon.composer icon.modifier image.composer image.modifier spacer.composer spacer.modifier divider.composer divider.modifier text.composer text.modifier image.mask text.mask icon.tint divider.color clickable.callback clickable.modifier")
-        keys("value", "rowImage.composer rowImage.modifier rowImage.mask")
+        if ("method:grid" in values) {
+            keys("method", "grid gridRow painter")
+        } else {
+            keys("class", "callback")
+            keys("method", "callback text weight clickable image rowImage spacer paddingAll size")
+            keys("field", "route callbackTag")
+            keys("value", "callbackTag community.composer icon.composer icon.modifier image.composer image.modifier spacer.composer spacer.modifier divider.composer divider.modifier text.composer text.modifier image.mask text.mask icon.tint divider.color clickable.callback clickable.modifier")
+            keys("value", "rowImage.composer rowImage.modifier rowImage.mask")
+        }
         check(values.keys == required) { "Incomplete Discover contract: missing=${required - values.keys}; extra=${values.keys - required}" }
         val s = Contract(values.toMap(), loader)
         val modifier = s.type("modifier"); val composer = s.type("composer"); val vector = s.type("vector")
@@ -57,6 +64,23 @@ internal object HostDiscoverBindings {
             check(m.parameterTypes.toList() == args && m.returnType == result && Modifier.isStatic(m.modifiers) == static)
         }
         shape("icon", listOf(vector, string, modifier, long, composer, int, int), Void.TYPE)
+        shape("divider", listOf(modifier, long, composer, int, int), Void.TYPE)
+        shape("aspectRatio", listOf(modifier, float), modifier)
+        shape("lazyState", listOf(int, composer, int, int), s.type("lazyState"))
+        check(s.constructor("verticalAlignment").declaringClass == s.type("verticalAlignment") && s.constructor("verticalAlignment").parameterTypes.toList() == listOf(float))
+        check(s.constructor("fontWeight").declaringClass == s.type("fontWeight") && s.constructor("fontWeight").parameterTypes.toList() == listOf(int))
+        if (s.hasGrid) {
+            val community = s.method("community")
+            shape("community", listOf(community.parameterTypes.first(), int, modifier, java.lang.Boolean.TYPE, composer, int), Void.TYPE)
+            shape("grid", listOf(long, long, modifier, loader.loadClass(HostClasses.Kotlin.FUNCTION1), composer, int), Void.TYPE)
+            val painter = s.method("painter").returnType
+            val cellPainter = s.method("gridRow").parameterTypes[3]
+            check(!painter.isPrimitive && cellPainter.isAssignableFrom(painter))
+            shape("painter", listOf(vector, composer), painter)
+            shape("gridRow", listOf(string, painter, string, cellPainter, long, long, modifier,
+                s.type("function0"), s.type("function0"), composer, int), Void.TYPE)
+            return s
+        }
         shape("image", listOf(vector, string, modifier, composer, int, int), Void.TYPE)
         val rowImage = s.method("rowImage")
         if (rowImage != s.method("image")) {
@@ -68,11 +92,6 @@ internal object HostDiscoverBindings {
         }
         check(s.index("rowImage.mask") == rowImage.parameterCount - 1)
         shape("paddingAll", listOf(modifier, float), modifier); shape("size", listOf(modifier, float), modifier)
-        shape("aspectRatio", listOf(modifier, float), modifier)
-        shape("lazyState", listOf(int, composer, int, int), s.type("lazyState"))
-        check(s.constructor("verticalAlignment").declaringClass == s.type("verticalAlignment") && s.constructor("verticalAlignment").parameterTypes.toList() == listOf(float))
-        check(s.constructor("fontWeight").declaringClass == s.type("fontWeight") && s.constructor("fontWeight").parameterTypes.toList() == listOf(int))
-        shape("divider", listOf(modifier, long, composer, int, int), Void.TYPE)
         check(values.getValue("method:weight") == ui.getValue("method:weight")) {
             "Discover and native UI must use the same row weight"
         }

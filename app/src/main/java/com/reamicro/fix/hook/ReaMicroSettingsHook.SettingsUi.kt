@@ -27,10 +27,8 @@ internal fun ReaMicroSettingsHook.insertModuleSettingsItem(lazyListScope: Any) {
 }
 
 internal fun ReaMicroSettingsHook.insertAccountSwitchEntryItem(lazyListScope: Any) {
-    if (!settings.snapshot().moduleEnabled) return
-    injectingModuleItem.set(true)
-    runCatching {
-        addLazyItem(lazyListScope, ACCOUNT_SWITCH_ITEM_KEY) { composer ->
+    addLazyItem(lazyListScope, ACCOUNT_SWITCH_ITEM_KEY) { composer ->
+        if (settings.snapshot().canShowAccountSwitchEntry) {
             renderSettingsEntry(
                 title = ACCOUNT_SWITCH_TITLE,
                 callbackName = "OpenAccountSwitch",
@@ -38,10 +36,7 @@ internal fun ReaMicroSettingsHook.insertAccountSwitchEntryItem(lazyListScope: An
                 composer = composer,
             )
         }
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX failed to insert account switch entry: ${it.stackTraceToString()}")
     }
-    injectingModuleItem.set(false)
 }
 
 internal fun ReaMicroSettingsHook.renderSettingsEntry(
@@ -53,7 +48,9 @@ internal fun ReaMicroSettingsHook.renderSettingsEntry(
         targetUnit()
     }
     val onClick = functionProxy(callbackName, FUNCTION0_CLASS) {
-        openInjectedRouteViaHostNavigation(route)
+        if (route != InjectedRoute.AccountSwitch || settings.snapshot().canShowAccountSwitchEntry) {
+            openInjectedRouteViaHostNavigation(route)
+        }
         targetUnit()
     }
     nativeUi.settingsEntry(headline, onClick, composer)
@@ -90,6 +87,13 @@ internal fun ReaMicroSettingsHook.captureModuleNavigationScope(scope: Any) {
 
 private fun ReaMicroSettingsHook.deliverModuleSettingsRequest() {
     if (!pendingModuleSettingsRequest || moduleSettingsRequestPosted) return
+    fallbackSettings?.let { bridge ->
+        if (activityProvider()?.takeUnless { it.isFinishing || it.isDestroyed } != null) {
+            pendingModuleSettingsRequest = false
+            bridge.openSettings()
+        }
+        return
+    }
     if (lastKnownNavGraphScope == null) {
         val nav = com.reamicro.fix.core.HostRuntimeBindings.navigation
         val composition = com.reamicro.fix.core.HostCompositionBindings.current
@@ -263,6 +267,13 @@ internal fun ReaMicroSettingsHook.appTopBarMethod(): Method =
 internal fun ReaMicroSettingsHook.renderHostModuleSettingsContent(innerPaddings: Any, composer: Any) {
     val listContent = functionProxy("ModuleSettingsList", FUNCTION1_CLASS) { args ->
         val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
+        if (!settings.snapshot().moduleEnabled) {
+            addLazyItem(lazyListScope, ModuleSettings.KEY_MODULE_ENABLED.hashCode()) { itemComposer ->
+                renderHostActionCard(listOf(ActionRow(ModuleSettings.KEY_MODULE_ENABLED, "启用补全",
+                    onClick = { changeModuleEnabled(true) })), itemComposer)
+            }
+            return@functionProxy targetUnit()
+        }
         com.reamicro.fix.core.ModuleFeatureCatalog.features.forEachIndexed { index, feature ->
             val route = moduleFeatureRoute(feature.id)
             addLazyItem(lazyListScope, 0x524d5341 + index, itemKey = "reamicro-feature-${feature.id}") { itemComposer ->
@@ -1070,12 +1081,10 @@ internal fun ReaMicroSettingsHook.renderRotationCompletionSettingsContent(innerP
                     checked = rotationState.reverseEnabled,
                     checkedProvider = { currentRotationDisplayState().reverseEnabled },
                     syncWithSnapshot = true,
-                    onChanged = { checked, updateRow ->
-                        suppressRotationSnapshotSync()
-                        val nextState = currentRotationUiState().copy(reverseEnabled = checked)
-                        rotationUiState = nextState
-                        updateRow(ModuleSettings.KEY_ROTATION_REVERSE_ENABLED, checked)
+                    onChanged = { checked, _ ->
                         settings.setRotationReverseEnabled(checked)
+                        suppressRotationSnapshotSync()
+                        rotationUiState = currentRotationUiState().copy(reverseEnabled = checked)
                         applyCurrentRotation()
                         checked
                     },
@@ -1159,6 +1168,7 @@ internal fun ReaMicroSettingsHook.renderAccountSwitchContent(innerPaddings: Any,
 }
 
 internal fun ReaMicroSettingsHook.renderAccountSecurityExportContent(composer: Any) {
+    if (!settings.snapshot().canRunAccountDataExport) return
     accountListVersionValue()
     val accounts = accountController.displayAccounts()
     val expandedState = accountDataExportExpandedState(accounts.isNotEmpty())
@@ -1399,7 +1409,7 @@ internal fun ReaMicroSettingsHook.renderDictionarySettingsContent(innerPaddings:
                         title = "\u7981\u7528\u601d\u8003",
                         checked = dictionarySettings.disableThinking,
                         onChanged = { checked, _ ->
-                            AiApiStore.setDictionaryDisableThinking(activityProvider()?.applicationContext, checked)
+                            check(AiApiStore.setDictionaryDisableThinking(activityProvider()?.applicationContext, checked))
                             bumpAiApiVersion()
                             checked
                         },
@@ -1409,7 +1419,7 @@ internal fun ReaMicroSettingsHook.renderDictionarySettingsContent(innerPaddings:
                         title = "\u5355\u6b21\u5207\u6362",
                         checked = dictionarySettings.singleUsePreset,
                         onChanged = { checked, _ ->
-                            AiApiStore.setDictionarySingleUsePreset(activityProvider()?.applicationContext, checked)
+                            check(AiApiStore.setDictionarySingleUsePreset(activityProvider()?.applicationContext, checked))
                             bumpAiApiVersion()
                             checked
                         },
@@ -1695,7 +1705,7 @@ internal fun ReaMicroSettingsHook.renderHostSwitch(
     pendingStateUpdates.remove(row.key)?.let(::updateChecked)
     val onCheckedChange = functionProxy("ModuleSwitch${row.key}", FUNCTION1_CLASS) { args ->
         val newValue = args?.getOrNull(0) as? Boolean ?: return@functionProxy targetUnit()
-        updateRow(row.key, row.onChanged(newValue, ::updateRow))
+        saveSetting(row.key) { updateRow(row.key, row.onChanged(newValue, ::updateRow)) }
         targetUnit()
     }
     nativeUi.settingsSwitch(checked, onCheckedChange, composer)
@@ -1717,12 +1727,17 @@ internal fun ReaMicroSettingsHook.renderHostActionSwitch(
     }
     val onCheckedChange = functionProxy("ActionSwitch$key", FUNCTION1_CLASS) { args ->
         val newValue = args?.getOrNull(0) as? Boolean ?: return@functionProxy targetUnit()
-        updateChecked(newValue)
-        onChanged(newValue)
+        if (saveSetting(key) { onChanged(newValue) }) updateChecked(newValue)
         targetUnit()
     }
     nativeUi.settingsSwitch(checked, onCheckedChange, composer)
 }
+
+internal inline fun ReaMicroSettingsHook.saveSetting(key: String, save: () -> Unit): Boolean =
+    runCatching(save).onFailure {
+        HookRuntime.logError("$LOG_PREFIX settings save failed: $key", it)
+        showToast("保存失败，请重试")
+    }.isSuccess
 
 internal fun ReaMicroSettingsHook.renderHostDivider(composer: Any) {
     nativeUi.divider(dividerModifier(), composer)

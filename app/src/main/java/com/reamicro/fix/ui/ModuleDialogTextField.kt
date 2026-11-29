@@ -1,6 +1,7 @@
 package com.reamicro.fix.ui
 
 import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ internal fun ModuleDialogTextField(
     enabled: Boolean = true,
     lineLimits: TextFieldLineLimits = TextFieldLineLimits.Default,
     inputTransformation: InputTransformation? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     if (useModuleGlass()) {
         GlassTextField(
@@ -26,6 +28,7 @@ internal fun ModuleDialogTextField(
             enabled = enabled,
             lineLimits = lineLimits,
             inputTransformation = inputTransformation,
+            keyboardOptions = keyboardOptions,
         )
     } else {
         TextField(
@@ -35,6 +38,7 @@ internal fun ModuleDialogTextField(
             enabled = enabled,
             lineLimits = lineLimits,
             inputTransformation = inputTransformation,
+            keyboardOptions = keyboardOptions,
         )
     }
 }

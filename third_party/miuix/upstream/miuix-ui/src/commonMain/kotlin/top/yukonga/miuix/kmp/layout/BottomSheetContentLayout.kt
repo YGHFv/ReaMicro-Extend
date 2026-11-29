@@ -3,6 +3,8 @@
 
 package top.yukonga.miuix.kmp.layout
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
@@ -87,9 +89,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.DialogLayout
+import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
@@ -98,6 +103,89 @@ internal interface BottomSheetNestedScrollConnection : NestedScrollConnection {
 }
 
 internal val LocalBottomSheetNestedScrollConnection = staticCompositionLocalOf<BottomSheetNestedScrollConnection?> { null }
+
+/**
+ * Shared overlay-hosted bottom sheet layout supporting an overlaid header over scrollable content.
+ */
+@Suppress("ktlint:compose:modifier-not-used-at-root")
+@Composable
+fun BottomSheetOverlayLayout(
+    show: Boolean,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    startAction: @Composable (() -> Unit)? = null,
+    endAction: @Composable (() -> Unit)? = null,
+    headerBottomContent: @Composable () -> Unit = {},
+    backgroundColor: Color = BottomSheetDefaults.backgroundColor(),
+    enableWindowDim: Boolean = true,
+    cornerRadius: Dp = BottomSheetDefaults.cornerRadius,
+    sheetMaxWidth: Dp = BottomSheetDefaults.maxWidth,
+    onDismissRequest: (() -> Unit)? = null,
+    onDismissFinished: (() -> Unit)? = null,
+    outsideMargin: DpSize = BottomSheetDefaults.outsideMargin,
+    insideMargin: DpSize = BottomSheetDefaults.insideMargin,
+    defaultWindowInsetsPadding: Boolean = true,
+    dragHandleColor: Color = BottomSheetDefaults.dragHandleColor(),
+    allowDismiss: Boolean = true,
+    enableNestedScroll: Boolean = true,
+    renderInRootScaffold: Boolean = true,
+    dimColor: Color = MiuixTheme.colorScheme.windowDimming,
+    motion: SheetMotion = SheetMotion.Default,
+    overlayHeader: Boolean = false,
+    surface: (@Composable BottomSheetSurfaceScope.() -> Modifier)? = null,
+    foregroundSurface: (@Composable BottomSheetSurfaceScope.() -> Modifier)? = null,
+    headerBackground: (@Composable (scrollOffset: () -> Float, headerHeightPx: () -> Int) -> Unit)? = null,
+    bodyModifier: (@Composable (scrollOffset: () -> Float) -> Modifier)? = null,
+    backgroundModifier: (@Composable (scrollOffset: () -> Float) -> Modifier)? = null,
+    scrollOffset: (() -> Float)? = null,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    BottomSheetContentLayout(
+        show = show,
+        backgroundColor = backgroundColor,
+        cornerRadius = cornerRadius,
+        sheetMaxWidth = sheetMaxWidth,
+        outsideMargin = outsideMargin,
+        insideMargin = insideMargin,
+        dragHandleColor = dragHandleColor,
+        popupHost = { visible, hostContent ->
+            val visibleState = remember { mutableStateOf(false) }
+            SideEffect { visibleState.value = visible }
+            DialogLayout(
+                visible = visibleState,
+                enableWindowDim = false,
+                enterTransition = EnterTransition.None,
+                exitTransition = ExitTransition.None,
+                enableAutoLargeScreen = false,
+                renderInRootScaffold = renderInRootScaffold,
+            ) {
+                hostContent()
+            }
+        },
+        modifier = modifier,
+        title = title,
+        startAction = startAction,
+        endAction = endAction,
+        headerBottomContent = headerBottomContent,
+        enableWindowDim = enableWindowDim,
+        onDismissRequest = onDismissRequest,
+        onDismissFinished = onDismissFinished,
+        defaultWindowInsetsPadding = defaultWindowInsetsPadding,
+        allowDismiss = allowDismiss,
+        enableNestedScroll = enableNestedScroll,
+        dimColor = dimColor,
+        motion = motion,
+        surface = surface,
+        overlayHeader = overlayHeader,
+        foregroundSurface = foregroundSurface,
+        headerBackground = headerBackground,
+        backgroundModifier = backgroundModifier,
+        bodyModifier = bodyModifier,
+        scrollOffset = scrollOffset,
+        paddedContent = content,
+        content = {},
+    )
+}
 
 /**
  * Internal shared layout logic for [OverlayBottomSheet] and [WindowBottomSheet].

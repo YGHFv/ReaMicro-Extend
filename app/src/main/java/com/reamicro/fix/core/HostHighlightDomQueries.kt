@@ -74,8 +74,8 @@ internal object HostHighlightDomQueries {
         method("source.tag", tag)
         for ((role, step) in listOf("previous" to -1L, "next" to 1L)) {
             val candidate = neighbors.entries.single { (_, leaf) ->
-                leaf.usingNumbers.any { it.opCode in setOf(0xd0, 0xd8) && it.longValue() == step } &&
-                    leaf.usingNumbers.none { it.opCode in setOf(0xd0, 0xd8) && it.longValue() == -step }
+                val increments = leaf.numericOperands { it == 0xd0 || it == 0xd8 }
+                step in increments && -step !in increments
             }
             method(role, candidate.key)
         }

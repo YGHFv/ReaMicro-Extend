@@ -74,7 +74,7 @@ internal object HostNativeUiQueries {
             it.paramTypeNames == listOf("long") && it.returnTypeName == "int" } }.one("Android paint color conversion"))
         save("colorFromArgb", find(MethodMatcher.create().paramTypes("int").returnType("long")).filter { m ->
             Modifier.isStatic(m.modifiers) && m.usingFields.any { it.field.declaredClassName == colorFormat.className } &&
-                m.usingNumbers.any { it.longValue() == 32L } && m.invokes.isEmpty()
+                32L in m.numericOperands() && m.invokes.isEmpty()
         }.one("ARGB color encoding"))
         for ((prefix, owner) in listOf("color" to "androidx.compose.material3.ColorScheme", "typography" to "androidx.compose.material3.Typography")) {
             properties.filterKeys { it.startsWith("field:$owner#") }.forEach { (key, value) ->

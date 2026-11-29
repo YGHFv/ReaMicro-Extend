@@ -117,13 +117,19 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.ModuleLauncherActivity"
+            android:exported="false"
+            android:relinquishTaskIdentity="true"
+            android:theme="@style/NoDisplayTheme" />
+
         <activity-alias
             android:name=".ui.ModuleLauncherAlias"
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -136,7 +142,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_02"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -149,7 +155,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_03"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -162,7 +168,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_04"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -175,7 +181,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_05"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -188,7 +194,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_06"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -201,7 +207,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_07"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -214,7 +220,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_08"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -227,7 +233,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_09"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -240,7 +246,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher_10"
             android:label="@string/module_name"
-            android:targetActivity=".ui.ModuleMainActivity">
+            android:targetActivity=".ui.ModuleLauncherActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

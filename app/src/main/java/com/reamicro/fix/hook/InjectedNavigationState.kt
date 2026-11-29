@@ -63,6 +63,9 @@ internal class InjectedNavigationState(private val hook: ReaMicroSettingsHook) {
         }
     }
 
+    fun canNavigate(): Boolean = pendingPage == null && nativeSnapshot == null && restoredController.get() == null &&
+        hook.currentSettingsNavController?.let { !entries(it).isNullOrEmpty() } == true
+
     fun navigate(scope: Any, target: InjectedRoute): Boolean {
         capture(scope)
         val controller = HostNavigation.controller(scope)

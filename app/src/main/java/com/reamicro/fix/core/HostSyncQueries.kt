@@ -142,18 +142,11 @@ internal object HostSyncQueries {
             .one("sync restore book"))
         val unpack = method("onlineUnpack", anchor(bridge, "Skip unreadable EPUB entry while extracting: ")
             .one("sync EPUB extraction"))
-        // 恢复协程分支复杂，调用关系直接检查 DEX 指令，不依赖参数流分析的可达性。
-        val dex = HostDexIndex.forApk(apk)
-        fun invokedBy(descriptor: String) = (dex.method(descriptor).implementation?.instructions ?: emptyList()).mapNotNull { instruction ->
-            val ref = (instruction as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)
-                ?.reference as? com.android.tools.smali.dexlib2.iface.reference.MethodReference
-            ref?.let { "${it.definingClass}->${it.name}(${it.parameterTypes.joinToString("")})${it.returnType}" }
-        }
-        val restoreInvokes = invokedBy(restoreBook.descriptor)
-        check(unpack.descriptor in restoreInvokes || restoreInvokes.filter {
-            it.startsWith(unpack.descriptor.substringBefore("->") + "->") &&
-                it.contains("(${file.descriptor}${file.descriptor}") && it.endsWith(")V")
-        }.any { unpack.descriptor in invokedBy(it) }) {
+        check(restoreBook.invokes.any { callee -> callee.descriptor == unpack.descriptor ||
+            callee.className == unpack.className && callee.returnTypeName == "void" &&
+                callee.paramTypeNames.take(2) == listOf(file.name, file.name) &&
+                callee.invokes.any { it.descriptor == unpack.descriptor }
+        }) {
             "Sync restore does not call the queried EPUB extractor or its default-argument wrapper"
         }
         val syncBook = type("onlineSyncBook", requireNotNull(anchor(bridge, "S3SyncBook(book=")

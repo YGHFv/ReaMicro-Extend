@@ -3,12 +3,16 @@
 
 package top.yukonga.miuix.kmp.nav.transition
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -18,13 +22,35 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObserverModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.observeReads
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.transition.internal.LocalNavExpansionState
 import top.yukonga.miuix.kmp.nav.transition.internal.NavCornerShape
+import top.yukonga.miuix.kmp.nav.transition.internal.NavExpansionBinding
+import top.yukonga.miuix.kmp.nav.transition.internal.NavExpansionState
 import top.yukonga.miuix.kmp.nav.transition.internal.NavSourceOutline
+import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
 
 internal enum class NavSourceDrawing { InPlace, Handoff, Covered }
 
@@ -159,4 +185,149 @@ internal fun LayoutCoordinates.navVisibleBoundsOf(source: LayoutCoordinates): Re
     if (!clipped.isFinite || clipped.isEmpty) return null
     val viewport = Rect(0f, 0f, size.width.toFloat(), size.height.toFloat())
     return clipped.intersect(viewport).takeUnless { it.isEmpty }
+}
+
+/**
+ * Binds this component to [route] for [NavTransitions.Expansion]. Navigate using the application's
+ * normal click callback. Attach after outer padding and before the component's surface/clip.
+ * Supply its background and outline (convex or star-shaped polygon, without holes). When several
+ * components bind the same route, the pressed component wins.
+ * [sourceKey] can reconnect this source after it is composed again. Keep it stable and unique
+ * among sources for the same destination in the same origin entry.
+ */
+fun Modifier.navTransitionSource(
+    route: NavKey,
+    cornerRadius: Dp = 16.dp,
+    containerColor: Color = Color.Unspecified,
+    corners: NavTransitionCorners = NavTransitionCorners(cornerRadius),
+    shape: Shape? = null,
+    sourceKey: String? = null,
+): Modifier = this then NavTransitionSourceElement(route, cornerRadius, containerColor, corners, shape, sourceKey)
+
+private data class NavTransitionSourceElement(
+    val route: NavKey,
+    val cornerRadius: Dp,
+    val containerColor: Color,
+    val corners: NavTransitionCorners,
+    val shape: Shape?,
+    val sourceKey: String?,
+) : ModifierNodeElement<NavTransitionSourceNode>() {
+    override fun create() = NavTransitionSourceNode(this)
+
+    override fun update(node: NavTransitionSourceNode) {
+        node.element = this
+        node.refresh()
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "navTransitionSource"
+        properties["route"] = route
+    }
+}
+
+private class NavTransitionSourceNode(var element: NavTransitionSourceElement) :
+    DelegatingNode(),
+    CompositionLocalConsumerModifierNode,
+    ObserverModifierNode {
+    private var recording: NavSourceRecordingNode? = null
+
+    override fun onAttach() = refresh()
+
+    override fun onObservedReadsChanged() = refresh()
+
+    override fun onReset() = clearRecording()
+
+    override fun onDetach() = clearRecording()
+
+    fun refresh() {
+        if (!isAttached) return
+        observeReads {
+            val state = checkNotNull(currentValueOf(LocalNavExpansionState)) { "Route-bound navigation sources require a NavDisplay" }
+            if (!state.usesExpansion(element.route)) {
+                clearRecording()
+                return@observeReads
+            }
+            val origin = checkNotNull(currentValueOf(LocalNavTransitionScope).entryKey) { "Navigation sources must belong to a destination entry" }
+            val context = currentValueOf(LocalGraphicsContext)
+            val old = recording
+            val node = if (old != null && old.matches(state, origin, element.route, element.sourceKey, context)) {
+                old
+            } else {
+                clearRecording()
+                val source = NavTransitionSource(context)
+                delegate(NavSourceRecordingNode(state, origin, element.route, element.sourceKey, source)).also { recording = it }
+            }
+            node.update(element)
+            node.source.density = currentValueOf(LocalDensity)
+            node.source.layoutDirection = currentValueOf(LocalLayoutDirection)
+            node.source.squircleEnabled = currentValueOf(LocalSquircleEnabled) && isRuntimeShaderSupported()
+        }
+    }
+
+    private fun clearRecording() {
+        recording?.let {
+            it.release()
+            undelegate(it)
+        }
+        recording = null
+    }
+}
+
+private class NavSourceRecordingNode(
+    private val state: NavExpansionState,
+    private val origin: NavKey,
+    private val route: NavKey,
+    private val sourceKey: String?,
+    val source: NavTransitionSource,
+) : DelegatingNode(),
+    GlobalPositionAwareModifierNode,
+    DrawModifierNode {
+    private lateinit var binding: NavExpansionBinding
+
+    init {
+        delegate(
+            SuspendingPointerInputModifierNode {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val pressedBinding = binding
+                    state.activate(pressedBinding)
+                    source.setPressed(true)
+                    try {
+                        if (waitForUpOrCancellation(pass = PointerEventPass.Initial) != null) {
+                            awaitPointerEvent(PointerEventPass.Final)
+                        }
+                    } finally {
+                        state.deactivate(pressedBinding)
+                        source.setPressed(false)
+                    }
+                }
+            },
+        )
+    }
+
+    fun matches(state: NavExpansionState, origin: NavKey, route: NavKey, sourceKey: String?, context: GraphicsContext): Boolean = this.state === state && this.origin == origin && this.route == route && this.sourceKey == sourceKey && source.graphicsContext === context
+
+    fun update(element: NavTransitionSourceElement) {
+        if (::binding.isInitialized) {
+            binding.cornerRadius = element.cornerRadius
+            binding.containerColor = element.containerColor
+            binding.corners = element.corners
+        } else {
+            binding = NavExpansionBinding(origin, route, source, element.cornerRadius, element.containerColor, element.corners, sourceKey)
+            state.bind(binding)
+        }
+        source.shape = element.shape
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        source.placed(coordinates)
+        if (sourceKey != null) state.reconnectPlacedSource(binding)
+    }
+
+    override fun ContentDrawScope.draw() = source.draw(this)
+
+    fun release() {
+        if (::binding.isInitialized) state.unbind(binding)
+        source.detach()
+    }
 }

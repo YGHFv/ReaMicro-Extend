@@ -19,13 +19,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.reamicro.fix.R
+import com.reamicro.fix.cloud.local.LocalTaskAccount
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.IconButtonDefaults
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
@@ -49,16 +49,8 @@ internal fun ModuleToolbarAction(
     popupAnchor: GlassPopupAnchor? = null,
 ) {
     val vector = moduleActionIcon(icon)
-    val os4 = LocalModuleThemeConfig.current.style == ModuleUiStyle.OS4
-    val iconSize = if (os4) 28.dp else when (icon) {
-        ModuleActionIcon.Accounts, ModuleActionIcon.Sort, ModuleActionIcon.Delete -> 24.dp
-        ModuleActionIcon.Close -> 27.dp
-        ModuleActionIcon.SelectAll -> 25.dp
-        else -> vector.defaultWidth
-    }
-    val buttonSize = if (os4) {
-        GlassTopAppBarDefaults.ButtonSize
-    } else IconButtonDefaults.MinWidth
+    val iconSize = 28.dp
+    val buttonSize = GlassTopAppBarDefaults.ButtonSize
     val actionModifier = modifier.semantics {
         role = Role.Button
         if (!enabled || !canActivate) disabled()
@@ -161,6 +153,125 @@ internal fun ModuleTaskSortAction(
             anchorContent = {
                 Icon(
                     imageVector = moduleActionIcon(ModuleActionIcon.Sort),
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+internal fun ModuleAccountFilterAction(
+    accounts: List<LocalTaskAccount>,
+    selectedAccountId: String?,
+    onSelectAccount: (String?) -> Unit,
+    onManageAccounts: () -> Unit,
+    enabled: Boolean,
+    canActivate: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val anchor = rememberGlassPopupAnchor()
+    val glass = useModuleGlass()
+    LaunchedEffect(enabled, canActivate) { if (!enabled || !canActivate) expanded = false }
+    LaunchedEffect(expanded) { onExpandedChange(expanded) }
+    val allLabel = stringResource(R.string.accounts_all)
+    val manageLabel = stringResource(R.string.accounts_manage)
+    val select: (String?) -> Unit = { id ->
+        expanded = false
+        onSelectAccount(id)
+    }
+    Box {
+        ModuleToolbarAction(
+            icon = ModuleActionIcon.Accounts,
+            description = stringResource(R.string.accounts_filter),
+            onClick = { expanded = !expanded },
+            popupAnchor = if (glass) anchor else null,
+            enabled = enabled,
+            canActivate = canActivate,
+        )
+        if (!glass) {
+            val optionCount = accounts.size + 2
+            OverlayListPopup(
+                show = expanded,
+                alignment = PopupPositionProvider.Align.End,
+                onDismissRequest = { expanded = false },
+            ) {
+                ListPopupColumn {
+                    DropdownImpl(
+                        text = allLabel,
+                        optionSize = optionCount,
+                        index = 0,
+                        isSelected = selectedAccountId == null,
+                        onSelectedIndexChange = { select(null) },
+                    )
+                    accounts.forEachIndexed { idx, account ->
+                        DropdownImpl(
+                            text = account.label,
+                            optionSize = optionCount,
+                            index = idx + 1,
+                            isSelected = selectedAccountId == account.id,
+                            onSelectedIndexChange = { select(account.id) },
+                        )
+                    }
+                    DropdownImpl(
+                        text = manageLabel,
+                        optionSize = optionCount,
+                        index = optionCount - 1,
+                        isSelected = false,
+                        onSelectedIndexChange = {
+                            expanded = false
+                            onManageAccounts()
+                        },
+                    )
+                }
+            }
+        }
+    }
+    if (glass) {
+        val filterItems = buildList {
+            add(
+                DropdownItem(
+                    text = allLabel,
+                    selected = selectedAccountId == null,
+                    onClick = { select(null) },
+                ),
+            )
+            accounts.forEach { account ->
+                add(
+                    DropdownItem(
+                        text = account.label,
+                        selected = selectedAccountId == account.id,
+                        onClick = { select(account.id) },
+                    ),
+                )
+            }
+        }
+        val entries = listOf(
+            DropdownEntry(items = filterItems),
+            DropdownEntry(
+                items = listOf(
+                    DropdownItem(
+                        text = manageLabel,
+                        onClick = {
+                            expanded = false
+                            onManageAccounts()
+                        },
+                    ),
+                ),
+            ),
+        )
+        ScaffoldGlassIconMenu(
+            show = expanded,
+            anchor = anchor,
+            onDismissRequest = { expanded = false },
+            backdrop = LocalModuleSceneBackdrop.current,
+            entries = entries,
+            anchorContent = {
+                Icon(
+                    imageVector = moduleActionIcon(ModuleActionIcon.Accounts),
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = MiuixTheme.colorScheme.onSurface,

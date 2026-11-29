@@ -21,7 +21,7 @@ internal object HostCrashBindings {
     fun rescan(session: HostQuerySession.Session) = query(session, true)
     private fun query(session: HostQuerySession.Session, force: Boolean) =
         session.query(KEY, force, validate = { restore(it, session.loader) },
-            find = { HostCrashQueries.query(it, session.apk) }).values.toMap()
+            find = HostCrashQueries::query).values.toMap()
     class Contract internal constructor(val guards: List<Pair<Method, Any?>>, val deopt: List<Method>)
     internal fun restore(values: Map<String, String>, loader: ClassLoader): Contract {
         val providers = values.getValue("value:initProviders").toInt().also { check(it in 0..8) }

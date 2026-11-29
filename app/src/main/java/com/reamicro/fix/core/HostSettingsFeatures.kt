@@ -79,27 +79,44 @@ internal object HostSettingsFeatures {
                 method.usingFields.any { it.field.declaredClassName == state.name }
         }.one("settings root")
         val composer = root.paramTypeNames[1]
-        val bodies = root.invokes.filter { it.name == "<init>" }.mapNotNull { it.declaredClass }
-            .distinctBy { it.descriptor }.flatMap { it.methods }.filter { method ->
-                method.paramTypeNames == List(3) { "java.lang.Object" } && method.returnTypeName == "java.lang.Object" &&
-                    method.invokes.any { call ->
-                        call.paramCount == 12 && call.paramTypeNames[8] == "kotlin.jvm.functions.Function1" &&
-                            call.paramTypeNames.takeLast(3) == listOf(composer, "int", "int") && call.returnTypeName == "void"
-                    }
+        fun constants(construction: HostDexCalls.Call) = flow.capturedFields(bridge, construction).capturedNumbers()
+        val function3 = requireNotNull(bridge.getClassData(HostClasses.Kotlin.FUNCTION3))
+        val invoke = function3.methods.filter {
+            it.paramTypeNames == List(3) { "java.lang.Object" } && it.returnTypeName == "java.lang.Object"
+        }.one("settings content interface")
+        val bodies = flow.calls(root.descriptor).flatMap { construction ->
+            val owner = (construction.arguments.firstOrNull() as? HostDexCalls.Allocation)?.type
+                ?.let(bridge::getClassData) ?: return@flatMap emptyList()
+            if (!construction.descriptor.startsWith("${owner.descriptor}-><init>(") ||
+                owner.interfaces.none { it.descriptor == function3.descriptor }) return@flatMap emptyList()
+            val dispatch = owner.methods.filter { it.name == invoke.name && it.methodSign == invoke.methodSign }.one("settings content callback")
+            val selected = flow.callsWithFields(dispatch.descriptor, constants(construction))
+            val delegates = selected.filter { it.arguments == (0..3).map { index -> HostDexCalls.Parameter(index) } }
+                .mapNotNull { bridge.getMethodData(it.descriptor) }.filter { it.className == owner.name && it.methodSign == invoke.methodSign }
+            (listOf(dispatch to selected) + delegates.map { it to flow.calls(it.descriptor) }).filter { (_, calls) ->
+                calls.any { call -> bridge.getMethodData(call.descriptor)?.let {
+                    it.paramCount == 12 && it.paramTypeNames[8] == HostClasses.Kotlin.FUNCTION1 &&
+                        it.paramTypeNames.takeLast(3) == listOf(composer, "int", "int") && it.returnTypeName == "void"
+                } == true }
             }
-        val body = bodies.one("settings lazy content")
-        val builderClass = requireNotNull(body.invokes.filter {
-            it.name == "<init>" && it.declaredClass?.interfaces?.any { type ->
-                type.name == "kotlin.jvm.functions.Function1"
+        }
+        val (body, bodyCalls) = bodies.distinct().singleOrNull() ?: error("Settings lazy content missing or ambiguous")
+        val builderConstruction = bodyCalls.filter { call ->
+            call.arguments.firstOrNull() is HostDexCalls.Allocation && bridge.getMethodData(call.descriptor)?.let {
+                it.isConstructor && it.declaredClass?.interfaces?.any { type -> type.name == HostClasses.Kotlin.FUNCTION1 } == true
             } == true
-        }.one("settings list callback").declaredClass)
+        }.distinct().single()
+        val builderClass = requireNotNull(bridge.getMethodData(builderConstruction.descriptor)?.declaredClass)
         val builder = builderClass.methods.filter {
             it.name == "invoke" && it.paramTypeNames == listOf("java.lang.Object") && it.returnTypeName == "java.lang.Object"
         }.one("settings list builder")
-        check(builder.invokes.any { it.name == "<init>" && vm.name in it.paramTypeNames }) {
+        val builderConstants = constants(builderConstruction)
+        val calls = flow.callsWithFields(builder.descriptor, builderConstants)
+        val builderMethods = calls.mapNotNull { bridge.getMethodData(it.descriptor) }.distinctBy { it.descriptor }
+        check(builderMethods.any { it.isConstructor && vm.name in it.paramTypeNames }) {
             "Settings list callback is not linked to the settings view model"
         }
-        val itemDefault = builder.invokes.filter {
+        val itemDefault = builderMethods.filter {
             Modifier.isStatic(it.modifiers) && it.paramCount == 4 && it.paramTypeNames.takeLast(3) ==
                 listOf("java.lang.String", "kotlin.jvm.functions.Function3", "int") && it.returnTypeName == "void"
         }.one("settings lazy item default")
@@ -107,23 +124,6 @@ internal object HostSettingsFeatures {
             !Modifier.isStatic(it.modifiers) && it.paramTypeNames ==
                 listOf("java.lang.Object", "java.lang.Object", "kotlin.jvm.functions.Function3") && it.returnTypeName == "void"
         }.one("settings lazy item")
-        fun constants(construction: HostDexCalls.Call): Map<String, Long> = flow.writes(construction.descriptor).mapNotNull { write ->
-            val value = when (val source = write.value) {
-                is HostDexCalls.Literal -> source
-                is HostDexCalls.Parameter -> construction.arguments.getOrNull(source.index) as? HostDexCalls.Literal
-                else -> null
-            } ?: return@mapNotNull null
-            val field = requireNotNull(bridge.getFieldData(write.field))
-            if (write.receiver != HostDexCalls.Parameter(0) || !Modifier.isFinal(field.modifiers) ||
-                field.typeName !in setOf("int", "byte", "short", "boolean", "long", "char")) return@mapNotNull null
-            write.field to value.value
-        }.toMap()
-        val builderConstruction = flow.calls(body.descriptor).filter { call ->
-            call.arguments.firstOrNull() is HostDexCalls.Allocation && bridge.getMethodData(call.descriptor)?.let {
-                it.isConstructor && it.declaredClass?.descriptor == builderClass.descriptor
-            } == true
-        }.distinct().single()
-        val builderConstants = constants(builderConstruction)
         val captures = listOf("viewModel" to vm, "navigation" to root.paramTypes[0]).associate { (role, type) ->
             val field = flow.castsWithFields(builder.descriptor, builderConstants).filter { it.type == type.descriptor }
                 .mapNotNull { it.value as? HostDexCalls.Field }.distinct().single()
@@ -142,7 +142,6 @@ internal object HostSettingsFeatures {
         // constrained only by final fields written from their constructor arguments.
         data class Entry(val construction: HostDexCalls.Call, val callback: org.luckypray.dexkit.result.ClassData,
             val callbackConstruction: HostDexCalls.Call)
-        val calls = flow.callsWithFields(builder.descriptor, builderConstants)
         val entries = calls.filter { it.descriptor == itemDefault.descriptor }.mapNotNull { registration ->
             val wrapper = registration.arguments.getOrNull(2) as? HostDexCalls.Allocation ?: return@mapNotNull null
             val construction = calls.singleOrNull { call -> call.arguments.firstOrNull() == wrapper &&

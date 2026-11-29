@@ -107,13 +107,14 @@ internal fun CapsuleButton(icon: ImageVector, label: String, onClick: () -> Unit
 }
 
 @Composable
-internal fun CapsuleTextButton(label: String, onClick: () -> Unit) {
+internal fun CapsuleTextButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val content: @Composable RowScope.() -> Unit = {
         Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
     if (useModuleGlass()) {
         GlassDialogButton(
             onClick = onClick,
+            enabled = enabled,
             minWidth = 35.dp, minHeight = 35.dp, cornerRadius = 50.dp,
             insideMargin = PaddingValues(horizontal = 10.dp),
             content = content,
@@ -121,6 +122,7 @@ internal fun CapsuleTextButton(label: String, onClick: () -> Unit) {
     } else {
         Button(
             onClick = onClick,
+            enabled = enabled,
             minWidth = 35.dp, minHeight = 35.dp, cornerRadius = 50.dp,
             colors = ButtonDefaults.buttonColors(
                 color = MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),

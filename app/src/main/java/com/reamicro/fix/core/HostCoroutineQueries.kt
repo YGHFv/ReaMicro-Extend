@@ -40,7 +40,7 @@ internal object HostCoroutineQueries {
             it.invokes.any { call -> call.descriptor == "Ljava/util/concurrent/locks/LockSupport;->parkNanos(Ljava/lang/Object;J)V" } &&
             it.invokes.any { call -> call.descriptor == "Ljava/lang/Thread;->interrupted()Z" } }.one("runBlocking")
         val delay = find("long", continuation.name, result = "java.lang.Object").filter { Modifier.isStatic(it.modifiers) &&
-            it.usingNumbers.any { n -> n.longValue() == Long.MAX_VALUE } && it.invokes.any { call ->
+            Long.MAX_VALUE in it.numericOperands() && it.invokes.any { call ->
                 call.paramCount == 2 && call.paramTypeNames.first() == "long" && call.returnTypeName == "void" &&
                     call.declaredClass?.let { Modifier.isInterface(it.modifiers) } == true } }.one("delay")
         val withContext = anchor("Already suspended").filter { Modifier.isStatic(it.modifiers) &&
@@ -118,7 +118,7 @@ internal object HostCoroutineQueries {
             .distinctBy { it.descriptor }.singleOrNull()?.let { method("kotlinx.coroutines.BuildersKt#runBlocking", it.descriptor) }
         bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
             .paramTypes("long", continuation).returnType("java.lang.Object")))
-            .filter { Modifier.isStatic(it.modifiers) && it.usingNumbers.any { n -> n.longValue() == Long.MAX_VALUE } &&
+            .filter { Modifier.isStatic(it.modifiers) && Long.MAX_VALUE in it.numericOperands() &&
                 it.invokes.any { m -> m.paramCount == 2 && m.paramTypeNames.first() == "long" &&
                     m.returnTypeName == "void" && m.declaredClass?.let { Modifier.isInterface(it.modifiers) } == true } }
             .distinctBy { it.descriptor }.singleOrNull()?.let { method("kotlinx.coroutines.DelayKt#delay", it.descriptor) }

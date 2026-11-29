@@ -1,7 +1,7 @@
 package com.reamicro.fix.cloud.webdav
 
 import android.content.Context
-import android.content.SharedPreferences
+import com.reamicro.fix.settings.putStoredValue
 import com.reamicro.fix.cloud.api.ApiServerSettingsStore
 import com.reamicro.fix.online.OnlineSourceStore
 import com.reamicro.fix.association.provider.ExternalSourceLoader
@@ -153,14 +153,14 @@ internal class ModuleConfigStore(private val context: Context) {
                         stores.forEach { (store, values) ->
                             writtenPrefs += store
                             val editor = context.getSharedPreferences(store, Context.MODE_PRIVATE).edit()
-                            values.forEach { (key, value) -> put(editor, key, value) }
+                            values.forEach { (key, value) -> editor.putStoredValue(key, value) }
                             check(editor.commit()) { "模块配置保存失败" }
                         }
                     } catch (error: Throwable) {
                         writtenPrefs.asReversed().forEach { store ->
                             runCatching {
                                 val editor = context.getSharedPreferences(store, Context.MODE_PRIVATE).edit().clear()
-                                oldPrefs.getValue(store).forEach { (key, value) -> put(editor, key, requireNotNull(value)) }
+                                oldPrefs.getValue(store).forEach { (key, value) -> editor.putStoredValue(key, requireNotNull(value)) }
                                 check(editor.commit())
                             }.onFailure(error::addSuppressed)
                         }
@@ -182,15 +182,4 @@ internal class ModuleConfigStore(private val context: Context) {
         }
     }
 
-    private fun put(editor: SharedPreferences.Editor, key: String, value: Any) {
-        when (value) {
-            is Boolean -> editor.putBoolean(key, value)
-            is Int -> editor.putInt(key, value)
-            is Long -> editor.putLong(key, value)
-            is Float -> editor.putFloat(key, value)
-            is String -> editor.putString(key, value)
-            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-            else -> error("不支持的配置类型")
-        }
-    }
 }

@@ -70,6 +70,7 @@ import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.getRoundedCorner
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
  * Internal shared layout logic for [OverlayDialog] and [WindowDialog].
@@ -443,7 +444,8 @@ internal fun DialogContent(
                             val insetBottom = if (defaultWindowInsetsPadding) {
                                 maxOf(
                                     imeInsets.getBottom(density),
-                                    navBarInsets.getBottom(density) + captionBarInsets.getBottom(density),
+                                    navBarInsets.getBottom(density),
+                                    captionBarInsets.getBottom(density),
                                 )
                             } else {
                                 0

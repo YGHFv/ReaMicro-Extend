@@ -12,7 +12,7 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.integration.WindowPopupScope
-import top.yukonga.miuix.kmp.integration.captureBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.reamicro.fix.ui.liquid.rememberCombinedBackdrop
 
 internal val LocalModuleThemeConfig = compositionLocalOf { ModuleThemeConfig() }
@@ -50,7 +50,7 @@ internal fun ModuleWindowPopupHost(content: @Composable () -> Unit) {
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
             ) {
                 androidx.compose.foundation.layout.Box(
-                    Modifier.then(if (capture) Modifier.captureBackdrop(bodyBackdrop) else Modifier),
+                    Modifier.then(if (capture) Modifier.layerBackdrop(bodyBackdrop) else Modifier),
                 ) {
                     content()
                 }

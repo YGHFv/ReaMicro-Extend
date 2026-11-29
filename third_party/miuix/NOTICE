@@ -1,31 +1,34 @@
 Miuix sources: https://github.com/compose-miuix-ui/miuix
-Upstream tag: v0.9.5-rc01
-Upstream commit: 542463a0863b393a3d6052237daae6c3da217e70
-Integration version: 0.9.5-rc01
+Upstream tag: v0.9.5-rc02
+Upstream commit: e636bd6c07f14d588fe084f0c3a5b57eafe20230
+Integration version: 0.9.5-rc02
 Compose Multiplatform Android artifacts: 1.13.0-rc01
-Android Gradle Plugin: 9.5.2; Kotlin: 2.4.21; compileSdk: 37.2; build tools: 37.0.0
+Android Gradle Plugin: 9.5.3; Kotlin: 2.4.21; compileSdk: 37.2; build tools: 37.0.0
+Unused material3-window-size-class and kotlinx-collections-immutable dependencies
+are omitted by the Android adapters; retained sources do not reference them.
 
-Only the Android dependency closure used by this application is included.
-Shared commonMain sources are required by Android; other platform source sets are not included.
-SOURCE_MANIFEST.json records hashes for all 205 retained Kotlin files: 150 exact upstream
-files and 55 derived subsets. The derived files omit unused declarations/imports or icon
-weights; retained declaration bodies and icon path data are unchanged. Default aliases
-and Regular icon glyphs are included. No component rendering or animation is rewritten.
-231 Android baseline profile rules retain only classes present in the compiled application.
+Only commonMain and androidMain source files needed by the app, its Android
+adapters and their dependencies are included. Unused components and other
+platforms are excluded at source level; R8 and resource shrinking are disabled.
+Icons and glass-icons retain 14 selected source files, including all declarations
+and weights in each retained file. No source file is trimmed or rewritten.
+SOURCE_MANIFEST.json records all 211 retained Kotlin files; each is byte-identical
+to the pinned upstream source. The 449 Android baseline profile rules are also
+copied directly from upstream.
 
 Android build adapters and integration wrappers are provided by ReaMicro Extend.
-GlassDialog, GlassDialogButton, GlassCard, GlassTopAppBar, GlassNavigationBar,
-GlassIconButton, GlassIconDropdownMenu, GlassDropdownPreference and GlassTextField
-use upstream renderers. Glass components retain their upstream opaque fallback.
-WindowDialogHost supplies upstream WindowComponentHost; GlassDialog/OverlayDialog
-own their contents, scrim and motion. The optional AOSP transition uses the upstream
-glassDialogSurface with the application's navigation transition.
-WindowPopupScope isolates a platform window's popup roots. Menus render outside the
-recorded dialog body, so each glass surface samples only content below it.
-The entry-based dropdown adapter follows rc01's value-anchor tracking, fresh-bound
-wait and disposal lifecycle while supporting disabled unknown selections.
-ScaffoldGlassIconMenu only hosts the menu and follows the upstream anchor lifecycle;
-it does not copy popup animation or rendering.
-CapturedBackdrop preserves single recording and visibility with rc01's recorder lifecycle.
+Glass dialogs, cards, text fields, menus, app bars and navigation use upstream
+renderers and their opaque fallbacks. RC2's layerBackdrop supplies recording and
+drawing directly; the old CapturedBackdrop recorder has been removed.
+WindowDialogHost supplies upstream WindowComponentHost. Dialogs use upstream
+OverlayDialog and GlassDialog motion. The page AOSP transition follows the RC2
+example implementation; Expansion sources use upstream navTransitionSource.
+WindowPopupScope isolates popup roots in an independent platform window.
+The entry dropdown adapter retains disabled/unknown selected values, which are
+not supported by the upstream string-list preference; it delegates rendering,
+layout, animation and anchor tracking to the RC2 glass components.
+ScaffoldGlassIconMenu supplies the Scaffold host for the upstream BoxScope menu.
+Task time pickers add application accessibility actions around NumberPicker.
+These wrappers leave upstream component rendering and animation unchanged.
 
 The upstream source is licensed under Apache License 2.0; see upstream/LICENSE.

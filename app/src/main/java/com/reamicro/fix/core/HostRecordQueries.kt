@@ -21,7 +21,7 @@ internal object HostRecordQueries {
     fun query(apk: String, types: Map<String, String>, scalarFormatters: Set<String> = emptySet(),
         allowPartial: Boolean = false): Map<String, String> {
         val aliases = types.filterKeys { it.startsWith("class:") }.entries.groupBy({ it.value }, { it.key.removePrefix("class:") })
-        val index = HostDexIndex.forApk(apk)
+        val index = HostQuerySession.dexIndex(apk)
         // A value-class formatter changes the printed representation, not the field's origin.
         // Only admit the independently identified Color formatter, never an arbitrary String call.
         val color = types["class:androidx.compose.ui.graphics.Color"]?.let(index::classByType)

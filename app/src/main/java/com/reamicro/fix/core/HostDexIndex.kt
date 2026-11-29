@@ -7,11 +7,10 @@ import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.io.File
-import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
 /** Owned by a query session: DEX bytes and indexes are released when that session closes. */
-internal class HostDexIndex(apk: String, apks: List<String> = listOf(apk)) {
+internal class HostDexIndex(apks: List<String>) {
     private val classesByType = buildMap<String, ClassDef> {
         apks.forEachIndexed { index, path ->
             for (type in load(File(path), requireDex = index == 0)) {
@@ -52,24 +51,13 @@ internal class HostDexIndex(apk: String, apks: List<String> = listOf(apk)) {
     fun referencingType(type: String): List<String> = typeReferences[type].orEmpty()
 
     companion object {
-        fun forApk(apk: String): HostDexIndex = HostQuerySession.dexIndex(apk) ?: HostDexIndex(apk)
-
         private fun descriptor(method: Method) =
             "${method.definingClass}->${method.name}(${method.parameterTypes.joinToString("")})${method.returnType}"
 
-        private fun load(file: File, requireDex: Boolean): List<ClassDef> {
-            val zip = try { ZipFile(file) } catch (_: ZipException) {
-                return file.inputStream().buffered().use {
-                    DexBackedDexFile.fromInputStream(Opcodes.getDefault(), it).classes.toList()
-                }
-            }
-            return zip.use {
-                // Do not ask dexlib to probe every image/resource as a DEX and create thousands
-                // of NotADexFile exceptions. Read each actual DEX entry exactly once.
-                it.hostDexEntries(requireDex).flatMap { entry ->
-                    it.getInputStream(entry).buffered().use { input ->
-                        DexBackedDexFile.fromInputStream(Opcodes.getDefault(), input).classes.toList()
-                    }
+        private fun load(file: File, requireDex: Boolean): List<ClassDef> = ZipFile(file).use { zip ->
+            zip.hostDexEntries(requireDex).flatMap { entry ->
+                zip.getInputStream(entry).buffered().use { input ->
+                    DexBackedDexFile.fromInputStream(Opcodes.getDefault(), input).classes.toList()
                 }
             }
         }

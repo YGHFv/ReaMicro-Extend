@@ -338,6 +338,9 @@ data class ModuleSettingsSnapshot(
     val canRunAccountDataExport: Boolean
         get() = canRunAccountCompletion && accountExportEnabled
 
+    val canShowAccountSwitchEntry: Boolean
+        get() = canRunAccountCompletion && accountSwitchEntryEnabled
+
     val canRunStartupCacheCleanup: Boolean
         get() = canRunAccountCompletion && accountCacheCleanupEnabled
 

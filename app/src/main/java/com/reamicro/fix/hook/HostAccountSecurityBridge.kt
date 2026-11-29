@@ -28,17 +28,17 @@ internal class HostAccountSecurityBridge(private val hook: ReaMicroSettingsHook)
                     if (param.throwable != null || !symbols.type("info").isInstance(symbols.field("builder.info").get(owner)) ||
                         !symbols.type("viewModel").isInstance(symbols.field("builder.viewModel").get(owner))) return
                     val settings = hook.settings.snapshot()
-                    if (!settings.canRunAccountCompletion) return
+                    if (!settings.canShowAccountSwitchEntry && !settings.canRunAccountDataExport) return
                     val scope = param.args.firstOrNull()?.takeIf(symbols.type("listScope")::isInstance) ?: return
                     ModuleResources.lease()?.use {
-                        hook.insertAccountSwitchEntryItem(scope)
+                        if (settings.canShowAccountSwitchEntry) hook.insertAccountSwitchEntryItem(scope)
                         if (settings.canRunAccountDataExport) {
                             hook.addLazyItem(scope, 0x524D7061, itemKey = "reamicro-account-data-export") { composer ->
                                 hook.renderAccountSecurityExportContent(composer)
                             }
                         }
                         if (installed.compareAndSet(false, true)) {
-                            HookRuntime.logAlways("ReaMicro settings placement: account-switch inserted in native account configuration")
+                            HookRuntime.logAlways("ReaMicro native account settings: switch=${settings.canShowAccountSwitchEntry}, data=${settings.canRunAccountDataExport}")
                         }
                     }
                 }

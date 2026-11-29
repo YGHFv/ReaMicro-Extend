@@ -313,7 +313,11 @@ class ReaMicroHookEntry {
 
     private fun disableSearchSource(source: BookSource, message: String) {
         val groupId = ModuleSettings.searchSourceGroupId(source) ?: source.id
-        moduleSettings.setAssociationSearchSourceEnabled(groupId, false)
+        runCatching { moduleSettings.setAssociationSearchSourceEnabled(groupId, false) }.onFailure {
+            HookRuntime.logError("$LOG_PREFIX failed to disable search source", it)
+            postCurrentActivityUi { activity -> Toast.makeText(activity, "开关保存失败，请重试", Toast.LENGTH_SHORT).show() }
+            return
+        }
         postCurrentActivityUi { activity ->
             Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
         }

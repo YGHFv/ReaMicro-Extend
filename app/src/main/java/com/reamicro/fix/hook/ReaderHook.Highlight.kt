@@ -87,7 +87,8 @@ internal fun ReaderHook.highlightNativeSelection() {
         return
     }
     updateReaderHighlightBookContext(bookKey, bookTitle, "selection highlight")
-    val rule = settings?.addReaderBookHighlightRule(bookKey, bookTitle, quote)
+    val rule = runCatching { settings?.addReaderBookHighlightRule(bookKey, bookTitle, quote) }
+        .onFailure { HookRuntime.logError("$LOG_PREFIX selection highlight save failed", it) }.getOrNull()
     if (rule == null) {
         Toast.makeText(activity, "\u6dfb\u52a0\u9ad8\u4eae\u89c4\u5219\u5931\u8d25", Toast.LENGTH_SHORT).show()
         return

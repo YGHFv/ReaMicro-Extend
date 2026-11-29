@@ -114,6 +114,63 @@ fun Modifier.squircleBackground(
 }
 
 /**
+ * Clips the subtree to the squircle silhouette.
+ *
+ * Falls back to `Modifier.clip(RoundedCornerShape(cornerRadius))` when
+ * runtime shaders are unavailable.
+ *
+ * @param cornerRadius The radius applied uniformly to all four corners.
+ * @param extension The corner-tile size as a multiple of [cornerRadius], clamped to
+ *   [SquircleDefaults.ExtensionMin]..[SquircleDefaults.ExtensionMax].
+ */
+@Composable
+@ReadOnlyComposable
+fun Modifier.squircleClip(
+    cornerRadius: Dp,
+    extension: Float = SquircleDefaults.Extension,
+): Modifier = squircleClip(cornerRadius, cornerRadius, cornerRadius, cornerRadius, extension)
+
+/**
+ * Per-corner variant of [squircleClip].
+ *
+ * @param topStart The corner radius of the top-start corner (flipped by `LocalLayoutDirection`).
+ * @param topEnd The corner radius of the top-end corner (flipped by `LocalLayoutDirection`).
+ * @param bottomEnd The corner radius of the bottom-end corner (flipped by `LocalLayoutDirection`).
+ * @param bottomStart The corner radius of the bottom-start corner (flipped by `LocalLayoutDirection`).
+ * @param extension The corner-tile size as a multiple of each corner radius, clamped to
+ *   [SquircleDefaults.ExtensionMin]..[SquircleDefaults.ExtensionMax].
+ */
+@Composable
+@ReadOnlyComposable
+fun Modifier.squircleClip(
+    topStart: Dp,
+    topEnd: Dp,
+    bottomEnd: Dp,
+    bottomStart: Dp,
+    extension: Float = SquircleDefaults.Extension,
+): Modifier {
+    val ts = sanitizePositiveDp(topStart)
+    val te = sanitizePositiveDp(topEnd)
+    val be = sanitizePositiveDp(bottomEnd)
+    val bs = sanitizePositiveDp(bottomStart)
+    if (ts.value == 0f && te.value == 0f && be.value == 0f && bs.value == 0f) {
+        return this
+    }
+    if (!isSquircleEnabled()) {
+        return this.clip(RoundedCornerShape(ts, te, be, bs))
+    }
+    return this.squircleShaderMask(
+        fillColor = null,
+        topStart = ts,
+        topEnd = te,
+        bottomEnd = be,
+        bottomStart = bs,
+        extension = sanitizeExtension(extension),
+        layoutDirectionAware = true,
+    )
+}
+
+/**
  * Fill + clip behind a squircle silhouette — drop-in replacement for
  * `.clip(RoundedCornerShape(r)).background(color)` with a squircle outline.
  *
@@ -176,6 +233,55 @@ fun Modifier.squircleSurface(
 }
 
 /**
+ * Absolute-positioning variant of [squircleBackground]. Corner parameters are physical
+ * (clockwise from top-left) and are NOT flipped by `LocalLayoutDirection` — mirrors
+ * `AbsoluteRoundedCornerShape`. Reach for this when corners are anchored to physical sides
+ * regardless of layout direction (e.g. transition reveals tied to a swipe edge).
+ *
+ * @param color The fill [Color] of the squircle background.
+ * @param topLeft The physical top-left corner radius, never flipped by `LocalLayoutDirection`.
+ * @param topRight The physical top-right corner radius, never flipped by `LocalLayoutDirection`.
+ * @param bottomRight The physical bottom-right corner radius, never flipped by `LocalLayoutDirection`.
+ * @param bottomLeft The physical bottom-left corner radius, never flipped by `LocalLayoutDirection`.
+ * @param extension The corner-tile size as a multiple of each corner radius, clamped to
+ *   [SquircleDefaults.ExtensionMin]..[SquircleDefaults.ExtensionMax].
+ */
+@Composable
+@ReadOnlyComposable
+fun Modifier.absoluteSquircleBackground(
+    color: Color,
+    topLeft: Dp,
+    topRight: Dp,
+    bottomRight: Dp,
+    bottomLeft: Dp,
+    extension: Float = SquircleDefaults.Extension,
+): Modifier {
+    if (!color.isSpecified || color.alpha <= 0f) return this
+    val tl = sanitizePositiveDp(topLeft)
+    val tr = sanitizePositiveDp(topRight)
+    val br = sanitizePositiveDp(bottomRight)
+    val bl = sanitizePositiveDp(bottomLeft)
+    if (tl.value == 0f && tr.value == 0f && br.value == 0f && bl.value == 0f) {
+        return this.background(color)
+    }
+    if (!isSquircleEnabled()) {
+        return this.background(
+            color = color,
+            shape = AbsoluteRoundedCornerShape(tl, tr, br, bl),
+        )
+    }
+    return this then SquircleBackgroundElement(
+        color = color,
+        topStart = tl,
+        topEnd = tr,
+        bottomEnd = br,
+        bottomStart = bl,
+        extension = sanitizeExtension(extension),
+        layoutDirectionAware = false,
+    )
+}
+
+/**
  * Absolute-positioning variant of [squircleClip]. See [absoluteSquircleBackground] for semantics.
  *
  * @param topLeft The physical top-left corner radius, never flipped by `LocalLayoutDirection`.
@@ -206,6 +312,51 @@ fun Modifier.absoluteSquircleClip(
     }
     return this.squircleShaderMask(
         fillColor = null,
+        topStart = tl,
+        topEnd = tr,
+        bottomEnd = br,
+        bottomStart = bl,
+        extension = sanitizeExtension(extension),
+        layoutDirectionAware = false,
+    )
+}
+
+/**
+ * Absolute-positioning variant of [squircleSurface]. See [absoluteSquircleBackground] for semantics.
+ *
+ * @param color The fill [Color] drawn behind the clipped content.
+ * @param topLeft The physical top-left corner radius, never flipped by `LocalLayoutDirection`.
+ * @param topRight The physical top-right corner radius, never flipped by `LocalLayoutDirection`.
+ * @param bottomRight The physical bottom-right corner radius, never flipped by `LocalLayoutDirection`.
+ * @param bottomLeft The physical bottom-left corner radius, never flipped by `LocalLayoutDirection`.
+ * @param extension The corner-tile size as a multiple of each corner radius, clamped to
+ *   [SquircleDefaults.ExtensionMin]..[SquircleDefaults.ExtensionMax].
+ */
+@Composable
+@ReadOnlyComposable
+fun Modifier.absoluteSquircleSurface(
+    color: Color,
+    topLeft: Dp,
+    topRight: Dp,
+    bottomRight: Dp,
+    bottomLeft: Dp,
+    extension: Float = SquircleDefaults.Extension,
+): Modifier {
+    val effectiveFillColor = color.takeIf { it.isSpecified && it.alpha > 0f }
+    val tl = sanitizePositiveDp(topLeft)
+    val tr = sanitizePositiveDp(topRight)
+    val br = sanitizePositiveDp(bottomRight)
+    val bl = sanitizePositiveDp(bottomLeft)
+    if (tl.value == 0f && tr.value == 0f && br.value == 0f && bl.value == 0f) {
+        return if (effectiveFillColor != null) this.background(effectiveFillColor) else this
+    }
+    if (!isSquircleEnabled()) {
+        return this
+            .clip(AbsoluteRoundedCornerShape(tl, tr, br, bl))
+            .then(if (effectiveFillColor != null) Modifier.background(effectiveFillColor) else Modifier)
+    }
+    return this.squircleShaderMask(
+        fillColor = effectiveFillColor,
         topStart = tl,
         topEnd = tr,
         bottomEnd = br,

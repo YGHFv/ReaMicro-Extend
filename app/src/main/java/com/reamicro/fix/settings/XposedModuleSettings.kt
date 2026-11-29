@@ -26,12 +26,19 @@ class XposedModuleSettings(
     @Volatile private var observedPrefs: SharedPreferences? = null
     private val preferenceHandler = com.reamicro.fix.reload.ModuleResources.handler(android.os.Looper.getMainLooper())
     private val notifyPreferenceChange = Runnable { ReaderHighlightBookContext.refreshRequester?.invoke("highlight-preferences") }
+    private val pendingChanges = ThreadLocal<MutableSet<String?>>()
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+        val pending = pendingChanges.get()
+        if (pending != null) pending.add(key) else preferenceChanged(prefs, key)
+    }
+
+    private fun preferenceChanged(prefs: SharedPreferences, key: String?) {
         snapshotCache.clear()
         fontSettingsCache.clear()
         if (key == null || key == ModuleSettings.KEY_MODULE_ENABLED) {
-            publishModuleEnabled(prefs.getBoolean(
-                ModuleSettings.KEY_MODULE_ENABLED, ModuleSettings.DEFAULT_MODULE_ENABLED))
+            publishModuleEnabled(synchronized(prefs) {
+                prefs.getBoolean(ModuleSettings.KEY_MODULE_ENABLED, ModuleSettings.DEFAULT_MODULE_ENABLED)
+            })
         }
         if (HighlightPreferencePolicy.affectsReader(key)) {
             ReaderHighlightBookContext.bumpVersion("highlight-preferences", requestRefresh = false)
@@ -85,7 +92,7 @@ class XposedModuleSettings(
 
     fun snapshot(): ModuleSettingsSnapshot {
         return snapshotCache.getOrBuild {
-            prefs()?.let(::readSnapshot)?.also { snapshot ->
+            prefs()?.let { store -> synchronized(store) { readSnapshot(store) } }?.also { snapshot ->
                 ModuleLogState.conciseLogEnabled = snapshot.conciseLogEnabled
                 logSnapshot(snapshot)
             }
@@ -93,18 +100,12 @@ class XposedModuleSettings(
     }
 
     fun setModuleEnabled(enabled: Boolean): Boolean {
-        val preferences = prefs() ?: return false
-        val previous = preferences.getBoolean(ModuleSettings.KEY_MODULE_ENABLED, ModuleSettings.DEFAULT_MODULE_ENABLED)
-        val saved = runCatching {
-            preferences.edit().putBoolean(ModuleSettings.KEY_MODULE_ENABLED, enabled).commit()
-        }.getOrDefault(false)
-        if (!saved) {
-            runCatching { preferences.edit().putBoolean(ModuleSettings.KEY_MODULE_ENABLED, previous).commit() }
-        }
-        snapshotCache.clear()
-        val actual = snapshot().moduleEnabled
-        publishModuleEnabled(actual)
-        return saved && actual == enabled
+        return runCatching {
+            commitSettings(ModuleSettings.KEY_MODULE_ENABLED to enabled)
+            val actual = snapshot().moduleEnabled
+            publishModuleEnabled(actual)
+            actual == enabled
+        }.onFailure { HookRuntime.logError("ReaMicro activation setting save failed", it) }.getOrDefault(false)
     }
 
     fun setApiDebugUnlocked(unlocked: Boolean) {
@@ -120,13 +121,11 @@ class XposedModuleSettings(
     }
 
     fun setAssociationManualEditUnlocked(unlocked: Boolean): Boolean {
-        val editor = prefs()?.edit() ?: return false
-        editor.putBoolean(ModuleSettings.KEY_ASSOCIATION_MANUAL_EDIT_UNLOCKED, unlocked)
-        if (!unlocked) editor.putBoolean(ModuleSettings.KEY_ASSOCIATION_MANUAL_EDIT_ENABLED, false)
-        if (!editor.commit()) return false
-        snapshotCache.clear()
-        snapshot()
-        return true
+        val unlock = ModuleSettings.KEY_ASSOCIATION_MANUAL_EDIT_UNLOCKED to unlocked
+        return runCatching {
+            if (unlocked) commitSettings(unlock)
+            else commitSettings(unlock, ModuleSettings.KEY_ASSOCIATION_MANUAL_EDIT_ENABLED to false)
+        }.onFailure { HookRuntime.logError("ReaMicro manual edit setting save failed", it) }.isSuccess
     }
 
     fun setAssociationUnlinkEnabled(enabled: Boolean) {
@@ -186,7 +185,6 @@ class XposedModuleSettings(
     }
 
     fun setConciseLogEnabled(enabled: Boolean) {
-        ModuleLogState.conciseLogEnabled = enabled
         putBoolean(ModuleSettings.KEY_CONCISE_LOG_ENABLED, enabled)
     }
 
@@ -231,14 +229,13 @@ class XposedModuleSettings(
     }
 
     fun setCloudSyncExtensionEnabled(enabled: Boolean) {
-        // 先冻结 GitHub 的继承值，避免修改 WebDAV 时连带改变另一开关。
-        val store = prefs()
-        if (store != null && !store.contains(ModuleSettings.KEY_CLOUD_GITHUB_SYNC_ENABLED)) {
-            store.edit().putBoolean(ModuleSettings.KEY_CLOUD_GITHUB_SYNC_ENABLED,
-                store.getBoolean(ModuleSettings.KEY_CLOUD_SYNC_EXTENSION_ENABLED,
-                    ModuleSettings.DEFAULT_CLOUD_SYNC_EXTENSION_ENABLED)).commit()
+        val store = checkNotNull(prefs()) { "设置不可用" }
+        val webDav = ModuleSettings.KEY_CLOUD_SYNC_EXTENSION_ENABLED to enabled
+        synchronized(store) {
+            if (store.contains(ModuleSettings.KEY_CLOUD_GITHUB_SYNC_ENABLED)) commitSettings(webDav)
+            else commitSettings(webDav, ModuleSettings.KEY_CLOUD_GITHUB_SYNC_ENABLED to
+                store.getBoolean(webDav.first, ModuleSettings.DEFAULT_CLOUD_SYNC_EXTENSION_ENABLED))
         }
-        putBoolean(ModuleSettings.KEY_CLOUD_SYNC_EXTENSION_ENABLED, enabled)
     }
 
     fun setCloudGitHubSyncEnabled(enabled: Boolean) =
@@ -249,7 +246,7 @@ class XposedModuleSettings(
 
     fun setSyncBookLimit(value: Int) {
         require(value in 1..ModuleSettings.MAX_SYNC_BOOK_LIMIT) { "同步图书数量超出范围" }
-        putInt(ModuleSettings.KEY_SYNC_BOOK_LIMIT, value)
+        commitSettings(ModuleSettings.KEY_SYNC_BOOK_LIMIT to value)
     }
 
     fun setCloudLocalLibraryEnabled(enabled: Boolean) {
@@ -285,7 +282,8 @@ class XposedModuleSettings(
     }
 
     fun setProfileBackgroundEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_PROFILE_BACKGROUND_ENABLED, enabled)
+        if (enabled) commitSettings(ModuleSettings.KEY_PROFILE_BACKGROUND_ENABLED to true, ModuleSettings.KEY_PROFILE_BACKGROUND_USE_IMAGE to true)
+        else putBoolean(ModuleSettings.KEY_PROFILE_BACKGROUND_ENABLED, false)
     }
 
     fun setProfileBackgroundColor(color: String) {
@@ -485,13 +483,7 @@ class XposedModuleSettings(
         val next = current.rules
             .filterNot { it.id == sanitizedRule.id }
             .plus(sanitizedRule)
-        val editor = prefs()?.edit() ?: return
-        editor.putString(ModuleSettings.KEY_READER_HIGHLIGHT_RULES, encodeHighlightRules(next))
-        editor.commit()
-        snapshotCache.clear()
-        cachedHighlightSettings = null
-        cachedHighlightSettingsAtMs = 0L
-        snapshot()
+        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_RULES to encodeHighlightRules(next))
         notifyReaderHighlightChanged("highlight-rule")
     }
 
@@ -510,13 +502,13 @@ class XposedModuleSettings(
     }
 
     fun setReaderHighlightBookGlobalRuleEnabled(bookKey: String, ruleId: String, enabled: Boolean) {
-        if (bookKey.isBlank() || ruleId.isBlank()) return
+        require(bookKey.isNotBlank() && ruleId.isNotBlank())
         val current = highlightSettings()
         val globalRuleIds = current.globalRules().map { it.id }.toSet()
-        if (ruleId !in globalRuleIds) return
+        check(ruleId in globalRuleIds) { "规则已不存在" }
         val currentSet = current.globalRulesEnabledForBook(bookKey) ?: current.enabledGlobalRuleIds()
         val nextSet = if (enabled) currentSet + ruleId else currentSet - ruleId
-        putString(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES, encodeBookGlobalRules(current.bookGlobalRules + (bookKey to nextSet)))
+        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES to encodeBookGlobalRules(current.bookGlobalRules + (bookKey to nextSet)))
         notifyReaderHighlightChanged("highlight-book-global-rule")
     }
 
@@ -530,14 +522,14 @@ class XposedModuleSettings(
     }
 
     fun setReaderHighlightBookFollowsGlobalRules(bookKey: String, follows: Boolean) {
-        if (bookKey.isBlank()) return
+        require(bookKey.isNotBlank())
         val current = highlightSettings()
         val nextRules = if (follows) {
             current.bookGlobalRules - bookKey
         } else {
             current.bookGlobalRules + (bookKey to current.enabledGlobalRuleIds())
         }
-        putString(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES, encodeBookGlobalRules(nextRules))
+        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES to encodeBookGlobalRules(nextRules))
         notifyReaderHighlightChanged("highlight-book-global-follow")
     }
 
@@ -614,14 +606,25 @@ class XposedModuleSettings(
     }
 
     fun setReaderHighlightRuleEnabled(ruleId: String, enabled: Boolean) {
-        highlightSettings().rules.firstOrNull { it.id == ruleId }?.let { rule ->
-            setReaderHighlightRule(rule.copy(enabled = enabled))
-        }
+        val rule = checkNotNull(highlightSettings().rules.firstOrNull { it.id == ruleId }) { "规则已不存在" }
+        setReaderHighlightRule(rule.copy(enabled = enabled))
     }
 
-    private fun putBoolean(key: String, value: Boolean) {
-        prefs()?.edit()?.putBoolean(key, value)?.commit()
-        snapshotCache.clear()
+    private fun putBoolean(key: String, value: Boolean) = commitSettings(key to value)
+
+    private fun commitSettings(vararg changes: Pair<String, Any>) {
+        val store = checkNotNull(prefs()) { "设置不可用" }
+        val pending = mutableSetOf<String?>()
+        synchronized(store) {
+            pendingChanges.set(pending)
+            try {
+                store.commitChecked(*changes)
+            } finally {
+                pendingChanges.remove()
+                snapshotCache.clear()
+            }
+        }
+        pending.forEach { preferenceChanged(store, it) }
         snapshot()
     }
 
@@ -678,15 +681,7 @@ class XposedModuleSettings(
     }
 
     private fun putExclusiveRotationBase(key: String, enabled: Boolean) {
-        val editor = prefs()?.edit() ?: return
-        if (enabled) {
-            ModuleSettings.ROTATION_BASE_KEYS.forEach { editor.putBoolean(it, it == key) }
-        } else {
-            ModuleSettings.ROTATION_BASE_KEYS.forEach { editor.putBoolean(it, false) }
-        }
-        editor.commit()
-        snapshotCache.clear()
-        snapshot()
+        commitSettings(*ModuleSettings.ROTATION_BASE_KEYS.map { it to (enabled && it == key) }.toTypedArray())
     }
 
     private fun prefs(): SharedPreferences? {

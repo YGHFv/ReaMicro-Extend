@@ -60,7 +60,7 @@ internal class LauncherIconController(
         require(keys.size == aliases.size && aliases.isNotEmpty()) { "Launcher alias keys must be unique" }
     }
 
-    private data class Snapshot(val enabled: Set<String>, val allDefault: Boolean) {
+    private data class Snapshot(val enabled: Set<String>) {
         fun matches(choice: LauncherIconChoice): Boolean =
             enabled == if (choice.hidden) emptySet<String>() else setOf(choice.key)
     }
@@ -78,38 +78,27 @@ internal class LauncherIconController(
 
     @Synchronized
     fun restore(): LauncherIconResult = withState { record, snapshot ->
-        val target = record.pending ?: when {
-            record.configured && (snapshot.allDefault || record.confirmed.hidden || snapshot.enabled.size != 1) ->
-                record.confirmed
-            else -> actualChoice(snapshot, record.confirmed)
-        }
+        // Older Android versions may persist component overrides after our confirmed preference.
+        val target = record.pending ?: if (record.configured) record.confirmed else actualChoice(snapshot, record.confirmed)
         change(record, snapshot, target, recovering = record.pending != null)
     }
 
     @Synchronized
-    fun selectStyle(key: String): LauncherIconResult {
-        require(key in keys) { "Unknown launcher icon: $key" }
-        return withState { record, snapshot ->
-            change(record, snapshot, LauncherIconChoice(key, hidden = preferred(record).hidden))
-        }
-    }
-
-    @Synchronized
-    fun setHidden(hidden: Boolean): LauncherIconResult = withState { record, snapshot ->
-        change(record, snapshot, actualChoice(snapshot, preferred(record)).copy(hidden = hidden))
+    fun setChoice(choice: LauncherIconChoice): LauncherIconResult {
+        require(choice.key in keys) { "Unknown launcher icon: ${choice.key}" }
+        return withState { record, snapshot -> change(record, snapshot, choice) }
     }
 
     private fun readSnapshot(): Snapshot {
 
-        val states = aliases.associate { it.key to components.read(it.key) }
         val enabled = aliases.filter { alias ->
-            when (states.getValue(alias.key)) {
+            when (components.read(alias.key)) {
                 LauncherComponentState.DEFAULT -> alias.defaultEnabled
                 LauncherComponentState.ENABLED -> true
                 else -> false
             }
         }.mapTo(linkedSetOf()) { it.key }
-        return Snapshot(enabled, states.values.all { it == LauncherComponentState.DEFAULT })
+        return Snapshot(enabled)
     }
 
     private fun preferred(record: LauncherIconRecord): LauncherIconChoice =

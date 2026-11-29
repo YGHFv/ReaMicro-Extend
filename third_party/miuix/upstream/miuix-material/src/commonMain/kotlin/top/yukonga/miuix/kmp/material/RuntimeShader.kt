@@ -129,6 +129,9 @@ expect fun isRuntimeShaderSupported(): Boolean
  */
 expect fun RuntimeShader(shaderString: String): RuntimeShader
 
+/** Returns the [RuntimeShader] as a Compose [Shader] suitable for use with Paint. */
+expect fun RuntimeShader.asComposeShader(): Shader
+
 /**
  * Wraps this [RuntimeShader] as a [ShaderBrush]. On Android the underlying
  * shader is mutable, so a cached [ShaderBrush] is returned; on Skiko

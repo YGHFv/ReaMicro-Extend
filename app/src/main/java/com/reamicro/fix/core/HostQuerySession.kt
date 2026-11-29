@@ -9,7 +9,7 @@ import org.luckypray.dexkit.DexKitBridge
 
 /** Queries run during installation/rescan; callbacks use already bound members. */
 internal object HostQuerySession {
-    private const val SCHEMA = "feature-queries-3"
+    private const val SCHEMA = "feature-queries-4"
     private val lock = Any()
     private val local = ThreadLocal<Session?>()
     private var active: Session? = null
@@ -29,8 +29,8 @@ internal object HostQuerySession {
             inputs = Inputs(loader, paths.first(), paths)
         }
     }
-    internal fun dexIndex(apk: String): HostDexIndex? =
-        local.get()?.takeIf { it.apk == apk }?.dexIndex()
+    internal fun dexIndex(apk: String): HostDexIndex =
+        checkNotNull(local.get()?.takeIf { it.apk == apk }) { "No active query session for this host APK" }.dexIndex()
     val registeredKeys: Set<String> get() = HostQueryRegistry.keys
 
     data class Result(val values: Map<String, String>, val cached: Boolean)
@@ -75,7 +75,7 @@ internal object HostQuerySession {
         }
         internal fun dexIndex(): HostDexIndex {
             check(!closed) { "Query session has been released" }
-            return index ?: HostDexIndex(apk, apks).also { index = it }
+            return index ?: HostDexIndex(apks).also { index = it }
         }
         fun query(key: String, force: Boolean = false,
             validate: (Map<String, String>) -> Unit = {},
@@ -128,7 +128,7 @@ internal object HostQuerySession {
         private fun requireBridge(): DexKitBridge {
             bridgeFailure?.let { throw it }
             return bridge ?: try {
-                HostDexKit.requireBridge(apk, dataDir, apks).also { bridge = it }
+                HostDexKit.requireBridge(apks, dataDir).also { bridge = it }
             } catch (error: IllegalStateException) {
                 bridgeFailure = error
                 throw error

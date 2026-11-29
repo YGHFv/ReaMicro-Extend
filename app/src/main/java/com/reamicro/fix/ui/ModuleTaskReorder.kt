@@ -17,7 +17,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -359,22 +358,22 @@ internal class ModuleTaskReorderState internal constructor(
 @Stable
 internal class ModuleTaskItemPlacement {
     private var coordinates: LayoutCoordinates? = null
-    private var version by mutableIntStateOf(0)
+    private var placedTop by mutableStateOf<Float?>(null)
 
     val top: Float?
-        get() {
-            version
-            val child = coordinates?.takeIf { it.isAttached } ?: return null
-            val parent = child.parentLayoutCoordinates?.takeIf { it.isAttached } ?: return null
-            // onPlaced lies outside our translated graphicsLayer, so this is the natural item top.
-            return parent.localPositionOf(child, Offset.Zero).y
-        }
+        get() = placedTop.takeIf { coordinates?.isAttached == true }
 
     val height: Int get() = coordinates?.size?.height ?: 0
 
     fun placed(coordinates: LayoutCoordinates) {
         this.coordinates = coordinates
-        version++
+        // Reading and incrementing snapshot state in onPlaced subscribes placement to itself.
+        // Publish only the actual coordinate; an unchanged placement must not schedule a frame.
+        val parent = coordinates.parentLayoutCoordinates?.takeIf { it.isAttached }
+        placedTop = if (coordinates.isAttached && parent != null) {
+            // onPlaced lies outside our translated graphicsLayer: this is the natural item top.
+            parent.localPositionOf(coordinates, Offset.Zero).y
+        } else null
     }
 }
 

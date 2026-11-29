@@ -56,6 +56,10 @@ internal enum class ModuleIconStyle(
                     }
 
                 override fun apply(changes: List<LauncherIconChange>) {
+                    // The writer runs on Dispatchers.IO; confirm disk persistence before reporting success.
+                    val flags = PackageManager.DONT_KILL_APP or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        PackageManager.SYNCHRONOUS
+                    } else 0
                     fun stateOf(enabled: Boolean) = if (enabled) {
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                     } else {
@@ -67,7 +71,7 @@ internal enum class ModuleIconStyle(
                                 PackageManager.ComponentEnabledSetting(
                                     component(change.key),
                                     stateOf(change.enabled),
-                                    PackageManager.DONT_KILL_APP,
+                                    flags,
                                 )
                             },
                         )
@@ -76,7 +80,7 @@ internal enum class ModuleIconStyle(
                             pm.setComponentEnabledSetting(
                                 component(change.key),
                                 stateOf(change.enabled),
-                                PackageManager.DONT_KILL_APP,
+                                flags,
                             )
                         }
                     }

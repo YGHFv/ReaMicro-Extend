@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +26,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,6 +57,8 @@ import top.yukonga.miuix.kmp.integration.WindowDialogHost
 import top.yukonga.miuix.kmp.layout.DialogDefaults
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 
+internal val LocalModuleWindowCloseRequest = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 internal fun ModuleWindowDialog(
     show: Boolean,
@@ -63,25 +67,6 @@ internal fun ModuleWindowDialog(
     insideMargin: DpSize = DialogDefaults.insideMargin,
     dismissEnabled: Boolean = true,
     onDismissFinished: (() -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    val mode = LocalModuleWindowGestures.current.predictiveMode
-    if (mode == ModulePredictiveBackMode.Aosp &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        ModuleAospWindowDialog(show, title, onClose, dismissEnabled, insideMargin, onDismissFinished, content)
-    } else {
-        ModuleMiuixWindowDialog(show, title, onClose, dismissEnabled, insideMargin, onDismissFinished, content)
-    }
-}
-
-@Composable
-private fun ModuleMiuixWindowDialog(
-    show: Boolean,
-    title: String?,
-    onClose: () -> Unit,
-    dismissEnabled: Boolean,
-    insideMargin: DpSize,
-    onDismissFinished: (() -> Unit)?,
     content: @Composable () -> Unit,
 ) {
     var mounted by remember { mutableStateOf(show) }
@@ -115,7 +100,7 @@ private fun ModuleMiuixWindowDialog(
         ) { content() }
     }
     WindowDialogHost(onDismissRequest = requestClose) {
-        ModulePredictiveBackScope(animated = LocalModuleWindowGestures.current.predictiveMode.enabled) {
+        ModulePredictiveBackScope(animated = LocalModulePredictiveBack.current) {
             ModuleWindowPopupHost {
                 // Record the inner dialog + scrim; menus use the outer window Scaffold and
                 // stay outside this recording. Every surface samples only the layer below it.
@@ -211,14 +196,26 @@ internal fun AppWindowDialog(
         onDismissFinished = onDismissFinished,
         insideMargin = DpSize(DIALOG_INSIDE_DP.dp, DIALOG_INSIDE_DP.dp),
     ) {
-        AppDialogBody(onClose, primaryLabel, onPrimary, primaryEnabled, dangerous, content)
+        AppDialogBody(onClose, primaryLabel, onPrimary, primaryEnabled, dismissEnabled, dangerous, content)
     }
 }
 
 @Composable
 internal fun ModuleDialogCard(content: @Composable ColumnScope.() -> Unit) {
     if (useModuleGlass()) {
-        GlassCard(insideMargin = PaddingValues(0.dp), content = content)
+        val scheme = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+        val isDark = scheme.background.luminance() < 0.5f
+        val cardColor = if (top.yukonga.miuix.kmp.theme.MiuixTheme.isDynamicColor) {
+            if (isDark) scheme.secondaryContainer.copy(alpha = 0.24f)
+            else scheme.onBackground.copy(alpha = 0.055f)
+        } else {
+            scheme.onBackground.copy(alpha = if (isDark) 0.08f else 0.055f)
+        }
+        GlassCard(
+            insideMargin = PaddingValues(0.dp),
+            colors = top.yukonga.miuix.kmp.glass.GlassCardDefaults.colors(color = cardColor),
+            content = content,
+        )
     } else {
         Card(insideMargin = PaddingValues(0.dp), content = content)
     }
@@ -227,7 +224,7 @@ internal fun ModuleDialogCard(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 private fun AppDialogBody(
     onClose: () -> Unit, primaryLabel: String?, onPrimary: (() -> Unit)?,
-    primaryEnabled: Boolean, dangerous: Boolean, content: @Composable ColumnScope.() -> Unit,
+    primaryEnabled: Boolean, dismissEnabled: Boolean, dangerous: Boolean, content: @Composable ColumnScope.() -> Unit,
 ) {
     val requestClose = LocalModuleWindowCloseRequest.current ?: onClose
     // Keep short forms at their natural height; reserve space for title/footer while
@@ -240,14 +237,14 @@ private fun AppDialogBody(
                 .verticalScroll(rememberScrollState()),
             content = content,
         )
-        AppDialogFooter(requestClose, primaryLabel, onPrimary, primaryEnabled, dangerous)
+        AppDialogFooter(requestClose, primaryLabel, onPrimary, primaryEnabled, dismissEnabled, dangerous)
     }
 }
 
 @Composable
 private fun AppDialogFooter(
     onClose: () -> Unit, primaryLabel: String?, onPrimary: (() -> Unit)?,
-    primaryEnabled: Boolean, dangerous: Boolean,
+    primaryEnabled: Boolean, dismissEnabled: Boolean, dangerous: Boolean,
 ) {
     val closing = LocalModuleWindowClosing.current
     val density = LocalDensity.current
@@ -266,7 +263,7 @@ private fun AppDialogFooter(
             text = stringResource(if (onPrimary == null) R.string.action_close else R.string.action_cancel),
             onClick = onClose,
             modifier = Modifier.weight(1f),
-            enabled = !closing,
+            enabled = dismissEnabled && !closing,
         )
         if (onPrimary != null && primaryLabel != null) {
             ModuleDialogActionButton(

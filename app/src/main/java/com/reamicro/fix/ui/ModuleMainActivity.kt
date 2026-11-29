@@ -1,5 +1,7 @@
 package com.reamicro.fix.ui
 
+import com.reamicro.fix.ui.ModuleLauncherIcons.UI_PREFS
+
 import com.reamicro.fix.R
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -16,6 +18,8 @@ import androidx.compose.ui.platform.LocalResources
 import android.Manifest
 import android.app.ActivityManager
 import android.app.UiModeManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -32,29 +36,25 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.CapturedAnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -72,15 +72,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerDefaults.pageNestedScrollConnection
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.DisposableEffect
@@ -106,20 +102,15 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -148,12 +139,13 @@ import com.reamicro.fix.hook.CLOUD_AUTOMATION_TASKS
 import com.reamicro.fix.hook.CloudAutomationTaskSpec
 import com.reamicro.fix.logging.ModuleAndroidLog
 import com.reamicro.fix.logging.ModuleLogBuffer
+import com.reamicro.fix.logging.ModuleLogEntry
 import com.reamicro.fix.notification.CloudTaskNotifications
+import com.reamicro.fix.notification.NotificationRecord
 import com.reamicro.fix.notification.NotificationRecordStore
 import com.reamicro.fix.notification.cloudTaskQualityColor
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -166,23 +158,28 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.integration.captureBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Recent
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.icon.extended.Tasks
 import top.yukonga.miuix.kmp.icon.glass.Info
 import top.yukonga.miuix.kmp.icon.glass.ClockFill
 import top.yukonga.miuix.kmp.icon.glass.SettingsOutline
 import top.yukonga.miuix.kmp.icon.glass.Tasks
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
+import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
+import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
+import top.yukonga.miuix.kmp.nav.transition.NavTransitionCorners
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
-import top.yukonga.miuix.kmp.utils.overScrollHorizontal
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import top.yukonga.miuix.kmp.theme.lightColorScheme
 import kotlinx.coroutines.Job
@@ -200,9 +197,17 @@ import java.util.Locale
 
 private val DangerRed = Color(0xFFD03A2B)
 
-class ModuleMainActivity : ComponentActivity() {
+internal sealed interface ModuleRoute : NavKey {
+    data object Main : ModuleRoute
+    data object ThemeSettings : ModuleRoute
+    data object Personalization : ModuleRoute
+    data object Acknowledgements : ModuleRoute
+    data class LicenseDocument(val credit: OpenSourceCredit) : ModuleRoute
+    data object NotificationRecords : ModuleRoute
+    data object ModuleLogs : ModuleRoute
+}
 
-    private var launcherIconCoordinates: LayoutCoordinates? = null
+class ModuleMainActivity : ComponentActivity() {
 
     private val tab = mutableIntStateOf(TAB_RECORDS)
 
@@ -215,6 +220,7 @@ class ModuleMainActivity : ComponentActivity() {
     private var recordsDeleting by mutableStateOf(false)
     private var taskDragging by mutableStateOf(false)
     private var taskSortPopupOpen by mutableStateOf(false)
+    private var accountFilterPopupOpen by mutableStateOf(false)
     private var taskOrder by mutableStateOf(ModuleTaskOrder())
     private val taskOrderPreferences by lazy { ModuleTaskOrderPreferences(getSharedPreferences(UI_PREFS, MODE_PRIVATE)) }
     private var recordDeletionError by mutableStateOf(false)
@@ -242,14 +248,11 @@ class ModuleMainActivity : ComponentActivity() {
     private val launcherIconStyle = mutableStateOf(ModuleIconStyle.DEFAULT)
 
     private val launcherIconIssue = mutableStateOf<LauncherIconIssue?>(null)
+    private var launcherIconWriteJob: Job? = null
+    private val launcherIconReturn = LauncherIconReturnToHome()
+    private var launcherIconHomeRequest by mutableStateOf<LauncherIconReturnToHome.Request?>(null)
 
-    private val launcherIcons by lazy {
-        LauncherIconController(
-            ModuleIconStyle.aliases(),
-            ModuleIconStyle.androidComponents(this),
-            launcherIconPreferences(),
-        )
-    }
+    private val launcherIcons by lazy { ModuleLauncherIcons.writer(applicationContext) }
 
     private val appLanguage = mutableIntStateOf(0)
     private val languageContext = mutableStateOf<Context?>(null)
@@ -261,6 +264,9 @@ class ModuleMainActivity : ComponentActivity() {
         uiContext.resources.getQuantityString(id, count, count)
     private val notificationSummary = mutableStateOf("")
     private val logSummary = mutableStateOf("")
+    private val notificationRecords = mutableStateOf<List<NotificationRecord>>(emptyList())
+    private val moduleLogs = mutableStateOf<List<ModuleLogEntry>>(emptyList())
+    private val moduleLogPath = mutableStateOf<String?>(null)
     private val rootUi = mutableStateOf<RootModuleStatus?>(null)
     private val suPathDialog = mutableStateOf<TextFieldState?>(null)
     private val rootConfirmation = mutableStateOf<RootEnhancementAction?>(null)
@@ -276,6 +282,9 @@ class ModuleMainActivity : ComponentActivity() {
         toast(uiText(if (granted) R.string.toast_notification_granted else R.string.permission_notification_denied))
         refresh()
     }
+    private val exportLogsLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) writeExportedLogs(uri)
+    }
 
     private val aboutEffectResumed = mutableStateOf(false)
     private var themeConfig by mutableStateOf(ModuleThemeConfig())
@@ -284,10 +293,11 @@ class ModuleMainActivity : ComponentActivity() {
 
     private val swipeBack = mutableStateOf(true)
 
-    private var predictiveBackMode by mutableStateOf(ModulePredictiveBackMode.Off)
+    private var predictiveBack by mutableStateOf(false)
 
     private val textDialog = mutableStateOf<TextDialogUi?>(null)
     private val editorDialog = mutableStateOf<TaskEditor?>(null)
+    private var pendingEditorState: Bundle? = null
 
     private val recordsNavigationRequest = mutableIntStateOf(0)
 
@@ -317,21 +327,29 @@ class ModuleMainActivity : ComponentActivity() {
         if (savedInstanceState == null) splashExit.install()
         setTheme(com.reamicro.fix.R.style.ModuleTheme)
         super.onCreate(savedInstanceState)
+        if (relaunchLegacyLauncherTask()) return
         ModuleLogBuffer.attach(this)
         tab.intValue = savedInstanceState?.getInt(STATE_TAB, TAB_RECORDS) ?: TAB_RECORDS
         recordsAccount = savedInstanceState?.getString(STATE_RECORD_ACCOUNT)
         tasksAccount = savedInstanceState?.getString(STATE_TASK_ACCOUNT)
         themeConfig = themePreferences.read()
         taskOrder = taskOrderPreferences.read()
+        pendingEditorState = savedInstanceState?.getBundle(STATE_TASK_EDITOR)
         recordsSelecting = savedInstanceState?.getBoolean(STATE_RECORD_SELECTION, false) ?: false
         selectedRecordKeys = savedInstanceState?.getStringArrayList(STATE_SELECTED_RECORDS)?.toSet().orEmpty()
         syncApplicationNightMode(themeConfig.nightMode)
 
-        predictiveBackMode = ModulePredictiveBackMode.read(getSharedPreferences(UI_PREFS, MODE_PRIVATE).all)
+        predictiveBack = readPredictiveBack(getSharedPreferences(UI_PREFS, MODE_PRIVATE).all)
         hideRecentTask.value = hideRecentTaskEnabled()
         swipeBack.value = uiPrefBoolean(KEY_SWIPE_BACK, true)
 
-        applyLauncherIconResult(launcherIcons.restore())
+        val savedIcon = ModuleLauncherIcons.readChoice(applicationContext)
+        launcherIconStyle.value = ModuleIconStyle.fromKey(savedIcon.key)
+        hideLauncherIcon.value = savedIcon.hidden
+        val restoredIcon = launcherIcons.restore()
+        launcherIconWriteJob = uiRefreshScope.launch {
+            restoredIcon.await()?.let { applyLauncherIconResult(it) }
+        }
         updateLanguageContext()
         window?.setBackgroundDrawable(ColorDrawable(windowThemeSurface()))
         ModuleAndroidLog.legacy(LOG_TAG, "module main ui opened")
@@ -345,14 +363,14 @@ class ModuleMainActivity : ComponentActivity() {
                 LocalLayoutDirection provides if (localizedContext.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
                     LayoutDirection.Rtl else LayoutDirection.Ltr,
                 LocalConfiguration provides Configuration(localizedContext.resources.configuration),
-                LocalModuleWindowGestures provides ModuleWindowGestureSettings(predictiveBackMode, swipeBack.value),
+                LocalModulePredictiveBack provides predictiveBack,
             ) {
                 val dark = themeConfig.isDark(isNightMode())
                 ImmersiveSystemBars(dark)
                 SystemBarAppearance(dark)
                 ModuleAppTheme(config = themeConfig, dark = dark) {
                     ThemeWindowSurface()
-                    ModulePredictiveBackScope(animated = predictiveBackMode.enabled) {
+                    ModulePredictiveBackScope(animated = predictiveBack) {
                         ModuleApp()
                     }
                 }
@@ -433,6 +451,7 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        cancelLauncherIconReturn()
         aboutEffectResumed.value = false
         unregisterRecordObservers()
         uiRefresh.cancelPending()
@@ -556,12 +575,16 @@ class ModuleMainActivity : ComponentActivity() {
         }
         val logs = ModuleLogBuffer.snapshot()
         val path = ModuleLogBuffer.filePath()
-        val logText = context.getString(R.string.log_summary, logs.size,
-            path?.let { context.getString(R.string.log_file_path, it) } ?: context.getString(R.string.log_file_unavailable))
+        val logText = if (logs.isEmpty()) {
+            context.getString(R.string.logs_empty_summary)
+        } else {
+            context.getString(R.string.log_summary, logs.size)
+        }
         return UiData(
             recordsList,
             rows, accountIds.map { localTaskAccount(it, accounts.getJSONObject(it)) }.sortedBy { it.id.toLongOrNull() },
             rootEnabled, overview, notificationText, logText,
+            notifications, logs, path,
         )
     }
 
@@ -608,6 +631,10 @@ class ModuleMainActivity : ComponentActivity() {
         overviewText.value = data.overview
         notificationSummary.value = data.notifications
         logSummary.value = data.logs
+        notificationRecords.value = data.notificationRecords
+        moduleLogs.value = data.moduleLogs
+        moduleLogPath.value = data.logFilePath
+        restoreTaskEditor(data.tasks)
         refreshMissingAccountNicknames(data.tasks)
     }
 
@@ -637,6 +664,12 @@ class ModuleMainActivity : ComponentActivity() {
     @Composable
     private fun ModuleApp() {
         val tabTitles = TAB_TITLE_RES.map { stringResource(it) }
+        val backStack = remember { navBackStackOf(ModuleRoute.Main) }
+        val currentRoute = backStack.lastOrNull() ?: ModuleRoute.Main
+        LaunchedEffect(currentRoute) {
+            if (currentRoute != ModuleRoute.Personalization) cancelLauncherIconReturn()
+        }
+        val isMainRoute = currentRoute == ModuleRoute.Main
         val pagerState = rememberPagerState(initialPage = tab.intValue, pageCount = { TAB_TITLE_RES.size })
         val scope = rememberCoroutineScope()
         val settings = themeConfig.active
@@ -647,8 +680,8 @@ class ModuleMainActivity : ComponentActivity() {
         LaunchedEffect(overlayOpen, aboutEffectResumed.value) {
             if (!overlayOpen && aboutEffectResumed.value) showPendingNotificationPermission()
         }
-        val userScrollEnabled = !overlayOpen && !taskDragging && !taskSortPopupOpen && !recordsDeleting
-        BackHandler(enabled = recordsSelecting && !overlayOpen && !recordsDeleting) { exitRecordSelection() }
+        val userScrollEnabled = settings.pageUserScroll && isMainRoute && !overlayOpen && !taskDragging && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsDeleting
+        BackHandler(enabled = isMainRoute && recordsSelecting && !overlayOpen && !recordsDeleting) { exitRecordSelection() }
         LaunchedEffect(pagerState.settledPage) {
             tab.intValue = pagerState.settledPage
         }
@@ -682,18 +715,16 @@ class ModuleMainActivity : ComponentActivity() {
         val blurSupported = remember { isRuntimeShaderSupported() }
         val recordBackdrop = themeConfig.needsPageBackdrop(blurSupported)
         val surface = MiuixTheme.colorScheme.surface
-        // Bodies and chrome have different recording owners so a bar cannot sample itself.
+        // Bars sample page bodies; popups sample the current route, outside the popup host.
         val pageBackdrops = List(TAB_TITLE_RES.size) { rememberLayerBackdrop() }
-        val chromeBackdrops = List(TAB_TITLE_RES.size) { rememberLayerBackdrop() }
         val stablePageBackdrops = remember { pageBackdrops }
-        val stableChromeBackdrops = remember { chromeBackdrops }
+        val routeBackdrop = rememberLayerBackdrop(backgroundColor = surface)
         val aboutState = rememberLazyListState()
         val aboutMotion = com.reamicro.fix.ui.effect.rememberAboutBrandMotion(aboutState)
         val aboutEffectState = remember { com.reamicro.fix.ui.effect.BgEffectState() }
         val recordsState = rememberLazyListState()
         val tasksListState = rememberLazyListState()
         val configListState = rememberLazyListState()
-        val launcherListState = rememberLazyListState()
         val bottomBackdrop = rememberLayerBackdrop()
         val recordScene = themeConfig.needsSceneBackdrop(blurSupported)
         val visiblePageIndices = remember(pagerState) {
@@ -708,7 +739,6 @@ class ModuleMainActivity : ComponentActivity() {
             }
         }
         val backdrop = rememberModulePageBackdrops(stablePageBackdrops, visiblePages)
-        val topBackdrop = rememberModulePageBackdrops(stableChromeBackdrops, visiblePages)
 
         var selectedPage by remember { mutableIntStateOf(tab.intValue.coerceIn(0, TAB_TITLE_RES.lastIndex)) }
         var isNavigating by remember { mutableStateOf(false) }
@@ -721,6 +751,7 @@ class ModuleMainActivity : ComponentActivity() {
         }
         LaunchedEffect(recordsNavigationRequest.intValue) {
             if (recordsNavigationRequest.intValue > 0) {
+                while (backStack.size > 1) backStack.removeLastOrNull()
                 navJob?.cancel()
                 navJob = null
                 isNavigating = false
@@ -749,29 +780,64 @@ class ModuleMainActivity : ComponentActivity() {
                 }
             }
         }
-        val pageAndTop = com.reamicro.fix.ui.liquid.rememberCombinedBackdrop(backdrop, topBackdrop)
-        val scene = if (settings.showNavigation) {
-            com.reamicro.fix.ui.liquid.rememberCombinedBackdrop(pageAndTop, bottomBackdrop)
-        } else pageAndTop
+        val scene = if (settings.showNavigation && isMainRoute) {
+            com.reamicro.fix.ui.liquid.rememberCombinedBackdrop(routeBackdrop, bottomBackdrop)
+        } else routeBackdrop
+        val systemCornerRadius = rememberNavSystemCornerRadius()
+        val navCornerRadius = if (isInMultiWindowMode) 0.dp else systemCornerRadius
+        val swipeBackDirection = if (swipeBack.value) {
+            if (LocalLayoutDirection.current == LayoutDirection.Rtl) NavSwipeDirection.RightToLeft
+            else NavSwipeDirection.LeftToRight
+        } else NavSwipeDirection.None
         CompositionLocalProvider(LocalModuleSceneBackdrop provides if (recordScene) scene else null) {
             Scaffold(
                 // The pager pages own their top bars and insets; only the bottom bar is global.
                 contentWindowInsets = WindowInsets.navigationBars.union(WindowInsets.captionBar)
                     .only(WindowInsetsSides.Bottom),
                 bottomBar = {
-                    Box(Modifier.then(if (recordScene) Modifier.captureBackdrop(bottomBackdrop) else Modifier)) {
-                        ModuleBottomBar(
-                            titles = tabTitles,
-                            os3Icons = TAB_ICONS,
-                            os4Icons = TAB_GLASS_ICONS,
-                            selectedIndex = currentPage,
-                            onSelect = animateToTab,
-                            config = themeConfig,
-                            backdrop = backdrop,
-                        )
+                    if (isMainRoute) {
+                        Box(Modifier.then(if (recordScene) Modifier.layerBackdrop(bottomBackdrop) else Modifier)) {
+                            ModuleBottomBar(
+                                titles = tabTitles,
+                                icons = TAB_GLASS_ICONS,
+                                selectedIndex = currentPage,
+                                onSelect = animateToTab,
+                                config = themeConfig,
+                                backdrop = backdrop,
+                            )
+                        }
                     }
                 },
             ) { padding ->
+                NavDisplay(
+                    backStack = backStack,
+                    modifier = Modifier.fillMaxSize()
+                        .then(if (recordScene) Modifier.layerBackdrop(routeBackdrop) else Modifier)
+                        .background(surface),
+                    onBack = {
+                        cancelLauncherIconReturn()
+                        if (backStack.size > 1) backStack.removeLastOrNull()
+                    },
+                    transition = when (settings.transitionStyle) {
+                        ModuleTransitionStyle.Miuix -> NavTransitions.MiuixDefault
+                        ModuleTransitionStyle.Aosp -> ModuleAospBackTransition
+                        ModuleTransitionStyle.Expansion -> NavTransitions.Expansion
+                    },
+                    effects = NavDisplayEffects(
+                        enableCornerClip = settings.cornerClip,
+                        cornerClipRadius = if (settings.transitionStyle == ModuleTransitionStyle.Aosp && navCornerRadius <= 0.dp) {
+                            32.dp
+                        } else navCornerRadius,
+                        cornerClipMode = if (settings.transitionStyle == ModuleTransitionStyle.Aosp) NavCornerClipMode.All
+                            else NavCornerClipMode.Leading,
+                        dimAmount = if (!settings.dimBehind) 0f else if (settings.transitionStyle == ModuleTransitionStyle.Aosp) {
+                            if (themeConfig.isDark(isNightMode())) 0.8f else 0.2f
+                        } else 0.5f,
+                        blockInputDuringTransition = settings.blockInputDuringTransition,
+                        backdropColor = surface,
+                    ),
+                ) {
+                    entry<ModuleRoute.Main> {
                 val pagerFling = flingBehavior(
                     state = pagerState,
                     snapAnimationSpec = PagerNavigationSpringSpec,
@@ -781,11 +847,7 @@ class ModuleMainActivity : ComponentActivity() {
                     flingBehavior = pagerFling,
                     mode = pagerMode,
                     enabled = userScrollEnabled,
-                    isExcluded = { position ->
-                        interceptPager && pagerState.currentPage == TAB_CONFIG &&
-                            launcherIconCoordinates?.takeIf { it.isAttached }
-                                ?.boundsInWindow()?.contains(position) == true
-                    },
+                    isExcluded = { false },
                 )
                     .fillMaxSize()
                     .background(surface)
@@ -818,84 +880,88 @@ class ModuleMainActivity : ComponentActivity() {
                         popupHost = {},
                         topBar = {
                             if (page != TAB_ABOUT) {
-                                Box(Modifier.then(
-                                    if (recordScene) Modifier.captureBackdrop(chromeBackdrops[page]) {
-                                        pageVisible.value
-                                    } else Modifier,
-                                )) {
-                                    ModuleTopBar(
-                                        title = if (page == TAB_RECORDS && recordsSelecting) {
-                                            uiQuantity(R.plurals.records_selected_count, selectedRecordKeys.size)
-                                        } else tabTitles[page],
-                                        scrollBehavior = pageScroll,
-                                        isContentScrolled = when (page) {
-                                            TAB_TASKS -> tasksListState.canScrollBackward
-                                            TAB_RECORDS -> recordsState.canScrollBackward
-                                            else -> configListState.canScrollBackward
-                                        },
-                                        config = themeConfig,
-                                        backdrop = pageBackdrop,
-                                        navigationIcon = {
-                                            if (page == TAB_RECORDS && recordsSelecting) {
-                                                ModuleToolbarAction(
-                                                    icon = ModuleActionIcon.Close,
-                                                    description = uiText(R.string.records_selection_exit),
-                                                    onClick = ::exitRecordSelection,
-                                                    enabled = !recordsDeleting,
-                                                )
-                                            }
-                                        },
-                                        actions = {
-                                            if (page == TAB_RECORDS && recordsSelecting) {
-                                                val visible = visibleRecords()
-                                                val allSelected = visible.isNotEmpty() && visible.all { it.key in selectedRecordKeys }
-                                                ModuleToolbarAction(
-                                                    icon = ModuleActionIcon.SelectAll,
-                                                    description = uiText(if (allSelected) R.string.records_deselect_all else R.string.records_select_all),
-                                                    onClick = {
-                                                        selectedRecordKeys = if (allSelected) emptySet()
-                                                        else visible.mapTo(linkedSetOf()) { it.key }
-                                                    },
-                                                    enabled = !recordsDeleting,
-                                                )
-                                                ModuleToolbarAction(
-                                                    icon = ModuleActionIcon.Delete,
-                                                    description = uiText(R.string.records_delete_action),
-                                                    onClick = { recordsDeleteConfirmation = true },
-                                                    enabled = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
-                                                    tint = MiuixTheme.colorScheme.error,
-                                                )
-                                            } else if (page == TAB_RECORDS || page == TAB_TASKS) {
-                                                ModuleToolbarAction(
-                                                    icon = ModuleActionIcon.Accounts,
-                                                    description = uiText(R.string.accounts_filter),
-                                                    onClick = { accountsUi.show(if (page == TAB_RECORDS) AccountDialog.Records else AccountDialog.Tasks) },
-                                                    enabled = !overlayOpen && !taskDragging && !pullRefreshing,
-                                                    canActivate = page == currentPage && !isNavigating && !pagerState.isScrollInProgress,
-                                                )
-                                                if (page == TAB_TASKS) ModuleTaskSortAction(
-                                                    mode = taskOrder.mode,
-                                                    onSelect = ::setTaskSortMode,
-                                                    enabled = taskRows.value.isNotEmpty() &&
-                                                        !overlayOpen && !taskDragging && !pullRefreshing,
-                                                    canActivate = page == currentPage && pagerState.settledPage == TAB_TASKS &&
-                                                        !isNavigating && !pagerState.isScrollInProgress &&
-                                                        !overlayOpen && !taskDragging && !pullRefreshing,
-                                                    onExpandedChange = { taskSortPopupOpen = it },
-                                                )
-                                            }
-                                        },
-                                    )
-                                }
+                                ModuleTopBar(
+                                    title = if (page == TAB_RECORDS && recordsSelecting) {
+                                        uiQuantity(R.plurals.records_selected_count, selectedRecordKeys.size)
+                                    } else tabTitles[page],
+                                    scrollBehavior = pageScroll,
+                                    isContentScrolled = when (page) {
+                                        TAB_TASKS -> tasksListState.canScrollBackward
+                                        TAB_RECORDS -> recordsState.canScrollBackward
+                                        else -> configListState.canScrollBackward
+                                    },
+                                    config = themeConfig,
+                                    backdrop = pageBackdrop,
+                                    navigationIcon = {
+                                        if (page == TAB_RECORDS && recordsSelecting) {
+                                            ModuleToolbarAction(
+                                                icon = ModuleActionIcon.Close,
+                                                description = uiText(R.string.records_selection_exit),
+                                                onClick = ::exitRecordSelection,
+                                                enabled = !recordsDeleting,
+                                            )
+                                        }
+                                    },
+                                    actions = {
+                                        if (page == TAB_RECORDS && recordsSelecting) {
+                                            val visible = visibleRecords()
+                                            val allSelected = visible.isNotEmpty() && visible.all { it.key in selectedRecordKeys }
+                                            ModuleToolbarAction(
+                                                icon = ModuleActionIcon.SelectAll,
+                                                description = uiText(if (allSelected) R.string.records_deselect_all else R.string.records_select_all),
+                                                onClick = {
+                                                    selectedRecordKeys = if (allSelected) emptySet()
+                                                    else visible.mapTo(linkedSetOf()) { it.key }
+                                                },
+                                                enabled = !recordsDeleting,
+                                            )
+                                            ModuleToolbarAction(
+                                                icon = ModuleActionIcon.Delete,
+                                                description = uiText(R.string.records_delete_action),
+                                                onClick = { recordsDeleteConfirmation = true },
+                                                enabled = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
+                                                tint = MiuixTheme.colorScheme.error,
+                                            )
+                                        } else if (page == TAB_RECORDS || page == TAB_TASKS) {
+                                            val selectedAccountId = if (page == TAB_RECORDS) recordsAccount else tasksAccount
+                                            ModuleAccountFilterAction(
+                                                accounts = accounts,
+                                                selectedAccountId = selectedAccountId,
+                                                onSelectAccount = { id ->
+                                                    if (page == TAB_RECORDS) {
+                                                        exitRecordSelection()
+                                                        recordsAccount = id
+                                                    } else {
+                                                        tasksAccount = id
+                                                    }
+                                                },
+                                                onManageAccounts = { accountsUi.show(AccountDialog.Manage) },
+                                                enabled = !overlayOpen && !taskDragging && !pullRefreshing,
+                                                canActivate = page == currentPage && pagerState.settledPage == page &&
+                                                    !isNavigating && !pagerState.isScrollInProgress &&
+                                                    !overlayOpen && !taskDragging && !pullRefreshing,
+                                                onExpandedChange = { accountFilterPopupOpen = it },
+                                            )
+                                            if (page == TAB_TASKS) ModuleTaskSortAction(
+                                                mode = taskOrder.mode,
+                                                onSelect = ::setTaskSortMode,
+                                                enabled = taskRows.value.isNotEmpty() &&
+                                                    !overlayOpen && !taskDragging && !pullRefreshing,
+                                                canActivate = page == currentPage && pagerState.settledPage == TAB_TASKS &&
+                                                    !isNavigating && !pagerState.isScrollInProgress &&
+                                                    !overlayOpen && !taskDragging && !pullRefreshing,
+                                                onExpandedChange = { taskSortPopupOpen = it },
+                                            )
+                                        }
+                                    },
+                                )
                             }
                         },
                     ) { pagePadding ->
                         val listPadding = rememberModulePagePadding(pagePadding, padding)
                         Box(
                             Modifier.fillMaxSize()
-                                .then(if (recordBackdrop) Modifier.captureBackdrop(pageBackdrop) {
-                                    pageVisible.value
-                                } else Modifier)
+                                .then(if (recordBackdrop && pageVisible.value) Modifier.layerBackdrop(pageBackdrop) else Modifier)
                                 .background(surface)
                                 .padding(rememberModuleHorizontalPadding(pagePadding)),
                         ) {
@@ -920,7 +986,7 @@ class ModuleMainActivity : ComponentActivity() {
                                         canStartDrag = {
                                             currentPage == TAB_TASKS && pagerState.settledPage == TAB_TASKS &&
                                                 !pagerState.isScrollInProgress && !isNavigating && !overlayOpen &&
-                                                !pullRefreshing && !taskSortPopupOpen && !recordsDeleting &&
+                                                !pullRefreshing && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsDeleting &&
                                                 pullState.refreshState == RefreshState.Idle &&
                                                 kotlin.math.abs(pullState.dragOffset) < 0.5f
                                         },
@@ -938,9 +1004,9 @@ class ModuleMainActivity : ComponentActivity() {
                                 val aboutVisible by remember(pagerState) {
                                     computedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == TAB_ABOUT } }
                                 }
-                                val aboutPlaying by remember(pagerState, isNavigating, blurSupported) {
+                                val aboutPlaying by remember(pagerState, isNavigating, blurSupported, isMainRoute) {
                                     computedStateOf {
-                                        blurSupported && aboutEffectResumed.value &&
+                                        isMainRoute && blurSupported && aboutEffectResumed.value &&
                                             pagerState.currentPage == TAB_ABOUT && !isNavigating &&
                                             !pagerState.isScrollInProgress && pagerState.settledPage == TAB_ABOUT
                                     }
@@ -952,16 +1018,98 @@ class ModuleMainActivity : ComponentActivity() {
                                     prepareEffect = aboutVisible,
                                     motion = aboutMotion,
                                     effectState = aboutEffectState,
+                                    onOpenAcknowledgements = { backStack.add(ModuleRoute.Acknowledgements) },
                                 )
                             } else {
                                 ConfigPage(
                                     contentPadding = listPadding,
                                     scrollBehavior = pageScroll,
                                     listState = configListState,
-                                    launcherListState = launcherListState,
+                                    onOpenThemeSettings = { backStack.add(ModuleRoute.ThemeSettings) },
+                                    onOpenPersonalization = { backStack.add(ModuleRoute.Personalization) },
+                                    onOpenNotifications = {
+                                        refresh()
+                                        backStack.add(ModuleRoute.NotificationRecords)
+                                    },
+                                    onOpenLogs = {
+                                        refresh()
+                                        backStack.add(ModuleRoute.ModuleLogs)
+                                    },
                                 )
                             }
                         }
+                    }
+                }
+                    }
+                    entry<ModuleRoute.ThemeSettings>(swipeDismiss = swipeBackDirection) {
+                        ThemeSettingsScreen(
+                            config = themeConfig,
+                            bottomPadding = padding,
+                            onChange = ::updateThemeConfig,
+                            predictiveBack = predictiveBack,
+                            swipeBack = swipeBack.value,
+                            onPredictiveBackChange = ::changePredictiveBack,
+                            onSwipeBackChange = ::toggleSwipeBack,
+                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        )
+                    }
+                    entry<ModuleRoute.Personalization>(swipeDismiss = swipeBackDirection) {
+                        PersonalizationScreen(
+                            config = themeConfig,
+                            bottomPadding = padding,
+                            selectedIcon = launcherIconStyle.value,
+                            iconChangeRequest = launcherIconHomeRequest,
+                            onIconAnimationFinished = ::onLauncherIconAnimationFinished,
+                            hideRecentTask = hideRecentTask.value,
+                            hideLauncherIcon = hideLauncherIcon.value,
+                            onSelectIcon = ::selectLauncherIcon,
+                            onToggleHideRecentTask = ::toggleHideRecentTask,
+                            onToggleHideLauncherIcon = ::toggleHideLauncherIcon,
+                            onBack = {
+                                cancelLauncherIconReturn()
+                                if (backStack.size > 1) backStack.removeLastOrNull()
+                            },
+                        )
+                    }
+                    entry<ModuleRoute.Acknowledgements>(swipeDismiss = swipeBackDirection) {
+                        AcknowledgementsScreen(
+                            config = themeConfig,
+                            bottomPadding = padding,
+                            onOpenLicense = { credit -> backStack.add(ModuleRoute.LicenseDocument(credit)) },
+                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        )
+                    }
+                    entry<ModuleRoute.LicenseDocument>(swipeDismiss = swipeBackDirection) { route ->
+                        LicenseDocumentScreen(
+                            credit = route.credit,
+                            config = themeConfig,
+                            bottomPadding = padding,
+                            onOpenUrl = ::openUrl,
+                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        )
+                    }
+                    entry<ModuleRoute.NotificationRecords>(swipeDismiss = swipeBackDirection) {
+                        NotificationRecordsScreen(
+                            records = notificationRecords.value,
+                            config = themeConfig,
+                            bottomPadding = padding,
+                            formatTime = ::formatDateTime,
+                            onClear = ::clearNotificationRecords,
+                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        )
+                    }
+                    entry<ModuleRoute.ModuleLogs>(swipeDismiss = swipeBackDirection) {
+                        ModuleLogsScreen(
+                            logs = moduleLogs.value,
+                            logFilePath = moduleLogPath.value,
+                            config = themeConfig,
+                            bottomPadding = padding,
+                            formatTime = ::formatDateTime,
+                            onExport = ::launchLogExport,
+                            onCopy = ::copyModuleLogs,
+                            onClear = ::clearModuleLogs,
+                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        )
                     }
                 }
                 Dialogs()
@@ -1161,14 +1309,23 @@ class ModuleMainActivity : ComponentActivity() {
             contentPadding = contentPadding,
         ) {
             item(key = "overview", contentType = "overview") {
+                val showOverviewAction = accounts.isEmpty()
                 SectionCard(
                     title = uiText(R.string.task_overview_title),
-                    description = (tasksAccount?.let(::accountLabel) ?: uiText(R.string.accounts_all)) + "\n" + scopedOverview,
-                ) {
-                    CapsuleButton(moduleActionIcon(ModuleActionIcon.Accounts), uiText(R.string.accounts_manage)) {
-                        accountsUi.show(AccountDialog.Manage)
-                    }
-                }
+                    subtitle = tasksAccount?.let(::accountLabel) ?: uiText(R.string.accounts_all),
+                    description = scopedOverview,
+                    showActionDivider = showOverviewAction,
+                    actions = if (showOverviewAction) {
+                        {
+                            CapsuleButton(
+                                moduleActionIcon(ModuleActionIcon.Accounts),
+                                uiText(R.string.accounts_import),
+                            ) {
+                                accountsUi.show(AccountDialog.Import)
+                            }
+                        }
+                    } else null,
+                )
             }
             if (rows.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
@@ -1224,7 +1381,10 @@ class ModuleMainActivity : ComponentActivity() {
         contentPadding: PaddingValues,
         scrollBehavior: ScrollBehavior,
         listState: LazyListState,
-        launcherListState: LazyListState,
+        onOpenThemeSettings: () -> Unit,
+        onOpenPersonalization: () -> Unit,
+        onOpenNotifications: () -> Unit,
+        onOpenLogs: () -> Unit,
     ) {
         LazyColumn(
             state = listState,
@@ -1232,104 +1392,45 @@ class ModuleMainActivity : ComponentActivity() {
             overscrollEffect = null,
             contentPadding = contentPadding,
         ) {
-            item(key = "language.title", contentType = "group-title") {
-                GroupTitle(stringResource(R.string.section_language))
+            item(key = "interface.title", contentType = "group-title") {
+                GroupTitle(stringResource(R.string.section_interface))
             }
-            modulePreferenceGroup("language", listOf("language"), { it }) {
-                ModuleDropdownPreference(
-                    title = stringResource(R.string.pref_app_language_title),
-                    summary = stringResource(R.string.pref_app_language_summary),
-                    items = listOf(
-                        stringResource(R.string.language_system),
-                        stringResource(R.string.language_zh),
-                        stringResource(R.string.language_en),
-                    ),
-                    selectedIndex = appLanguage.intValue.coerceIn(0, 2),
-                    onSelectedIndexChange = ::setAppLanguage,
-                )
-            }
-            moduleThemeSettings(config = themeConfig, onChange = ::updateThemeConfig)
-            item(key = "personalization.title", contentType = "group-title") {
-                GroupTitle(stringResource(R.string.section_personalization))
-            }
-            modulePreferenceGroup(
-                "personalization",
-                listOf("icon", "recent", "launcher"),
-                { it },
+            modulePreferenceGroup("interface", listOf("language", "theme", "personalization"), { it },
+                destination = { row -> when (row) {
+                    "theme" -> ModuleRoute.ThemeSettings
+                    "personalization" -> ModuleRoute.Personalization
+                    else -> null
+                } },
             ) { row ->
                 when (row) {
-                    "icon" -> Column {
-                        Text(
-                            text = stringResource(R.string.pref_app_icon_title),
-                            fontSize = MiuixTheme.textStyles.headline1.fontSize,
-                            fontWeight = FontWeight.Medium,
-                            color = MiuixTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 10.dp),
-                        )
-                        LauncherIconPicker(launcherListState)
-                        Spacer(Modifier.height(12.dp))
-                    }
-                    "recent" -> SwitchPreference(
-                        title = stringResource(R.string.pref_hide_recent_title),
-                        summary = stringResource(R.string.pref_hide_recent_summary),
-                        checked = hideRecentTask.value,
-                        onCheckedChange = { toggleHideRecentTask() },
-                    )
-                    "launcher" -> SwitchPreference(
-                        title = stringResource(R.string.pref_hide_launcher_title),
-                        summary = stringResource(R.string.pref_hide_launcher_summary),
-                        checked = hideLauncherIcon.value,
-                        onCheckedChange = ::toggleHideLauncherIcon,
-                    )
-                }
-            }
-            item(key = "gestures.title", contentType = "group-title") {
-                GroupTitle(stringResource(R.string.section_gesture))
-            }
-            modulePreferenceGroup(
-                "gestures",
-                listOf("predictive", "swipe", "pager"),
-                { it },
-            ) { row ->
-                when (row) {
-                    "predictive" -> ModuleDropdownPreference(
-                        title = stringResource(R.string.pref_predictive_back_title),
-                        summary = stringResource(R.string.pref_predictive_back_summary),
-                        enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
+                    "language" -> ModuleDropdownPreference(
+                        title = stringResource(R.string.pref_app_language_title),
+                        summary = stringResource(R.string.pref_app_language_summary),
                         items = listOf(
-                            stringResource(R.string.predictive_back_off),
-                            stringResource(R.string.predictive_back_miuix),
-                            stringResource(R.string.predictive_back_aosp),
+                            stringResource(R.string.language_system),
+                            stringResource(R.string.language_zh),
+                            stringResource(R.string.language_en),
                         ),
-                        selectedIndex = predictiveBackMode.ordinal,
-                        onSelectedIndexChange = { changePredictiveBackMode(ModulePredictiveBackMode.entries[it]) },
+                        selectedIndex = appLanguage.intValue.coerceIn(0, 2),
+                        onSelectedIndexChange = ::setAppLanguage,
                     )
-                    "swipe" -> SwitchPreference(
-                        title = stringResource(R.string.pref_swipe_back_title),
-                        summary = stringResource(R.string.pref_swipe_back_summary),
-                        checked = swipeBack.value,
-                        onCheckedChange = ::toggleSwipeBack,
+                    "theme" -> ArrowPreference(
+                        title = stringResource(R.string.pref_theme_title),
+                        summary = stringResource(R.string.pref_theme_summary),
+                        onClick = onOpenThemeSettings,
                     )
-                    "pager" -> ModuleDropdownPreference(
-                        title = stringResource(R.string.pref_pager_gesture_title),
-                        summary = stringResource(R.string.pref_pager_gesture_summary),
-                        items = listOf(
-                            stringResource(R.string.pager_gesture_default),
-                            stringResource(R.string.pager_gesture_cross),
-                        ),
-                        selectedIndex = themeConfig.active.pagerMode.ordinal,
-                        onSelectedIndexChange = {
-                            updateThemeConfig(themeConfig.withActive(themeConfig.active.copy(pagerMode = PagerInterceptionMode.entries[it])))
-                        },
+                    "personalization" -> ArrowPreference(
+                        title = stringResource(R.string.pref_personalization_entry_title),
+                        summary = stringResource(R.string.pref_personalization_entry_summary),
+                        onClick = onOpenPersonalization,
                     )
                 }
             }
             item(key = "root.title", contentType = "group-title") {
                 GroupTitle(uiText(R.string.root_enhancement_title))
             }
-            modulePreferenceGroup("root", ModuleRootPreferenceRow.entries, { it.name }) { row ->
-                RootEnhancementPreference(
-                    row = row,
+            item(key = "root.card", contentType = "root-card") {
+                RootEnhancementCard(
                     enabled = rootEnhancementEnabled.value, busy = rootBusy.value, status = rootUi.value,
                     checking = rootChecking.value, syncing = rootSyncing.value,
                     syncedAt = rootSyncedAt.value, syncError = rootSyncError.value,
@@ -1340,40 +1441,35 @@ class ModuleMainActivity : ComponentActivity() {
                     onSync = ::syncRootTasks,
                 )
             }
-
-            item(key = "notification-permission", contentType = "preferences") {
+            item(key = "notifications-logs.title", contentType = "group-title") {
                 GroupTitle(uiText(R.string.section_notifications_logs))
-                Card(Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp), insideMargin = PaddingValues(0.dp)) {
-                    ArrowPreference(title = uiText(R.string.permission_notification_settings),
-                        summary = uiText(R.string.root_notification_hint), onClick = { requestNotificationPermission() })
-                }
             }
-            item(key = "notification-records", contentType = "actions") {
-                SectionCard(
-                    title = uiText(R.string.notification_records_title),
-                    description = notificationSummary.value,
-                ) {
-                    CapsuleButton(moduleActionIcon(ModuleActionIcon.Info), uiText(R.string.action_view)) { showNotificationRecords() }
-                    Spacer(Modifier.weight(1f))
-                    CapsuleButton(moduleActionIcon(ModuleActionIcon.Delete), uiText(R.string.action_clear)) {
-                        NotificationRecordStore { applicationContext }.clear()
-                        toast(uiText(R.string.toast_notifications_cleared))
-                        refresh()
-                    }
-                }
-            }
-            item(key = "logs", contentType = "actions") {
-                SectionCard(
-                    title = uiText(R.string.module_logs_title),
-                    description = logSummary.value,
-                ) {
-                    CapsuleButton(moduleActionIcon(ModuleActionIcon.Info), uiText(R.string.action_view)) { showLogs() }
-                    Spacer(Modifier.weight(1f))
-                    CapsuleButton(moduleActionIcon(ModuleActionIcon.Delete), uiText(R.string.action_clear)) {
-                        ModuleLogBuffer.clear()
-                        toast(uiText(R.string.toast_logs_cleared))
-                        refresh()
-                    }
+            modulePreferenceGroup(
+                "diagnostics",
+                listOf("permission", "notifications", "logs"),
+                { it },
+                destination = { row -> when (row) {
+                    "notifications" -> ModuleRoute.NotificationRecords
+                    "logs" -> ModuleRoute.ModuleLogs
+                    else -> null
+                } },
+            ) { row ->
+                when (row) {
+                    "permission" -> ArrowPreference(
+                        title = uiText(R.string.permission_notification_settings),
+                        summary = uiText(R.string.root_notification_hint),
+                        onClick = { requestNotificationPermission() },
+                    )
+                    "notifications" -> ArrowPreference(
+                        title = uiText(R.string.notification_records_title),
+                        summary = notificationSummary.value,
+                        onClick = onOpenNotifications,
+                    )
+                    "logs" -> ArrowPreference(
+                        title = uiText(R.string.module_logs_title),
+                        summary = logSummary.value,
+                        onClick = onOpenLogs,
+                    )
                 }
             }
         }
@@ -1391,6 +1487,9 @@ class ModuleMainActivity : ComponentActivity() {
             trailing = {
                 Switch(
                     checked = row.task.enabled,
+                    modifier = Modifier.semantics {
+                        contentDescription = uiText(R.string.task_toggle_description, accountLabel(row.accountId), taskTitle(row.task.taskType))
+                    },
                     enabled = (row.accountId to row.task.taskType) !in taskMutations.value,
                     onCheckedChange = { enabled -> setTaskEnabled(row.accountId, row.task, enabled) },
                 )
@@ -1500,82 +1599,6 @@ class ModuleMainActivity : ComponentActivity() {
         )
     }
 
-    @Composable
-    private fun LauncherIconPicker(listState: LazyListState) {
-        val current = launcherIconStyle.value
-        DisposableEffect(Unit) {
-            onDispose { launcherIconCoordinates = null }
-        }
-        LazyRow(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .overScrollHorizontal()
-                .onGloballyPositioned { launcherIconCoordinates = it },
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            overscrollEffect = null,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            items(ModuleIconStyle.entries, key = { it.key }, contentType = { "launcher-icon" }) { style ->
-                val selected = style == current
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { selectLauncherIcon(style) }
-                        .padding(4.dp),
-                ) {
-
-                    val iconShape = RoundedCornerShape(18.dp)
-                    val borderColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MiuixTheme.colorScheme.primary
-                        } else {
-                            MiuixTheme.colorScheme.dividerLine
-                        },
-                        label = "iconBorder",
-                    )
-                    val borderWidth by animateDpAsState(
-                        targetValue = if (selected) 1.5.dp else 1.2.dp,
-                        label = "iconBorderWidth",
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(iconShape)
-                            .background(colorResource(style.background))
-                            .border(borderWidth, borderColor, iconShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-
-                        Image(
-                            painter = painterResource(style.foreground),
-                            contentDescription = uiText(style.labelRes),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(iconShape)
-                                .graphicsLayer {
-                                    scaleX = 1.5f
-                                    scaleY = 1.5f
-                                },
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = uiText(style.labelRes),
-                        fontSize = 12.sp,
-                        color = if (selected) {
-                            MiuixTheme.colorScheme.primary
-                        } else {
-                            MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        },
-                    )
-                }
-            }
-        }
-    }
-
     private fun recomputeSchedule(onFinish: () -> Unit = {}) {
         runBg(
             work = {
@@ -1585,8 +1608,8 @@ class ModuleMainActivity : ComponentActivity() {
             then = { message ->
                 toast(message)
                 refresh()
-                onFinish()
             },
+            onFinish = onFinish,
         )
     }
 
@@ -1631,29 +1654,66 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     private fun toggleHideLauncherIcon(enabled: Boolean) {
-        val result = launcherIcons.setHidden(enabled)
-        applyLauncherIconResult(result, notify = false)
-        val hidden = result.view.choice.hidden
-        toast(
-            when {
-                !result.success -> uiText(R.string.toast_icon_switch_failed)
-                hidden -> uiText(R.string.toast_launcher_hidden)
-                else -> uiText(R.string.toast_launcher_shown)
-            },
-        )
+        requestLauncherIcon(LauncherIconChoice(launcherIconStyle.value.key, enabled), visibilityChanged = true)
     }
 
     private fun selectLauncherIcon(style: ModuleIconStyle) {
-        val hiddenBefore = hideLauncherIcon.value
-        val result = launcherIcons.selectStyle(style.key)
-        applyLauncherIconResult(result, notify = false)
+        if (style == launcherIconStyle.value && launcherIconIssue.value == null) return
+        requestLauncherIcon(LauncherIconChoice(style.key, hideLauncherIcon.value), visibilityChanged = false)
+    }
 
-        if (!hiddenBefore && !result.view.choice.hidden) {
-            toast(
-                if (result.success) uiText(R.string.toast_icon_switched, uiText(style.labelRes))
-                else uiText(R.string.toast_icon_switch_failed),
-            )
+    private fun requestLauncherIcon(choice: LauncherIconChoice, visibilityChanged: Boolean) {
+        cancelLauncherIconReturn()
+        val homeRequest = if (!visibilityChanged && !choice.hidden) launcherIconReturn.begin(choice.key) else null
+        launcherIconHomeRequest = homeRequest
+        launcherIconStyle.value = ModuleIconStyle.fromKey(choice.key)
+        hideLauncherIcon.value = choice.hidden
+        launcherIconWriteJob?.cancel()
+        val update = launcherIcons.setChoice(choice)
+        launcherIconWriteJob = uiRefreshScope.launch {
+            val result = update.await() ?: return@launch
+            applyLauncherIconResult(result, notify = false)
+            when {
+                !result.success -> {
+                    cancelLauncherIconReturn()
+                    toast(uiText(R.string.toast_icon_switch_failed))
+                }
+                visibilityChanged -> toast(uiText(
+                    if (result.view.choice.hidden) R.string.toast_launcher_hidden else R.string.toast_launcher_shown,
+                ))
+                !result.view.choice.hidden -> {
+                    toast(uiText(
+                        R.string.toast_icon_switched, uiText(ModuleIconStyle.fromKey(result.view.choice.key).labelRes),
+                    ))
+                    if (homeRequest != null && launcherIconReturn.applied(homeRequest)) returnToHomeAfterIconChange()
+                }
+            }
         }
+    }
+
+    private fun onLauncherIconAnimationFinished(request: LauncherIconReturnToHome.Request) {
+        if (launcherIconReturn.animated(request)) returnToHomeAfterIconChange()
+    }
+
+    private fun cancelLauncherIconReturn() {
+        launcherIconReturn.cancel()
+        launcherIconHomeRequest = null
+    }
+
+    private fun returnToHomeAfterIconChange() {
+        launcherIconHomeRequest = null
+        // The write can finish after the user leaves; do not redirect a background Activity.
+        if (isFinishing || isDestroyed || !hasWindowFocus() ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) return
+        val home = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(home) }
+            .onFailure {
+                ModuleAndroidLog.error(LOG_TAG, "桌面图标已切换，但打开桌面失败", it)
+                moveTaskToBack(true)
+            }
     }
 
     private fun applyLauncherIconResult(result: LauncherIconResult, notify: Boolean = true) {
@@ -1665,41 +1725,12 @@ class ModuleMainActivity : ComponentActivity() {
         if (notify) {
             when (view.issue) {
                 LauncherIconIssue.MULTIPLE ->
-                    toast(uiText(R.string.toast_icon_multiple, MODULE_PACKAGE, MAIN_ACTIVITY_CLASS))
+                    toast(uiText(R.string.toast_icon_multiple))
                 LauncherIconIssue.RECOVERY_FAILED, LauncherIconIssue.SAVE_FAILED, LauncherIconIssue.APPLY_FAILED ->
                     toast(uiText(R.string.toast_icon_switch_failed))
                 else -> Unit
             }
         }
-    }
-
-    private fun launcherIconPreferences(): LauncherIconPreferences = object : LauncherIconPreferences {
-        override fun read(): LauncherIconRecord {
-            val configured = uiPrefString(KEY_LAUNCHER_ICON_STYLE) != null || uiPrefBoolean(KEY_HIDE_LAUNCHER_ICON)
-            val confirmed = LauncherIconChoice(
-                ModuleIconStyle.fromKey(uiPrefString(KEY_LAUNCHER_ICON_STYLE)).key,
-                hidden = uiPrefBoolean(KEY_HIDE_LAUNCHER_ICON),
-            )
-            val pending = uiPrefString(KEY_LAUNCHER_ICON_PENDING)?.let { key ->
-                LauncherIconChoice(ModuleIconStyle.fromKey(key).key, hidden = uiPrefBoolean(KEY_LAUNCHER_ICON_PENDING_HIDDEN))
-            }
-            return LauncherIconRecord(confirmed, pending, configured)
-        }
-
-        override fun write(record: LauncherIconRecord): Boolean =
-            getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit()
-                .putString(KEY_LAUNCHER_ICON_STYLE, record.confirmed.key)
-                .putBoolean(KEY_HIDE_LAUNCHER_ICON, record.confirmed.hidden)
-                .apply {
-                    if (record.pending == null) {
-                        remove(KEY_LAUNCHER_ICON_PENDING)
-                        remove(KEY_LAUNCHER_ICON_PENDING_HIDDEN)
-                    } else {
-                        putString(KEY_LAUNCHER_ICON_PENDING, record.pending.key)
-                        putBoolean(KEY_LAUNCHER_ICON_PENDING_HIDDEN, record.pending.hidden)
-                    }
-                }
-                .commit()
     }
 
     private fun setAppLanguage(index: Int) {
@@ -1730,6 +1761,7 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBundle(STATE_TASK_EDITOR, editorDialog.value?.saveDraft() ?: pendingEditorState)
         outState.putInt(STATE_TAB, tab.intValue)
         outState.putString(STATE_RECORD_ACCOUNT, recordsAccount)
         outState.putString(STATE_TASK_ACCOUNT, tasksAccount)
@@ -1766,13 +1798,13 @@ class ModuleMainActivity : ComponentActivity() {
         swipeBack.value = enabled
     }
 
-    private fun changePredictiveBackMode(mode: ModulePredictiveBackMode) {
-        if (mode == predictiveBackMode) return
+    private fun changePredictiveBack(enabled: Boolean) {
+        if (enabled == predictiveBack) return
         getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit()
-            .putString(ModulePredictiveBackMode.KEY, mode.name)
-            .putBoolean(KEY_PREDICTIVE_BACK, mode.enabled)
+            .putBoolean(KEY_PREDICTIVE_BACK, enabled)
+            .remove("predictiveBackMode")
             .apply()
-        predictiveBackMode = mode
+        predictiveBack = enabled
     }
 
     @Composable
@@ -1893,7 +1925,22 @@ class ModuleMainActivity : ComponentActivity() {
         }.onFailure { ModuleAndroidLog.error(LOG_TAG, "读取后台任务失败", it) }
     }
 
-    private fun openTaskEditor(accountId: String, task: LocalTask, spec: CloudAutomationTaskSpec?) {
+    private fun restoreTaskEditor(rows: List<TaskRow>) {
+        val state = pendingEditorState ?: return
+        pendingEditorState = null
+        if (editorDialog.value != null) return
+        val row = rows.firstOrNull {
+            it.accountId == state.getString("account") && it.task.taskType == state.getString("task") &&
+                it.task.accountGeneration == state.getString("generation")
+        }
+        if (row == null) {
+            toast(uiText(R.string.task_draft_unavailable))
+        } else {
+            openTaskEditor(row.accountId, row.task, row.spec, state)
+        }
+    }
+
+    private fun openTaskEditor(accountId: String, task: LocalTask, spec: CloudAutomationTaskSpec?, restored: Bundle? = null) {
         val editor = TaskEditor(accountId, task, spec)
         fun put(label: String, value: String) {
             editor.values[label] = value
@@ -1911,13 +1958,7 @@ class ModuleMainActivity : ComponentActivity() {
             put(FIELD_DRAW_CUSTOM_TIME, task.drawAtCustomTime.toString())
         }
         if (spec?.taskType == "pawn") {
-
-            put(
-                FIELD_PAWN,
-                (task.forbiddenPawnPropIds + CloudTaskLocalRunner.PROHIBITED_PAWN_PROP_HINTS.keys.filter { it.startsWith("name:") })
-                    .sorted()
-                    .joinToString(","),
-            )
+            put(FIELD_PAWN, task.forbiddenPawnPropIds.sorted().joinToString(","))
             editor.multiOptions[FIELD_PAWN] = pawnOptionsFromState(accountId)
 
             runBg(work = { runCatching { fetchPawnOptions(accountId, task.accountGeneration) } }, then = { result ->
@@ -1951,6 +1992,18 @@ class ModuleMainActivity : ComponentActivity() {
         }
         if (spec != null && spec.blessingOptions.isNotEmpty()) {
             put(FIELD_BLESSING, spec.resolveBlessingChoice(task.blessingType))
+        }
+        restored?.getBundle("fields")?.let { fields ->
+            editor.values.keys.toList().forEach { key ->
+                fields.getString(key)?.let { value ->
+                    editor.values[key] = value
+                    if (key in editor.textFields) editor.textFields[key] = TextFieldState(initialText = value)
+                }
+            }
+        }
+        if (restored?.getBoolean("pawnOpen") == true && task.taskType == "pawn") {
+            editor.pawnDraft.addAll(restored.getStringArrayList("pawnSelection").orEmpty())
+            editor.multiOpenLabel = FIELD_PAWN
         }
         editorDialog.value = editor
     }
@@ -2006,26 +2059,17 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     private fun saveTaskEdits(editor: TaskEditor) {
-        if (editor.saving || editorDialog.value !== editor) return
+        if (editor.saving || editor.multiOpenLabel != null || editorDialog.value !== editor) return
         val values = editor.values.mapValues { (key, value) -> editor.textFields[key]?.text?.toString() ?: value }
-
-        if (editor.spec?.merchant == true) {
-            val principal = values[FIELD_PRINCIPAL]?.trim()?.toLongOrNull() ?: 0L
-            val capacity = editor.merchantTransports
-                .firstOrNull { it.id == values[FIELD_TRANSPORT].orEmpty() }
-                ?.carryingCapacity ?: editor.merchantNoTransportCapacity
-            if (principal > capacity && capacity > 0L) {
-                toast(uiText(R.string.error_principal_capacity, capacity))
-                return
-            }
-        }
-
         val fields = values.mapValues { (_, value) -> { value } }
-        val updated = applyModuleTaskEdits(editor.task, editor.spec, fields)
-        if (updated == null) {
+        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields)
+        if (draft == null) {
             toast(uiText(R.string.error_invalid_fields))
             return
         }
+        val updated = if (editor.spec?.merchant == true) {
+            draft.copy(merchantPrincipal = editor.principalScale().clamp(draft.merchantPrincipal))
+        } else draft
         editor.saving = true
         runBg(work = {
             runCatching {
@@ -2034,12 +2078,14 @@ class ModuleMainActivity : ComponentActivity() {
                 readTaskRow(store, editor.accountId, updated.taskType)
             }
         }, then = { result ->
-            editor.saving = false
             result.onSuccess { saved ->
                 applySavedTask(saved)
                 toast(uiText(R.string.toast_config_saved))
                 if (editorDialog.value === editor) editorDialog.value = null
-            }.onFailure { toast(it.message ?: "任务保存失败") }
+            }.onFailure {
+                editor.saving = false
+                toast(it.message ?: "任务保存失败")
+            }
             refresh()
         })
     }
@@ -2051,59 +2097,64 @@ class ModuleMainActivity : ComponentActivity() {
         )
     }
 
-    private fun showNotificationRecords() {
-        val records = NotificationRecordStore { applicationContext }.list()
-        textDialog.value = TextDialogUi(
-            title = { uiText(R.string.notification_records_title) },
-            content = { if (records.isEmpty()) {
-                uiText(R.string.notification_empty)
-            } else {
-                records.joinToString("\n\n") { record ->
-                    buildString {
-                        append(formatDateTime(record.at))
-                        append(" · ")
-                        append(if (record.delivered) uiText(R.string.notification_sent) else uiText(R.string.notification_not_sent))
-                        append('\n')
-                        append(record.title)
-                        append('\n')
-                        append(record.text)
-                        append(uiText(R.string.notification_source_prefix))
-                        append(record.source)
-                        if (record.detail.isNotBlank()) {
-                            append(" · ")
-                            append(record.detail)
-                        }
-                    }
-                }
-            } },
-            actions = listOf(
-                R.string.action_clear to {
-                    NotificationRecordStore { applicationContext }.clear()
-                    toast(uiText(R.string.toast_notifications_cleared))
-                    textDialog.value = null
-                    refresh()
-                },
-            ),
-        )
+    private fun clearNotificationRecords() {
+        NotificationRecordStore { applicationContext }.clear()
+        toast(uiText(R.string.toast_notifications_cleared))
+        refresh()
     }
 
-    private fun showLogs() {
-        val logs = ModuleLogBuffer.snapshot()
-        textDialog.value = TextDialogUi(
-            title = { uiText(R.string.module_logs_title) },
-            content = { if (logs.isEmpty()) {
-                uiText(R.string.logs_empty)
-            } else {
-                logs.joinToString("\n") { "${formatDateTime(it.at)} ${it.level}/${it.tag}: ${it.message}" }
-            } },
-            actions = listOf(
-                R.string.action_clear to {
-                    ModuleLogBuffer.clear()
-                    toast(uiText(R.string.toast_logs_cleared))
-                    textDialog.value = null
-                    refresh()
-                },
-            ),
+    private fun clearModuleLogs() {
+        ModuleLogBuffer.clear()
+        toast(uiText(R.string.toast_logs_cleared))
+        refresh()
+    }
+
+    private fun buildModuleLogText(): String {
+        val fileText = ModuleLogBuffer.filePath()?.let { path ->
+            runCatching { java.io.File(path).readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+        if (!fileText.isNullOrBlank()) return fileText
+        return ModuleLogBuffer.snapshot()
+            .asReversed()
+            .joinToString("\n") { "${formatDateTime(it.at)} ${it.level}/${it.tag}: ${it.message}" }
+    }
+
+    private fun copyModuleLogs() {
+        val content = buildModuleLogText()
+        if (content.isBlank()) {
+            toast(uiText(R.string.logs_empty))
+            return
+        }
+        val manager = getSystemService(ClipboardManager::class.java)
+        manager?.setPrimaryClip(ClipData.newPlainText(uiText(R.string.module_logs_title), content))
+        toast(uiText(R.string.toast_logs_copied))
+    }
+
+    private fun launchLogExport() {
+        if (ModuleLogBuffer.snapshot().isEmpty() && ModuleLogBuffer.filePath() == null) {
+            toast(uiText(R.string.logs_empty))
+            return
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        runCatching {
+            exportLogsLauncher.launch("reamicro_module_log_$stamp.txt")
+        }.onFailure {
+            toast(uiText(R.string.toast_logs_export_failed))
+        }
+    }
+
+    private fun writeExportedLogs(uri: Uri) {
+        runBg(
+            work = {
+                val content = buildModuleLogText()
+                check(content.isNotBlank()) { uiText(R.string.logs_empty) }
+                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                    writer.write(content)
+                } ?: error(uiText(R.string.toast_logs_export_failed))
+            },
+            then = {
+                toast(uiText(R.string.toast_logs_exported))
+            },
         )
     }
 
@@ -2115,6 +2166,7 @@ class ModuleMainActivity : ComponentActivity() {
         prepareEffect: Boolean,
         motion: com.reamicro.fix.ui.effect.AboutBrandMotion,
         effectState: com.reamicro.fix.ui.effect.BgEffectState,
+        onOpenAcknowledgements: () -> Unit,
     ) {
         val iconStyle = launcherIconStyle.value
         com.reamicro.fix.ui.effect.AboutScrollLayout(
@@ -2172,30 +2224,25 @@ class ModuleMainActivity : ComponentActivity() {
                         onClick = { openUrl("$GITHUB_REPO_URL/issues") },
                     )
                 }
-                GroupTitle(uiText(R.string.about_acknowledgements))
                 com.reamicro.fix.ui.effect.AboutEffectCard(
                     modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
                     insideMargin = PaddingValues(0.dp),
                 ) {
                     ArrowPreference(
-                        title = "KernelSU",
-                        summary = uiText(R.string.about_ksu_credit),
-                        onClick = { openUrl("https://github.com/tiann/KernelSU") },
+                        title = uiText(R.string.about_join_group),
+                        summary = uiText(R.string.about_join_group_summary),
+                        onClick = { openUrl(QQ_GROUP_URL) },
                     )
                     ArrowPreference(
-                        title = "Miuix",
-                        summary = uiText(R.string.about_miuix_credit),
-                        onClick = { openUrl("https://github.com/compose-miuix-ui/miuix") },
-                    )
-                    ArrowPreference(
-                        title = "Scripta",
-                        summary = uiText(R.string.about_scripta_credit),
-                        onClick = { openUrl("https://github.com/YuKongA/scripta") },
-                    )
-                    ArrowPreference(
-                        title = "齊伋體 qiji-font",
-                        summary = uiText(R.string.about_qiji_font_credit),
-                        onClick = { openUrl("https://github.com/LingDong-/qiji-font") },
+                        title = uiText(R.string.about_acknowledgements),
+                        summary = uiText(R.string.about_acknowledgements_entry_summary),
+                        modifier = Modifier.navTransitionSource(
+                            ModuleRoute.Acknowledgements,
+                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            corners = NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp),
+                            sourceKey = "about.acknowledgements",
+                        ),
+                        onClick = onOpenAcknowledgements,
                     )
                 }
 
@@ -2247,12 +2294,6 @@ class ModuleMainActivity : ComponentActivity() {
     private fun Dialogs() {
         ModuleTaskAccountDialogs(
             ui = accountsUi, accounts = accounts,
-            selected = if (accountsUi.dialog == AccountDialog.Records) recordsAccount else tasksAccount,
-            onSelect = { id ->
-                if (accountsUi.dialog == AccountDialog.Records) {
-                    exitRecordSelection(); recordsAccount = id
-                } else tasksAccount = id
-            },
             onImport = { raw -> importAccounts { raw } },
             onChooseFile = { importCredentialFile.launch(arrayOf("*/*")) },
             onSaveRemark = ::saveAccountRemark,
@@ -2388,7 +2429,7 @@ class ModuleMainActivity : ComponentActivity() {
                             else uiText(R.string.task_wish_trigger),
                         checked = customDrawTime,
                         enabled = !editor.saving,
-                        onCheckedChange = { editor.values[FIELD_DRAW_CUSTOM_TIME] = it.toString() },
+                        onCheckedChange = { if (!editor.saving) editor.values[FIELD_DRAW_CUSTOM_TIME] = it.toString() },
                         insideMargin = PaddingValues(vertical = 12.dp),
                     )
                 }
@@ -2396,7 +2437,8 @@ class ModuleMainActivity : ComponentActivity() {
                     TaskTimePicker(
                         label = uiText(R.string.field_time),
                         value = editor.values[FIELD_TIME].orEmpty(),
-                        onValueChange = { editor.values[FIELD_TIME] = it },
+                        enabled = !editor.saving,
+                        onValueChange = { if (!editor.saving) editor.values[FIELD_TIME] = it },
                         minMinutes = if (spec?.autoRead == true) {
                             (editor.textFields[FIELD_DURATION]?.text?.toString()?.toIntOrNull() ?: editor.task.durationMinutes).coerceIn(1, 720)
                         } else 0,
@@ -2415,11 +2457,15 @@ class ModuleMainActivity : ComponentActivity() {
                         label = uiText(R.string.field_duration),
                         hint = uiText(R.string.field_duration_hint),
                         state = editor.textFields.getValue(FIELD_DURATION),
+                        enabled = !editor.saving,
+                        inputTransformation = editor.textInput,
                     )
                     EditorField(
                         label = uiText(R.string.field_books),
                         hint = uiText(R.string.field_books_hint),
                         state = editor.textFields.getValue(FIELD_BOOKS),
+                        enabled = !editor.saving,
+                        inputTransformation = editor.textInput,
                         maxLines = 6,
                     )
                 }
@@ -2434,6 +2480,8 @@ class ModuleMainActivity : ComponentActivity() {
                         label = uiText(R.string.field_draw_limit),
                         hint = uiText(R.string.field_draw_limit_hint),
                         state = editor.textFields.getValue(FIELD_DRAW_LIMIT),
+                        enabled = !editor.saving,
+                        inputTransformation = editor.textInput,
                     )
                 }
                 if (spec?.taskType == "pawn") {
@@ -2462,12 +2510,16 @@ class ModuleMainActivity : ComponentActivity() {
         hint: String,
         state: TextFieldState,
         maxLines: Int = 1,
+        enabled: Boolean = true,
+        inputTransformation: InputTransformation? = null,
     ) {
         Text(label, style = MiuixTheme.textStyles.main)
         Spacer(Modifier.height(6.dp))
         ModuleDialogTextField(
             state = state,
             label = hint,
+            enabled = enabled,
+            inputTransformation = inputTransformation,
             modifier = Modifier.fillMaxWidth(),
             lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine
                 else TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
@@ -2487,8 +2539,12 @@ class ModuleMainActivity : ComponentActivity() {
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
         Spacer(Modifier.height(6.dp))
-        CapsuleTextButton(label = modulePawnSelectionSummary(uiContext, options, picked)) {
-            editor.multiOpenLabel = FIELD_PAWN
+        CapsuleTextButton(label = modulePawnSelectionSummary(uiContext, options, picked), enabled = !editor.saving) {
+            if (!editor.saving) {
+                editor.pawnDraft.clear()
+                editor.pawnDraft.addAll(picked)
+                editor.multiOpenLabel = FIELD_PAWN
+            }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -2501,6 +2557,7 @@ class ModuleMainActivity : ComponentActivity() {
 
         emptyLabel: String,
         choices: List<DropdownChoice>,
+        enabled: Boolean,
         onSelect: (String) -> Unit,
     ) {
         val focusManager = LocalFocusManager.current
@@ -2509,7 +2566,7 @@ class ModuleMainActivity : ComponentActivity() {
         val entry = DropdownEntry(buildList {
             if (!known) add(DropdownItem(text = value.ifBlank { emptyLabel }, enabled = false, selected = true))
             choices.forEach { choice ->
-                add(DropdownItem(text = choice.label, selected = choice.value == value, onClick = { onSelect(choice.value) }))
+                add(DropdownItem(text = choice.label, enabled = enabled, selected = choice.value == value, onClick = { onSelect(choice.value) }))
             }
         })
         MiuixTheme(
@@ -2524,7 +2581,7 @@ class ModuleMainActivity : ComponentActivity() {
                     title = title,
                     summary = summary,
                     backdrop = LocalModuleSceneBackdrop.current,
-                    enabled = choices.isNotEmpty(),
+                    enabled = enabled && choices.isNotEmpty(),
                     insideMargin = PaddingValues(vertical = 8.dp),
                     sizing = top.yukonga.miuix.kmp.glass.GlassPopupSizing(maxHeight = 320.dp),
                     onExpandedChange = { expanded ->
@@ -2536,7 +2593,7 @@ class ModuleMainActivity : ComponentActivity() {
                     entry = entry,
                     title = title,
                     summary = summary,
-                    enabled = choices.isNotEmpty(),
+                    enabled = enabled && choices.isNotEmpty(),
                     insideMargin = PaddingValues(vertical = 8.dp),
                     maxHeight = 320.dp,
                     onExpandedChange = { expanded ->
@@ -2589,7 +2646,9 @@ class ModuleMainActivity : ComponentActivity() {
             value = editor.values[FIELD_CITY].orEmpty(),
             emptyLabel = uiText(R.string.selection_none),
             choices = compatible.map { DropdownChoice(it.code, it.label) },
+            enabled = !editor.saving,
             onSelect = { code ->
+                if (editor.saving) return@ChoiceDropdownField
                 editor.values[FIELD_CITY] = code
                 val city = compatible.firstOrNull { it.code == code } ?: return@ChoiceDropdownField
                 val current = editor.merchantTransports.firstOrNull {
@@ -2627,7 +2686,9 @@ class ModuleMainActivity : ComponentActivity() {
             emptyLabel = uiText(R.string.merchant_transport_none),
             choices = listOf(DropdownChoice(MERCHANT_NO_TRANSPORT, uiText(R.string.merchant_transport_none))) +
                 compatible.map { DropdownChoice(it.id, it.label) },
+            enabled = !editor.saving,
             onSelect = { id ->
+                if (editor.saving) return@ChoiceDropdownField
                 if (id == MERCHANT_NO_TRANSPORT) {
                     editor.values[FIELD_TRANSPORT] = MERCHANT_NO_TRANSPORT
 
@@ -2652,22 +2713,8 @@ class ModuleMainActivity : ComponentActivity() {
 
     @Composable
     private fun PrincipalSlider(editor: TaskEditor) {
-        val transportId = editor.values[FIELD_TRANSPORT].orEmpty()
-        val selected = transportId.takeIf { it.isNotBlank() && it != MERCHANT_NO_TRANSPORT }
-            ?.let { id -> editor.merchantTransports.firstOrNull { it.id == id } }
-        val capacity = selected?.carryingCapacity ?: editor.merchantNoTransportCapacity
-        val scale = remember(capacity) { MerchantPrincipalScale(MERCHANT_MIN_PRINCIPAL, capacity) }
-        var amount by remember(editor) {
-            mutableLongStateOf(editor.values[FIELD_PRINCIPAL]?.trim()?.toLongOrNull() ?: 0L)
-        }
-
-        LaunchedEffect(scale) {
-            val clamped = scale.clamp(amount)
-            if (clamped != amount) {
-                amount = clamped
-                editor.values[FIELD_PRINCIPAL] = clamped.toString()
-            }
-        }
+        val scale = editor.principalScale()
+        val amount = scale.clamp(editor.values[FIELD_PRINCIPAL]?.toLongOrNull() ?: 0L)
         val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -2680,9 +2727,9 @@ class ModuleMainActivity : ComponentActivity() {
                 Spacer(Modifier.weight(1f))
                 Text(
                     when {
-                        !scale.enabled -> uiText(R.string.merchant_capacity_unknown)
+                        !scale.enabled && amount <= 0L -> uiText(R.string.merchant_capacity_unknown)
                         amount <= 0L -> uiText(R.string.merchant_reuse_previous)
-                        else -> scale.clamp(amount).toString()
+                        else -> amount.toString()
                     },
                     style = MiuixTheme.textStyles.body2,
                     color = muted,
@@ -2691,15 +2738,18 @@ class ModuleMainActivity : ComponentActivity() {
             Slider(
                 value = scale.fractionFor(amount),
                 onValueChange = { fraction ->
-                    if (!scale.enabled) return@Slider
-                    val next = scale.amountFor(fraction)
-                    amount = next
-
-                    editor.values[FIELD_PRINCIPAL] = next.toString()
+                    if (!editor.saving && scale.enabled) editor.values[FIELD_PRINCIPAL] = scale.amountFor(fraction).toString()
                 },
                 valueRange = 0f..1f,
-                enabled = scale.enabled,
-                modifier = Modifier.fillMaxWidth(),
+                enabled = !editor.saving && scale.enabled,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = uiText(R.string.field_principal)
+                    stateDescription = when {
+                        !scale.enabled && amount <= 0L -> uiText(R.string.merchant_capacity_unknown)
+                        amount <= 0L -> uiText(R.string.merchant_reuse_previous)
+                        else -> uiText(R.string.merchant_principal_amount, amount)
+                    }
+                },
             )
             Spacer(Modifier.height(10.dp))
             Text(
@@ -2721,18 +2771,15 @@ class ModuleMainActivity : ComponentActivity() {
             value = editor.values[FIELD_BLESSING].orEmpty(),
             emptyLabel = blessingLabel(""),
             choices = options.map { DropdownChoice(it, blessingLabel(it)) },
-            onSelect = { editor.values[FIELD_BLESSING] = it },
+            enabled = !editor.saving,
+            onSelect = { if (!editor.saving) editor.values[FIELD_BLESSING] = it },
         )
     }
 
     @Composable
     private fun MultiSelectOverlay(editor: TaskEditor, label: String, show: Boolean, onDismissFinished: () -> Unit) {
         val options = editor.multiOptions[label].orEmpty()
-        val picked = remember(label) {
-            mutableStateListOf<String>().apply {
-                addAll(CloudTaskLocalRunner.parseForbiddenPawnPropIds(editor.values[label].orEmpty()))
-            }
-        }
+        val picked = editor.pawnDraft
         var refreshing by remember { mutableStateOf(false) }
 
         LaunchedEffect(label) {
@@ -2752,17 +2799,25 @@ class ModuleMainActivity : ComponentActivity() {
             )
         }
 
-        ModuleWindowDialog(
+        AppWindowDialog(
             title = uiText(R.string.field_pawn),
             show = show,
             onDismissFinished = onDismissFinished,
-            onClose = { editor.multiOpenLabel = null },
+            dismissEnabled = !editor.saving,
+            onClose = { if (!editor.saving) editor.multiOpenLabel = null },
+            primaryLabel = uiText(R.string.action_done),
+            primaryEnabled = !editor.saving,
+            onPrimary = {
+                if (!editor.saving && editor.multiOpenLabel == label) {
+                    editor.values[label] = picked.sortedWith(compareBy({ it.toLongOrNull() ?: Long.MAX_VALUE }, { it }))
+                        .joinToString(",")
+                    editor.multiOpenLabel = null
+                }
+            },
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxWidth(),
             ) {
                 Text(
                     uiText(R.string.pawn_protection_hint),
@@ -2783,8 +2838,9 @@ class ModuleMainActivity : ComponentActivity() {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    if (locked) picked.remove(option.value) else picked.add(option.value)
+                                .toggleable(value = locked, enabled = !editor.saving, role = Role.Checkbox) { selected ->
+                                    if (editor.saving) return@toggleable
+                                    if (selected) picked.add(option.value) else picked.remove(option.value)
                                 }
                                 .heightIn(min = 48.dp)
                                 .padding(vertical = 4.dp),
@@ -2800,37 +2856,12 @@ class ModuleMainActivity : ComponentActivity() {
                             Spacer(Modifier.width(12.dp))
                             Checkbox(
                                 state = if (locked) ToggleableState.On else ToggleableState.Off,
-                                onClick = {
-                                    if (locked) picked.remove(option.value) else picked.add(option.value)
-                                },
+                                enabled = !editor.saving,
+                                onClick = null,
                             )
                         }
                     }
                 }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-            ) {
-                ModuleDialogActionButton(
-                    text = uiText(R.string.action_cancel),
-                    onClick = LocalModuleWindowCloseRequest.current ?: { editor.multiOpenLabel = null },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(16.dp))
-                ModuleDialogActionButton(
-                    text = uiText(R.string.action_done),
-                    modifier = Modifier.weight(1f),
-                    primary = true,
-                    onClick = {
-
-                        editor.values[label] = picked
-                            .sortedWith(compareBy({ it.toLongOrNull() ?: Long.MAX_VALUE }, { it }))
-                            .joinToString(",")
-                        editor.multiOpenLabel = null
-                    },
-                )
-            }
         }
     }
 
@@ -2879,9 +2910,6 @@ class ModuleMainActivity : ComponentActivity() {
         getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putBoolean(key, value).apply()
     }
 
-    private fun uiPrefString(key: String, defValue: String? = null): String? =
-        getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(key, defValue)
-
     private fun buildTimeText(): String =
         runCatching {
             SimpleDateFormat("yyyy-MM-dd HH:mm", uiContext.resources.configuration.locales[0]).format(Date(BuildConfig.BUILD_TIME))
@@ -2897,12 +2925,15 @@ class ModuleMainActivity : ComponentActivity() {
         android.widget.Toast.makeText(applicationContext, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private fun <T> runBg(work: () -> T, then: (T) -> Unit) {
-        Thread {
-            runCatching(work)
-                .onSuccess { value -> runOnUiThread { if (!isFinishing && !isDestroyed) then(value) } }
-                .onFailure { error -> runOnUiThread { toast(error.message ?: error.javaClass.simpleName) } }
-        }.apply { isDaemon = true }.start()
+    private fun <T> runBg(work: () -> T, then: (T) -> Unit, onFinish: () -> Unit = {}) {
+        uiRefreshScope.launch {
+            runModuleOperation(
+                work = { withContext(Dispatchers.IO) { work() } },
+                onSuccess = then,
+                onFailure = { error -> toast(error.message ?: error.javaClass.simpleName) },
+                onFinish = onFinish,
+            )
+        }
     }
 
     private fun resultLabel(result: String): String = when (result) {
@@ -2977,6 +3008,9 @@ class ModuleMainActivity : ComponentActivity() {
         val overview: String,
         val notifications: String,
         val logs: String,
+        val notificationRecords: List<NotificationRecord>,
+        val moduleLogs: List<ModuleLogEntry>,
+        val logFilePath: String?,
     )
 
     private data class TextDialogUi(
@@ -2992,6 +3026,7 @@ class ModuleMainActivity : ComponentActivity() {
     ) {
         var saving by mutableStateOf(false)
         val values = mutableStateMapOf<String, String>()
+        val textInput = InputTransformation { if (saving) revertAllChanges() }
 
         val textFields = mutableStateMapOf<String, TextFieldState>()
         val multiOptions = mutableStateMapOf<String, List<ModulePawnOption>>()
@@ -3001,9 +3036,28 @@ class ModuleMainActivity : ComponentActivity() {
 
         var merchantNoTransportCapacity: Long by mutableLongStateOf(0L)
 
+        fun principalScale(): MerchantPrincipalScale {
+            val id = values[FIELD_TRANSPORT].orEmpty()
+            val capacity = if (id.isBlank() || id == MERCHANT_NO_TRANSPORT) merchantNoTransportCapacity
+                else merchantTransports.firstOrNull { it.owned && it.id == id }?.carryingCapacity ?: 0L
+            return MerchantPrincipalScale(MERCHANT_MIN_PRINCIPAL, capacity)
+        }
+
         var merchantLoading: Boolean by mutableStateOf(false)
 
+        val pawnDraft = mutableStateListOf<String>()
         var multiOpenLabel: String? by mutableStateOf(null)
+
+        fun saveDraft(): Bundle = Bundle().apply {
+            putString("account", accountId)
+            putString("task", task.taskType)
+            putString("generation", task.accountGeneration)
+            putBundle("fields", Bundle().apply {
+                values.forEach { (key, value) -> putString(key, textFields[key]?.text?.toString() ?: value) }
+            })
+            putBoolean("pawnOpen", multiOpenLabel == FIELD_PAWN)
+            putStringArrayList("pawnSelection", ArrayList(pawnDraft))
+        }
     }
 
     private data class DropdownChoice(val value: String, val label: String)
@@ -3011,19 +3065,15 @@ class ModuleMainActivity : ComponentActivity() {
     private companion object {
         const val LOG_TAG = "ReaMicroMain"
         const val STATE_TAB = "selectedTab"
+        const val STATE_TASK_EDITOR = "taskEditorDraft"
         const val STATE_RECORD_ACCOUNT = "recordsAccount"
         const val STATE_TASK_ACCOUNT = "tasksAccount"
         const val STATE_RECORD_SELECTION = "recordSelectionActive"
         const val STATE_SELECTED_RECORDS = "selectedRecordKeys"
         const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
 
-        const val UI_PREFS = "reamicro_module_ui"
         const val KEY_HIDE_RECENT_TASK = "hideRecentTask"
-        const val KEY_HIDE_LAUNCHER_ICON = "hideLauncherIcon"
-        const val KEY_LAUNCHER_ICON_STYLE = "launcherIconStyle"
 
-        const val KEY_LAUNCHER_ICON_PENDING = "launcherIconPending"
-        const val KEY_LAUNCHER_ICON_PENDING_HIDDEN = "launcherIconPendingHidden"
         const val KEY_SWIPE_BACK = "swipeBack"
         const val KEY_PREDICTIVE_BACK = "predictiveBack"
 
@@ -3031,13 +3081,13 @@ class ModuleMainActivity : ComponentActivity() {
         const val MAIN_ACTIVITY_CLASS = "com.reamicro.fix.ui.ModuleMainActivity"
 
         const val GITHUB_REPO_URL = "https://github.com/YGHFv/ReaMicro-Extend"
+        const val QQ_GROUP_URL = "https://qm.qq.com/q/6yhxHOVvzy"
 
         const val TAB_RECORDS = 0
         const val TAB_TASKS = 1
         const val TAB_CONFIG = 2
         const val TAB_ABOUT = 3
         val TAB_TITLE_RES = listOf(R.string.tab_records, R.string.tab_tasks, R.string.tab_settings, R.string.tab_about)
-        val TAB_ICONS = listOf(MiuixIcons.Recent, MiuixIcons.Tasks, MiuixIcons.Settings, MiuixIcons.Info)
         val TAB_GLASS_ICONS = listOf(
             MiuixIcons.Glass.ClockFill, MiuixIcons.Glass.Tasks, MiuixIcons.Glass.SettingsOutline, MiuixIcons.Glass.Info,
         )

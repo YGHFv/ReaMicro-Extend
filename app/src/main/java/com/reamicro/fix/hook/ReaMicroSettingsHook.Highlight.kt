@@ -1451,8 +1451,7 @@ internal fun ReaMicroSettingsHook.openReaderHighlightRuleDialog(rule: ReaderHigh
                         return@setOnClickListener
                     }
                 }
-                settings.setReaderHighlightRule(
-                    rule.copy(
+                val updated = rule.copy(
                         name = if (builtInRule) {
                             rule.name
                         } else {
@@ -1468,13 +1467,13 @@ internal fun ReaMicroSettingsHook.openReaderHighlightRuleDialog(rule: ReaderHigh
                         },
 
                         allowCrossParagraph = draft.supportsCrossParagraph && crossParagraphSwitch.isChecked,
-                    ),
                 )
+                if (!saveSetting("highlight_rule") { settings.setReaderHighlightRule(updated) }) return@setOnClickListener
                 bumpReaderHighlightVersion()
                 dialog.dismiss()
             }
             deleteButton.setOnClickListener {
-                settings.removeReaderHighlightRule(rule.id)
+                if (!saveSetting("highlight_rule") { settings.removeReaderHighlightRule(rule.id) }) return@setOnClickListener
                 bumpReaderHighlightVersion()
                 dialog.dismiss()
             }

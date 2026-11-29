@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.integration.captureBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.reamicro.fix.ui.modulePageScroll
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -115,7 +115,7 @@ internal fun AboutScrollLayout(
         modifier = Modifier.fillMaxSize()
             .background(MiuixTheme.colorScheme.surface)
             .graphicsLayer(),
-        bgModifier = Modifier.captureBackdrop(backdrop) { prepareEffect },
+        bgModifier = if (prepareEffect) Modifier.layerBackdrop(backdrop) else Modifier,
         isFullSize = true,
         alpha = { 1f - motion.progress.backgroundFade },
     ) {

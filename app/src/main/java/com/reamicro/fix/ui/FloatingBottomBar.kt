@@ -76,7 +76,7 @@ import top.yukonga.miuix.kmp.material.EdgePeak
 import top.yukonga.miuix.kmp.material.EdgeStroke
 import top.yukonga.miuix.kmp.material.drawEdgeStroke
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.integration.captureBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.material.sensor.rememberDeviceTilt
 import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -344,7 +344,7 @@ fun FloatingBottomBar(
                             alpha = if (isInDark) 0.2f else 0.1f,
                         ),
                     )
-                    .captureBackdrop(materialBackdrop)
+                    .layerBackdrop(materialBackdrop)
                     .drawBackdrop(
                         backdrop = backdrop,
                         shape = { pillShape },
@@ -421,7 +421,7 @@ fun FloatingBottomBar(
                     Modifier
                         .clearAndSetSemantics {}
                         .alpha(0f)
-                        .captureBackdrop(tabsBackdrop)
+                        .layerBackdrop(tabsBackdrop)
                         .graphicsLayer { translationX = panelOffset }
                         .then(interactiveHighlight?.modifier ?: Modifier)
                         .height(contentHeight)

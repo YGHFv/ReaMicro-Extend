@@ -400,6 +400,45 @@ private class GlassPopupAnchorContentNode(
     }
 }
 
+private data class GlassPopupAnchorRowElement(
+    val anchor: GlassPopupAnchor,
+) : ModifierNodeElement<GlassPopupAnchorRowNode>() {
+    override fun create(): GlassPopupAnchorRowNode = GlassPopupAnchorRowNode(anchor)
+
+    override fun update(node: GlassPopupAnchorRowNode) {
+        node.update(anchor)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "glassPopupAnchorRow"
+    }
+}
+
+private class GlassPopupAnchorRowNode(
+    private var anchor: GlassPopupAnchor,
+) : Modifier.Node(),
+    GlobalPositionAwareModifierNode {
+    private var lastCoordinates: LayoutCoordinates? = null
+
+    fun update(anchor: GlassPopupAnchor) {
+        if (this.anchor !== anchor) {
+            this.anchor.clearContainerCoordinates(lastCoordinates)
+            this.anchor = anchor
+            lastCoordinates?.takeIf { it.isAttached }?.let { anchor.updateContainerCoordinates(it) }
+        }
+    }
+
+    override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        lastCoordinates = coordinates
+        anchor.updateContainerCoordinates(coordinates)
+    }
+
+    override fun onDetach() {
+        anchor.clearContainerCoordinates(lastCoordinates)
+        lastCoordinates = null
+    }
+}
+
 private data class GlassPopupAnchorValueElement(
     val anchor: GlassPopupAnchor,
     val trackBounds: Boolean,
@@ -507,6 +546,14 @@ fun Modifier.glassPopupAnchor(
 fun Modifier.glassPopupAnchorContent(anchor: GlassPopupAnchor): Modifier = this.then(GlassPopupAnchorContentElement(anchor))
 
 /**
+ * Reports row bounds for a [GlassDropdownPopup] without hiding the row.
+ *
+ * @param anchor The anchor to report to.
+ */
+@Stable
+fun Modifier.glassPopupAnchorRow(anchor: GlassPopupAnchor): Modifier = this.then(GlassPopupAnchorRowElement(anchor))
+
+/**
  * Anchors the dropdown to the selected value and fades that value while the popup is open.
  * Apply to the value and chevron, not the whole row.
  *
@@ -603,6 +650,17 @@ fun BoxScope.GlassTransformPopup(
                 center.value > GlassMotion.TRANSFORM_VISIBILITY_THRESHOLD
         }
     }
+    val backProgress = rememberGlassPopupBackProgress(
+        show = show,
+        active = active,
+        enabled = show && !stacked,
+        retainWhenInactive = false,
+        resetSpec = GlassMotion.transformBounds(true),
+        onDismissRequest = onDismissRequest,
+    )
+
+    fun geometryProgress() = popupFractionWithBack(bounds.value, backProgress.value)
+    fun centerProgress() = popupFractionWithBack(center.value, backProgress.value)
     val currentShow by rememberUpdatedState(show)
     val closeVelocity = remember { CloseVelocityTracker() }
     val travel = remember { TransformTravel() }
@@ -629,14 +687,6 @@ fun BoxScope.GlassTransformPopup(
             closeVelocity.centerVelocity = 0f
         }
     }
-    val backProgress = rememberGlassPopupBackProgress(
-        show = show,
-        active = active,
-        enabled = show && !stacked,
-        retainWhenInactive = false,
-        resetSpec = GlassMotion.transformBounds(true),
-        onDismissRequest = onDismissRequest,
-    )
     SideEffect { anchor.popupVisuals = visuals }
     DisposableEffect(anchor) {
         onDispose { anchor.popupVisuals = null }
@@ -660,11 +710,14 @@ fun BoxScope.GlassTransformPopup(
                 }
                 val offsetX = if (anchorRect.width > 0f) travel.endCenterX - anchorRect.center.x else 0f
                 val offsetY = if (anchorRect.height > 0f) travel.endCenterY - anchorRect.center.y else 0f
+                // Start from what is on screen; a far predictive back softens the rebound
+                // momentum but keeps it until the gesture collapsed the popup fully.
+                val momentum = backReboundMomentum(backProgress.value)
                 anchor.startCloseRebound(
-                    boundsValue = bounds.value,
-                    boundsVelocity = closeVelocity.boundsVelocity,
-                    centerValue = center.value,
-                    centerVelocity = closeVelocity.centerVelocity,
+                    boundsValue = geometryProgress(),
+                    boundsVelocity = closeVelocity.boundsVelocity * momentum,
+                    centerValue = centerProgress(),
+                    centerVelocity = closeVelocity.centerVelocity * momentum,
                     scaleXFactor = scaleXFactor,
                     scaleYFactor = scaleYFactor,
                     offsetX = offsetX,
@@ -702,8 +755,6 @@ fun BoxScope.GlassTransformPopup(
     val layoutDirection = LocalLayoutDirection.current
     fun startRect() = anchor.containerBounds
     fun iconRect() = anchor.contentBounds.takeUnless { it.isEmpty } ?: anchor.containerBounds
-    fun geometryProgress() = popupFractionWithBack(bounds.value, backProgress.value)
-    fun centerProgress() = popupFractionWithBack(center.value, backProgress.value)
     fun iconProgress() = popupFractionWithBack(iconMaterial.value, backProgress.value)
     fun contentProgress() = popupFractionWithBack(contentMaterial.value, backProgress.value)
     fun stackedProgress() = popupFractionWithBack(pushedBack.value, anchor.secondaryBackProgress)

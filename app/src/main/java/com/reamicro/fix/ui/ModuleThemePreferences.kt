@@ -8,7 +8,7 @@ internal class ModuleThemePreferences(private val preferences: SharedPreferences
     fun write(config: ModuleThemeConfig) {
         val current = preferences.all
         val editor = preferences.edit()
-        // A style switch writes only changed values; the inactive style remains untouched.
+        // Write only changed options so unrelated preferences keep their values.
         ModuleThemeValues.write(config).forEach { (key, value) ->
             if (current[key] != value) {
                 when (value) {
