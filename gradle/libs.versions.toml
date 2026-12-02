@@ -3,7 +3,7 @@
 [versions]
 miuix = "0.9.5-rc02"
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 compose = "1.13.0-rc01"
 activity = "1.13.0"
 navigationevent = "1.2.0"
