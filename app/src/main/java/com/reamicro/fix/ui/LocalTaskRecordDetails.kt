@@ -1,11 +1,8 @@
 package com.reamicro.fix.ui
 
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
 import com.reamicro.fix.cloud.local.DAILY_LORE_DETAIL_KEY
-import com.reamicro.fix.notification.cloudTaskQualityColor
+import com.reamicro.fix.cloud.local.dailyLoreExperience
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
@@ -28,7 +25,10 @@ internal fun localTaskRecordDetailFields(taskType: String, detail: JSONObject): 
         field("正文", "content")
         val reward = detail.detailValue("奖励").ifBlank { if (lore.optBoolean("claimed")) "已领取" else "待领取" }
         add(LocalTaskDetailField("奖励", reward))
-        field("阅历", "exp", suffix = " 点")
+        if (lore.has("yueli") || lore.has("exp")) {
+            add(LocalTaskDetailField("阅历", "${dailyLoreExperience(lore)} 点"))
+        }
+        field("铜钱", "coin", suffix = " 铜")
         field("彩筹", "gem", suffix = " 枚")
         field("期物", "propName", lore.detailValue("propQuality"))
         for ((label, key) in listOf("开始时间" to "startTime", "结束时间" to "endTime", "领取时间" to "completeTime")) {
@@ -44,6 +44,7 @@ internal fun localTaskRecordDetailFields(taskType: String, detail: JSONObject): 
     detail.keys().forEach { key ->
 
         if (key != DAILY_LORE_DETAIL_KEY && key != CloudTaskLocalRunner.KEY_REWARD_ITEMS &&
+            key != com.reamicro.fix.cloud.local.MerchantTransport.TYPE &&
             (lore == null || key !in setOf("轶闻", "奖励"))
         ) {
             val value = detail.detailValue(key)
@@ -54,20 +55,5 @@ internal fun localTaskRecordDetailFields(taskType: String, detail: JSONObject): 
         add(LocalTaskDetailField("提示", "旧记录未保存正文与奖励明细；再次查询今日轶闻后，新记录会显示完整详情。"))
     }
 }
-
-internal fun localTaskRecordDetailText(header: String, fields: List<LocalTaskDetailField>): CharSequence =
-    SpannableStringBuilder(header).apply {
-        if (fields.isNotEmpty()) append("\n\n")
-        fields.forEachIndexed { index, field ->
-            if (index > 0) append("\n")
-            append(field.label).append("：")
-            if (field.label == "正文") append("\n")
-            val start = length
-            append(field.value)
-            cloudTaskQualityColor(field.quality)?.let { color ->
-                setSpan(ForegroundColorSpan(color), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-    }
 
 private fun JSONObject.detailValue(key: String): String = if (isNull(key)) "" else optString(key)

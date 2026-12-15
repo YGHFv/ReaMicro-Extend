@@ -147,7 +147,6 @@ class ReaderAutoPageHook(
     }
     internal fun nativeAutoPageVisible(): Boolean = canRunAutoPage()
     internal fun nativeModuleEnabled(): Boolean = settingsProvider().moduleEnabled
-    internal fun nativeTimerHours(): Float = timerHours()
     internal fun nativeTimerMinutes(): Int = timerMinutes()
     internal fun nativeIntervalSeconds(): Float = intervalSeconds()
     internal fun nativeEnabled(): Boolean {
@@ -170,7 +169,6 @@ class ReaderAutoPageHook(
         if (isRunning() && (!nativeEnabled() || !ownsAutoPage())) stopAutoPage(showToast = false)
         return isRunning()
     }
-    internal fun nativeSetTimer(value: Float) = setTimerHours(value)
     internal fun nativeSetTimerMinutes(value: Float) = setTimerHours(ReaderAutoPageValues.minutes(value) / 60f)
     internal fun nativeSetInterval(value: Float) = setIntervalSeconds(value)
     internal fun nativeCaptureClose(callback: Any) {
@@ -185,13 +183,6 @@ class ReaderAutoPageHook(
             if (owner === autoPageIdentity && isRunning()) stopAutoPage(showToast = false)
         }
     }
-    internal fun nativeSetRunning(value: Boolean) {
-        if (value == nativeRunning()) return
-        if (value) startAutoPage(timerHours(), intervalSeconds(), showToast = true, closeSettings = false)
-        else stopAutoPage(showToast = true)
-    }
-
-
     private fun observeNativeState() {
         val state = nativeUiState ?: return
         host?.method("stateGet")?.invoke(state)
@@ -328,7 +319,6 @@ class ReaderAutoPageHook(
             }
         }
     }
-
 
     private fun triggerNextPage() {
         if (!ownsAutoPage()) { stopAutoPage(); return }

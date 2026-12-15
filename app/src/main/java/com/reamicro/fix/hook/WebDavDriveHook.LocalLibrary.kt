@@ -18,7 +18,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.reamicro.fix.cloud.webdav.ImportLocalLibraryRowContext
 import com.reamicro.fix.xposed.HookRuntime
 import java.lang.ref.WeakReference
 import java.util.Locale
@@ -39,61 +38,6 @@ import com.reamicro.fix.logging.logWebDav
 
 internal fun WebDavDriveHook.canShowLocalLibraryEntry(): Boolean =
     settingsProvider().canRunLocalLibraryCloud
-
-internal fun WebDavDriveHook.renderImportLocalLibraryRow(composer: Any) {
-    val context = importLocalLibraryRow.get()
-    runCatching {
-        renderImportLocalLibraryDivider(composer)
-        pushLocalLibraryIcon()
-        try {
-            method(BOOK_LIBRARY_SHEET_CLASS, CLOUD_AUTHORIZED_ROW_METHOD, 5).invoke(
-                null,
-                BACKUP_TYPE_LOCAL_LIBRARY,
-                localLibraryAuth(),
-                localLibraryImportClickCallback(context),
-                composer,
-                0,
-            )
-        } finally {
-            popLocalLibraryIcon()
-        }
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX failed to render local library import row: ${it.stackTraceToString()}")
-    }
-}
-
-internal fun WebDavDriveHook.renderImportLocalLibraryDivider(composer: Any) {
-    runCatching {
-        method(DIVIDER_KT_CLASS, SIMPLE_DIVIDER_METHOD, 5).invoke(
-            null,
-            startPaddingModifier(56),
-            0L,
-            composer,
-            0,
-            2,
-        )
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX failed to render local library import divider: ${it.stackTraceToString()}")
-    }
-}
-
-internal fun WebDavDriveHook.localLibraryImportClickCallback(context: ImportLocalLibraryRowContext?): Any =
-    functionProxy("LocalLibraryImportBrowse", FUNCTION0_CLASS) {
-        runCatching {
-            val navGraphScope = context?.navGraphScope ?: return@runCatching
-            val ui = requireNotNull(com.reamicro.fix.core.HostStorageBindings.ui)
-            context.intentReceiver?.let { receiver ->
-                ui.method("dismiss").invoke(receiver, ui.field("hide").get(null))
-            }
-            navigateStorage(navGraphScope, BACKUP_TYPE_LOCAL_LIBRARY)
-        }.onFailure {
-            HookRuntime.log("$LOG_PREFIX failed to open local library import row: ${it.stackTraceToString()}")
-            context?.navGraphScope?.let { scope -> navigateStorage(scope, BACKUP_TYPE_LOCAL_LIBRARY) }
-        }
-        targetUnit()
-    }
-
-
 
 internal fun WebDavDriveHook.enqueueLocalLibraryImport(workerManager: Any, book: Any): Any {
     val execution = storageExecutionGeneration.get()

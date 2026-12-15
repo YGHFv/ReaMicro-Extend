@@ -20,6 +20,8 @@ internal class HostDexIndex(apks: List<String>) {
         }
     }
     fun classByType(type: String): ClassDef? = classesByType[type]
+    // 各功能查询复用同一方法的控制流结果，随本次 DEX 会话一起释放。
+    internal val callAnalyses = HashMap<String, HostDexCalls.Analysis>()
     private val ownerMethods = HashMap<String, Map<String, Method>>()
     private val typeReferences: Map<String, List<String>> by lazy {
         val result = HashMap<String, MutableList<String>>()

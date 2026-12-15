@@ -58,12 +58,33 @@ internal object HostDialogBindings {
             .let { count -> (0 until count).map { method("renderCaller.$it") } }
         fun themeCallers() = values.keys.count { it.startsWith("method:themeCaller.") }
             .let { count -> (0 until count).map { method("themeCaller.$it") } }
+        fun themeWriters() = values.keys.count { it.startsWith("method:themeWriter.") }
+            .let { count -> (0 until count).map { method("themeWriter.$it") to number("themeWriter.$it.composer") } }
+        fun themeWriterCallers() = values.keys.count { it.startsWith("method:themeWriterCaller.") }
+            .let { count -> (0 until count).map { method("themeWriterCaller.$it") } }
         fun rememberContext(composer: Any): Any =
             requireNotNull(method("rememberContext").invoke(null, composer))
         fun onCommit(callback: Any, composer: Any) { method("sideEffect").invoke(null, callback, composer) }
         fun renderThemed(content: Any, composer: Any) {
             check(type("lambda").isInstance(content))
             method("applicationTheme").invoke(null, content, composer, 0)
+        }
+        fun preparePreviewRoot(source: View, mount: ViewGroup) {
+            check(type("root").isInstance(source) && source.isAttachedToWindow && !mount.isAttachedToWindow)
+            val owners = (0..2).map { index ->
+                val getter = method("viewOwner.$index")
+                val owner = requireNotNull(getter.invoke(null, source)) { "Host view owner $index unavailable" }
+                check(getter.returnType.isInstance(owner))
+                Triple(getter, number("viewOwner.$index.tag"), owner)
+            }
+            val parent = requireNotNull(method("windowRecomposer").invoke(null, source))
+            check(type("parentContext").isInstance(parent))
+            // The nested mount's window root belongs to the module loader; use the host's running recomposer.
+            method("setParent").invoke(mount, parent)
+            for ((getter, tag, owner) in owners) {
+                mount.setTag(tag, owner)
+                check(getter.invoke(null, mount) === owner) { "Host view owner tag transfer failed" }
+            }
         }
         fun scopedContent(key: Int, render: (Any) -> Unit): Any {
             val ui = requireNotNull(HostUiBindings.current)
@@ -130,17 +151,26 @@ internal object HostDialogBindings {
             listOf("windowDismiss", "contentCallback").map { "field:$it" } +
             listOf("prompt", "wrapper", "contentInvoke", "nativeDialog", "rememberContext", "sideEffect", "setParent", "setContent",
                 "dispose", "dpInt", "windowTouch", "sentenceBody", "sentenceField", "sentenceButton", "theme",
-                "applicationTheme").map { "method:$it" } +
+                "applicationTheme", "windowRecomposer", "viewOwner.0", "viewOwner.1", "viewOwner.2").map { "method:$it" } +
             listOf("paddingMask", "paddingSize", "promptFlags", "promptMask", "propertiesArgument", "sentenceProperties",
                 "sentenceFlags", "sentenceMask", "sentenceFieldModifier", "sentenceFieldComposer",
-                "sentenceButtonContent", "sentenceButtonComposer", "themeContent", "themeComposer").map { "value:$it" }
+                "sentenceButtonContent", "sentenceButtonComposer", "themeContent", "themeComposer",
+                "viewOwner.0.tag", "viewOwner.1.tag", "viewOwner.2.tag").map { "value:$it" }
         val callerKeys = values.keys.filter { it.startsWith("method:renderCaller.") }.toSet()
         val themeCallerKeys = values.keys.filter { it.startsWith("method:themeCaller.") }.toSet()
+        val themeWriterKeys = values.keys.filter { it.startsWith("method:themeWriter.") }.toSet()
+        val themeWriterSlots = themeWriterKeys.map { it.replace("method:", "value:") + ".composer" }.toSet()
+        val themeWriterCallerKeys = values.keys.filter { it.startsWith("method:themeWriterCaller.") }.toSet()
         check(callerKeys.size in 1..32 &&
             callerKeys == callerKeys.indices.map { "method:renderCaller.$it" }.toSet() &&
             themeCallerKeys.size in 1..64 &&
             themeCallerKeys == themeCallerKeys.indices.map { "method:themeCaller.$it" }.toSet() &&
-            values.keys == keys.toSet() + callerKeys + themeCallerKeys) { "Incomplete native dialog contract" }
+            themeWriterKeys.size in 1..8 &&
+            themeWriterKeys == themeWriterKeys.indices.map { "method:themeWriter.$it" }.toSet() &&
+            themeWriterCallerKeys.size in 1..64 &&
+            themeWriterCallerKeys == themeWriterCallerKeys.indices.map { "method:themeWriterCaller.$it" }.toSet() &&
+            values.keys == keys.toSet() + callerKeys + themeCallerKeys + themeWriterKeys +
+                themeWriterSlots + themeWriterCallerKeys) { "Incomplete native dialog contract" }
         val s = Contract(HostRuntimeBindings.Members(values, loader), values)
         val root = s.type("root")
         val activity = s.type("activity")
@@ -188,6 +218,16 @@ internal object HostDialogBindings {
         check(s.type("parentContext").isAssignableFrom(s.type("rememberContext")))
         check(s.method("setParent").let { !Modifier.isStatic(it.modifiers) && it.declaringClass.isAssignableFrom(root) &&
             it.returnType == Void.TYPE && it.parameterTypes.toList() == listOf(s.type("parentContext")) })
+        check(s.method("windowRecomposer").let { Modifier.isStatic(it.modifiers) &&
+            it.parameterTypes.toList() == listOf(View::class.java) &&
+            s.type("parentContext").isAssignableFrom(it.returnType) })
+        val ownerTypes = (0..2).map { index ->
+            val getter = s.method("viewOwner.$index")
+            check(Modifier.isStatic(getter.modifiers) && getter.parameterTypes.toList() == listOf(View::class.java) &&
+                getter.returnType.isInterface && s.number("viewOwner.$index.tag") ushr 24 == 0x7f)
+            getter.returnType
+        }
+        check(ownerTypes.distinct().size == 3 && (0..2).map { s.number("viewOwner.$it.tag") }.distinct().size == 3)
         check(s.method("setContent").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == root &&
             it.returnType == Void.TYPE && it.parameterTypes.toList() == listOf(function2) })
         check(s.method("dispose").let { !Modifier.isStatic(it.modifiers) && it.declaringClass.isAssignableFrom(root) &&
@@ -214,6 +254,10 @@ internal object HostDialogBindings {
         check(s.themeCallers().let { callers -> callers.isNotEmpty() &&
             callers.all { !Modifier.isAbstract(it.modifiers) } && callers.distinct().size == callers.size &&
             applicationTheme in callers })
+        check(s.themeWriters().all { (writer, slot) -> Modifier.isStatic(writer.modifiers) &&
+            writer.declaringClass == applicationTheme.declaringClass &&
+            writer.parameterTypes.count { it == composer } == 1 && writer.parameterTypes.getOrNull(slot) == composer })
+        check(s.themeWriterCallers().all { !Modifier.isAbstract(it.modifiers) })
         check(s.type("sentenceState").let {
             it.isInterface && it == ui.method("stateSet").declaringClass &&
                 it.isAssignableFrom(ui.method("state").returnType)

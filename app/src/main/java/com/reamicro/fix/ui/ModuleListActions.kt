@@ -1,41 +1,143 @@
 package com.reamicro.fix.ui
 
+import android.os.Build
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.effect.couiNavigationFeedback
+import com.itos.coui.icon.Icon as CouiIcon
+import com.itos.coui.menu.CouiMenuAnchor
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu as CouiMenu
+import com.itos.coui.menu.couiMenuAnchor
+import com.itos.coui.menu.rememberCouiMenuAnchor
+import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.TopAppBarButton as CouiTopAppBarButton
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.LocalTaskAccount
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.integration.ScaffoldGlassIconMenu
-import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.overlay.OverlayListPopup
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun CouiToolbarButton(
+    onClick: () -> Unit,
+    description: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val renderer = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { CouiFloatingRenderer() }.getOrNull()
+        } else {
+            null
+        }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && renderer != null) {
+        CouiTopAppBarButton(
+            modifier = modifier.semantics {
+                role = Role.Button
+                contentDescription = description
+                if (!enabled) disabled()
+            },
+            onClick = onClick,
+            enabled = enabled,
+            renderer = renderer,
+        ) {
+            content()
+        }
+    } else {
+        val source = remember { MutableInteractionSource() }
+        Box(
+            modifier = modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .couiNavigationFeedback(dark = CouiTheme.isDark, interactionSource = source)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = source,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = description,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun OpticallyAlignedToolbarIcon(
+    symbol: VariableSymbol,
+    opticalSpec: SymbolOpticalSpec,
+    description: String,
+    iconSize: Dp,
+    tint: Color,
+    mirrorRtl: Boolean = false,
+    extraModifier: Modifier = Modifier,
+) {
+    Icon(
+        painter = rememberSymbolPainter(symbol, weight = opticalSpec.weight),
+        contentDescription = description,
+        modifier = Modifier
+            .size(iconSize)
+            .then(extraModifier)
+            .graphicsLayer {
+                val mirror = if (mirrorRtl) -1f else 1f
+                scaleX = mirror * opticalSpec.scale
+                scaleY = opticalSpec.scale
+                translationX = size.width * opticalSpec.offsetXFraction * mirror
+                translationY = size.height * opticalSpec.offsetYFraction
+            },
+        tint = tint,
+    )
+}
 
 @Composable
 internal fun ModuleToolbarAction(
@@ -45,49 +147,107 @@ internal fun ModuleToolbarAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     canActivate: Boolean = enabled,
-    tint: Color = MiuixTheme.colorScheme.onSurface,
+    tint: Color = Color.Unspecified,
     popupAnchor: GlassPopupAnchor? = null,
+    couiAnchor: CouiMenuAnchor? = null,
 ) {
-    val vector = moduleActionIcon(icon)
-    val iconSize = 28.dp
+    val active = enabled && canActivate
+    if (isModuleCouiToolbarStyle()) {
+        val scheme = CouiTheme.colorScheme
+        val resolvedTint = when {
+            !active -> scheme.onSurface.copy(alpha = 0.34f)
+            tint != Color.Unspecified -> tint
+            else -> scheme.onSurface
+        }
+        val couiVector = icon.couiImageVectorOrNull()
+        CouiToolbarButton(
+            onClick = { if (active) onClick() },
+            description = description,
+            enabled = active,
+            modifier = modifier.then(if (couiAnchor != null) Modifier.couiMenuAnchor(couiAnchor) else Modifier),
+        ) {
+            if (couiVector != null) {
+                CouiIcon(
+                    imageVector = couiVector,
+                    contentDescription = description,
+                    modifier = Modifier.size(22.dp),
+                    tint = resolvedTint,
+                )
+            } else {
+                OpticallyAlignedToolbarIcon(
+                    symbol = icon.symbol,
+                    opticalSpec = icon.opticalSpec,
+                    description = description,
+                    iconSize = 22.dp,
+                    tint = resolvedTint,
+                )
+            }
+        }
+        return
+    }
+    val resolvedTint = if (tint != Color.Unspecified) tint else MiuixTheme.colorScheme.onSurface
+    val glass = useModuleGlassTopBar()
+    // Upstream example: glass bar actions draw 28.dp icons, original bar actions 24.dp.
+    val iconSize = if (glass) 28.dp else 24.dp
     val buttonSize = GlassTopAppBarDefaults.ButtonSize
+    val disabledGlass = glass && !active
     val actionModifier = modifier.semantics {
         role = Role.Button
-        if (!enabled || !canActivate) disabled()
+        if (!active) disabled()
     }
-    val guardedClick = { if (enabled && canActivate) onClick() }
+    val guardedClick = { if (active) onClick() }
     val content = @Composable {
-        Icon(
-            imageVector = vector,
-            contentDescription = description,
-            modifier = Modifier.size(iconSize).then(
-                popupAnchor?.let { Modifier.glassPopupAnchorContent(it) } ?: Modifier,
-            ),
-            tint = if (enabled && canActivate) tint else MiuixTheme.colorScheme.disabledOnSurface,
+        OpticallyAlignedToolbarIcon(
+            symbol = icon.symbol,
+            opticalSpec = icon.opticalSpec,
+            description = description,
+            iconSize = iconSize,
+            tint = if (active) resolvedTint else MiuixTheme.colorScheme.disabledOnSurface,
+            extraModifier = popupAnchor?.let { Modifier.glassPopupAnchorContent(it) } ?: Modifier,
         )
     }
-    // Reserve touch space outside the visual surface. Each native button remains the only
-    // click owner, and its actual bounds still anchor the sorting popup.
+    // Share identical 44.dp alignment wrapper with SubpageBackButton so left/right icons align cleanly.
     Box(
-        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        modifier = Modifier.sizeIn(minWidth = buttonSize, minHeight = buttonSize).then(
+            if (disabledGlass) Modifier
+                .focusProperties { canFocus = false }
+                .onPreviewKeyEvent { true }
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = description
+                    disabled()
+                }
+            else Modifier,
+        ),
         contentAlignment = Alignment.Center,
     ) {
-        if (useModuleGlass()) {
-            GlassIconButton(
-                onClick = guardedClick,
-                modifier = actionModifier.then(
-                    popupAnchor?.let { Modifier.glassPopupAnchor(it, cornerRadius = buttonSize / 2) } ?: Modifier,
-                ),
-                size = buttonSize,
-                content = content,
-            )
+        if (glass) {
+            // RC6 GlassIconButton always installs an enabled clickable. Cancel an existing
+            // press when disabling and keep its anchor modifier on the actual button surface.
+            key(disabledGlass) {
+                GlassIconButton(
+                    onClick = guardedClick,
+                    modifier = actionModifier.then(
+                        popupAnchor?.let { Modifier.glassPopupAnchor(it, cornerRadius = buttonSize / 2) } ?: Modifier,
+                    ),
+                    size = buttonSize,
+                    content = content,
+                )
+            }
+            if (disabledGlass) {
+                // The last sibling takes the hit path away from the upstream clickable.
+                // Unconsumed events still allow the parent page to scroll.
+                Box(Modifier.matchParentSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent()
+                    }
+                })
+            }
         } else {
             IconButton(
                 onClick = guardedClick,
                 modifier = actionModifier,
-                enabled = enabled && canActivate,
-                minWidth = buttonSize,
-                minHeight = buttonSize,
+                enabled = active,
                 content = content,
             )
         }
@@ -103,8 +263,6 @@ internal fun ModuleTaskSortAction(
     onExpandedChange: (Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val anchor = rememberGlassPopupAnchor()
-    val glass = useModuleGlass()
     LaunchedEffect(enabled, canActivate) { if (!enabled || !canActivate) expanded = false }
     LaunchedEffect(expanded) { onExpandedChange(expanded) }
     val select: (ModuleTaskSort) -> Unit = {
@@ -113,6 +271,35 @@ internal fun ModuleTaskSortAction(
     }
     val manual = stringResource(R.string.task_sort_manual)
     val enabledFirst = stringResource(R.string.task_sort_enabled_first)
+    if (isModuleCouiToolbarStyle()) {
+        val couiAnchor = rememberCouiMenuAnchor()
+        val items = remember(manual, enabledFirst, mode) {
+            listOf(
+                CouiMenuItem(ModuleTaskSort.Manual, manual, selected = mode == ModuleTaskSort.Manual),
+                CouiMenuItem(ModuleTaskSort.EnabledFirst, enabledFirst, selected = mode == ModuleTaskSort.EnabledFirst),
+            )
+        }
+        Box {
+            ModuleToolbarAction(
+                icon = ModuleActionIcon.Sort,
+                description = stringResource(R.string.task_sort_title),
+                onClick = { couiAnchor.open { expanded = true } },
+                couiAnchor = couiAnchor,
+                enabled = enabled,
+                canActivate = canActivate,
+            )
+            CouiMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                items = items,
+                anchor = couiAnchor,
+                onItemClick = { select(it.value) },
+            )
+        }
+        return
+    }
+    val anchor = rememberGlassPopupAnchor()
+    val glass = useModuleGlassTopBar()
     Box {
         ModuleToolbarAction(
             icon = ModuleActionIcon.Sort,
@@ -129,21 +316,41 @@ internal fun ModuleTaskSortAction(
                 onDismissRequest = { expanded = false },
             ) {
                 ListPopupColumn {
-                    DropdownImpl(text = manual, optionSize = 2, index = 0, isSelected = mode == ModuleTaskSort.Manual,
-                        onSelectedIndexChange = { select(ModuleTaskSort.Manual) })
-                    DropdownImpl(text = enabledFirst, optionSize = 2, index = 1, isSelected = mode == ModuleTaskSort.EnabledFirst,
-                        onSelectedIndexChange = { select(ModuleTaskSort.EnabledFirst) })
+                    DropdownImpl(
+                        text = manual,
+                        optionSize = 2,
+                        index = 0,
+                        isSelected = mode == ModuleTaskSort.Manual,
+                        onSelectedIndexChange = { select(ModuleTaskSort.Manual) },
+                    )
+                    DropdownImpl(
+                        text = enabledFirst,
+                        optionSize = 2,
+                        index = 1,
+                        isSelected = mode == ModuleTaskSort.EnabledFirst,
+                        onSelectedIndexChange = { select(ModuleTaskSort.EnabledFirst) },
+                    )
                 }
             }
         }
     }
     if (glass) {
-        val entries = listOf(DropdownEntry(items = listOf(
-            DropdownItem(text = manual, selected = mode == ModuleTaskSort.Manual,
-                onClick = { select(ModuleTaskSort.Manual) }),
-            DropdownItem(text = enabledFirst, selected = mode == ModuleTaskSort.EnabledFirst,
-                onClick = { select(ModuleTaskSort.EnabledFirst) }),
-        )))
+        val entries = listOf(
+            DropdownEntry(
+                items = listOf(
+                    DropdownItem(
+                        text = manual,
+                        selected = mode == ModuleTaskSort.Manual,
+                        onClick = { select(ModuleTaskSort.Manual) },
+                    ),
+                    DropdownItem(
+                        text = enabledFirst,
+                        selected = mode == ModuleTaskSort.EnabledFirst,
+                        onClick = { select(ModuleTaskSort.EnabledFirst) },
+                    ),
+                ),
+            ),
+        )
         ScaffoldGlassIconMenu(
             show = expanded,
             anchor = anchor,
@@ -152,7 +359,7 @@ internal fun ModuleTaskSortAction(
             entries = entries,
             anchorContent = {
                 Icon(
-                    imageVector = moduleActionIcon(ModuleActionIcon.Sort),
+                    painter = rememberSymbolPainter(ModuleActionIcon.Sort.symbol),
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = MiuixTheme.colorScheme.onSurface,
@@ -173,8 +380,6 @@ internal fun ModuleAccountFilterAction(
     onExpandedChange: (Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val anchor = rememberGlassPopupAnchor()
-    val glass = useModuleGlass()
     LaunchedEffect(enabled, canActivate) { if (!enabled || !canActivate) expanded = false }
     LaunchedEffect(expanded) { onExpandedChange(expanded) }
     val allLabel = stringResource(R.string.accounts_all)
@@ -183,6 +388,46 @@ internal fun ModuleAccountFilterAction(
         expanded = false
         onSelectAccount(id)
     }
+    if (isModuleCouiToolbarStyle()) {
+        val couiAnchor = rememberCouiMenuAnchor()
+        val manageSentinel = "__manage__"
+        val items = remember(accounts, selectedAccountId, allLabel, manageLabel) {
+            buildList {
+                add(CouiMenuItem<String?>(null, allLabel, selected = selectedAccountId == null))
+                accounts.forEach { account ->
+                    add(CouiMenuItem<String?>(account.id, account.label, selected = selectedAccountId == account.id))
+                }
+                add(CouiMenuItem<String?>(manageSentinel, manageLabel, dividerBefore = true))
+            }
+        }
+        Box {
+            ModuleToolbarAction(
+                icon = ModuleActionIcon.Accounts,
+                description = stringResource(R.string.accounts_filter),
+                onClick = { couiAnchor.open { expanded = true } },
+                couiAnchor = couiAnchor,
+                enabled = enabled,
+                canActivate = canActivate,
+            )
+            CouiMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                items = items,
+                anchor = couiAnchor,
+                onItemClick = { item ->
+                    if (item.value == manageSentinel) {
+                        expanded = false
+                        onManageAccounts()
+                    } else {
+                        select(item.value)
+                    }
+                },
+            )
+        }
+        return
+    }
+    val anchor = rememberGlassPopupAnchor()
+    val glass = useModuleGlassTopBar()
     Box {
         ModuleToolbarAction(
             icon = ModuleActionIcon.Accounts,
@@ -271,7 +516,7 @@ internal fun ModuleAccountFilterAction(
             entries = entries,
             anchorContent = {
                 Icon(
-                    imageVector = moduleActionIcon(ModuleActionIcon.Accounts),
+                    painter = rememberSymbolPainter(ModuleActionIcon.Accounts.symbol),
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = MiuixTheme.colorScheme.onSurface,

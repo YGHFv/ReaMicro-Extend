@@ -1,5 +1,7 @@
 package com.reamicro.fix.hook
 
+import com.reamicro.fix.core.AppTopBarArguments
+
 import android.app.Activity
 import android.os.Looper
 import android.widget.Toast
@@ -252,13 +254,13 @@ internal class ManualAssociationUiHook(
                     param.args[defaults] = (param.args[defaults] as Int) and (1 shl slot).inv()
                 }
             })
-            handles += HookRuntime.hookMethod(host.method("topBar"), object : HookCallback() {
+            val topBar = host.method("topBar")
+            val top = AppTopBarArguments.forCount(topBar.parameterCount)
+            handles += HookRuntime.hookMethod(topBar, object : HookCallback() {
                 override fun before(param: Call) {
                     val target = toolbars.get()?.peekLast() ?: return
                     if (renderGuard.get() == true || !canRender(target)) return
-                    val slot = host.number("topBar.actions")
-                    val defaults = host.number("topBar.defaults")
-                    val original = param.args[slot].takeIf { (param.args[defaults] as Int) and (1 shl slot) == 0 }
+                    val original = top.explicitActions(param.args)
                     val content = ui.callback(ui.type("function3")) { args ->
                         val composer = requireNotNull(args?.getOrNull(1))
                         renderGuard.set(true)
@@ -270,10 +272,7 @@ internal class ManualAssociationUiHook(
                             }
                         } finally { renderGuard.remove() }
                     }
-                    param.args[slot] = ui.lambda(0x524D7151, content)
-                    param.args[defaults] = (param.args[defaults] as Int) and (1 shl slot).inv()
-                    val changed = host.number("topBar.changed")
-                    param.args[changed] = (param.args[changed] as Int) and (14 shl (3 * slot)).inv()
+                    top.setActions(param.args, ui.lambda(0x524D7151, content))
                 }
             })
             fun observer(index: Int) = object : HookCallback() {

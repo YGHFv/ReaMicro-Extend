@@ -12,6 +12,7 @@ internal object HostReaderExtrasBindings {
     val autoPage get() = contracts["autoPage"]
     val fontFamilies get() = contracts["fontFamilies"]
     val fontCompletion get() = contracts["fontCompletion"]
+    val fontPreview get() = contracts["fontPreview"]
     val importOverwrite get() = contracts["importOverwrite"]
     val importMetadata get() = contracts["importMetadata"]
     val virtualPageGuard get() = contracts["virtualPageGuard"]
@@ -76,6 +77,11 @@ internal object HostReaderExtrasBindings {
                 keys("field", "name embedded builtIn attached first second"); keys("value", "row.pair row.composer row.flags row.mask")
                 dynamic("method:rowCaller.", 1)
             }
+            "fontPreview" -> {
+                keys("class", "family weight composer function2 content typography resolverInterface resolver state")
+                keys("method", "wrapper consume resolve stateGet"); keys("constructor", "weight")
+                keys("field", "localTypography typographyFamily localResolver")
+            }
             "virtualPageGuard" -> {
                 keys("class", "vm epub page continuation loadContinuation unit"); keys("method", "window mapped load")
                 keys("field", "pages spines unit"); keys("value", "window.epub window.continuation window.page mapped.epub mapped.continuation mapped.page")
@@ -135,6 +141,26 @@ internal object HostReaderExtrasBindings {
                 val from = s.method("fromPath")
                 check(from.declaringClass == s.type("provider") && Modifier.isStatic(from.modifiers) && from.parameterTypes.toList() == listOf(String::class.java, s.type("weight")) && !from.returnType.isPrimitive)
                 field("system", family, family, true, true); method("song", s.type("provider"), emptyList(), family, true)
+            }
+            "fontPreview" -> {
+                val composer = s.type("composer"); val typography = s.type("typography")
+                val resolver = s.type("resolver"); val state = s.type("state")
+                constructor("weight", s.type("weight"), listOf(int))
+                field("typographyFamily", typography, s.type("family"))
+                val local = s.field("localTypography"); val resolverLocal = s.field("localResolver")
+                check(Modifier.isStatic(local.modifiers) && Modifier.isStatic(resolverLocal.modifiers) && local != resolverLocal)
+                check(s.type("function2").isAssignableFrom(s.type("content")))
+                method("wrapper", local.declaringClass, listOf(s.type("content"), composer, int), Void.TYPE, true)
+                val consume = s.method("consume")
+                check(consume.declaringClass.isAssignableFrom(composer) && !Modifier.isStatic(consume.modifiers) &&
+                    consume.returnType == any && consume.parameterCount == 1 &&
+                    consume.parameterTypes.single().isAssignableFrom(local.type) &&
+                    consume.parameterTypes.single().isAssignableFrom(resolverLocal.type))
+                check(s.type("resolverInterface").isAssignableFrom(resolver) && !resolver.isInterface)
+                method("resolve", resolver, listOf(s.type("family"), s.type("weight"), int, int), state)
+                val getter = s.method("stateGet")
+                check(getter.declaringClass.isAssignableFrom(state) && !Modifier.isStatic(getter.modifiers) &&
+                    getter.parameterCount == 0 && getter.returnType == any)
             }
             "fontCompletion" -> {
                 val provider = s.type("provider"); val pair = s.type("pair")

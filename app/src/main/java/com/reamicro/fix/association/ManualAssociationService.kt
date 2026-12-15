@@ -1,6 +1,5 @@
 package com.reamicro.fix.association
 
-import com.reamicro.fix.association.model.AssociatedFileMetadata
 import com.reamicro.fix.association.model.BookSource
 import com.reamicro.fix.association.model.ManualAssociationCandidate
 import com.reamicro.fix.association.model.ManualAssociationDraft
@@ -11,30 +10,6 @@ class ManualAssociationService(
 ) {
     val selectableSources: List<BookSource>
         get() = selectableSourcesProvider().distinctBy { it.id }
-
-    fun createDraft(
-        fileMetadata: AssociatedFileMetadata,
-        defaultSource: BookSource = selectableSources.firstOrNull() ?: BookSource.QiDian,
-    ): ManualAssociationDraft = ManualAssociationDraft.fromFile(fileMetadata, defaultSource)
-
-    fun updateDraft(
-        draft: ManualAssociationDraft,
-        title: String = draft.title,
-        author: String = draft.author,
-        intro: String = draft.intro,
-        source: BookSource = draft.source,
-        words: String = draft.words,
-        status: String = draft.status,
-        coverUrl: String = draft.coverUrl,
-    ): ManualAssociationDraft = draft.copy(
-        title = title,
-        author = author,
-        intro = intro,
-        source = source,
-        words = words,
-        status = status,
-        coverUrl = coverUrl,
-    )
 
     fun validate(draft: ManualAssociationDraft): ManualAssociationValidation {
         val validation = draft.validate()

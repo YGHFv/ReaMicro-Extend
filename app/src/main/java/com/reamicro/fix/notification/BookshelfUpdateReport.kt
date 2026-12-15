@@ -7,10 +7,14 @@ internal data class BookshelfUpdateReport(
     val total: Int,
     val automatic: Boolean,
     val error: String? = null,
+    val paused: Boolean = false,
+    val stopped: Boolean = false,
 ) {
     val title: String get() = when {
+        stopped -> "书架更新已停止"
         error != null -> "书架更新未完成"
-        books.any { it.paused } -> "书架更新已暂停"
+        paused || books.any { it.paused } -> "书架更新已暂停"
+        books.any { !it.success } -> "书架更新未完成"
         books.any { it.pending > 0 } -> "书架更新尚有待下载章节"
         books.size < total -> "书架更新已停止"
         automatic -> "书架自动更新完成"
@@ -20,9 +24,11 @@ internal data class BookshelfUpdateReport(
     val summary: String get() {
         val updated = books.count { it.added > 0 }
         val chapters = books.sumOf { it.added.toLong() }
+        val recovered = books.sumOf { it.retried.toLong() }
         val unfinished = books.count { !it.success || it.paused || it.pending > 0 } + (total - books.size).coerceAtLeast(0)
         return buildString {
             append("$updated 本新增 $chapters 章，已检查 ${books.size}/$total 本")
+            if (recovered > 0) append("，补回 $recovered 章")
             if (unfinished > 0) append("，$unfinished 本未完成")
             val changed = books.filter { it.added > 0 }
             if (changed.isNotEmpty()) {
@@ -53,5 +59,29 @@ internal data class BookshelfUpdateReport(
         error?.let { append("\n${clean(it)}") }
     }
 
+    val progressMessage: String get() = "$title：$summary"
+
     private fun clean(value: String): String = value.replace(Regex("\\s+"), " ").trim()
+}
+
+internal data class BookshelfProgressResult(val title: String, val summary: String) {
+    companion object {
+        private val summaryHeader = Regex("\\d+\\s*本新增\\s*\\d+\\s*章，已检查\\s*\\d+/\\d+\\s*本")
+
+        fun parse(status: String): BookshelfProgressResult? {
+            val message = status.removePrefix("失败：")
+            val header = summaryHeader.find(message) ?: return null
+            val prefix = message.substring(0, header.range.first)
+            val summary = message.substring(header.range.first).removeSuffix("，可长按更新继续")
+            val title = when {
+                prefix.startsWith("书架") && prefix.endsWith("：") -> prefix.dropLast(1)
+                prefix.startsWith("已暂停后续更新，") -> "书架更新已暂停"
+                prefix.startsWith("已取消后续更新，") -> "书架更新已停止"
+                prefix.isNotEmpty() -> return null
+                status.startsWith("失败：") || summary.substringBefore('；').contains("本未完成") -> "书架更新未完成"
+                else -> "书架批量更新完成"
+            }
+            return BookshelfProgressResult(title, summary)
+        }
+    }
 }

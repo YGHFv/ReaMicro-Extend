@@ -1,13 +1,5 @@
 package com.reamicro.fix.hook
 
-import com.reamicro.fix.reload.runOnModuleUiThread
-
-import android.graphics.Color
-import android.graphics.Typeface
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
 import android.widget.Toast
 import com.reamicro.fix.reader.SearchHighlightPlanner
 import com.reamicro.fix.settings.ReaderHighlightBookContext
@@ -35,27 +27,6 @@ internal fun ReaderHook.updateReaderHighlightBookContext(
     if (!requestRefresh) return
     highlightRefreshHandler.removeCallbacks(highlightContextRefresh)
     highlightRefreshHandler.postDelayed(highlightContextRefresh, READER_HIGHLIGHT_CONTEXT_REFRESH_DELAY_MS)
-}
-
-internal fun ReaderHook.openReaderHighlightRuleSheet(globalRules: Boolean) {
-    val activity = activityProvider() ?: return
-    val (bookKey, bookTitle) = currentHighlightBookIdentity() ?: run {
-        Toast.makeText(activity, "\u672a\u83b7\u53d6\u5230\u5f53\u524d\u4e66\u7c4d", Toast.LENGTH_SHORT).show()
-        return
-    }
-    updateReaderHighlightBookContext(bookKey, bookTitle, "highlight sheet open")
-    activity.runOnModuleUiThread {
-        val receiver = bottomSearchReceiverRef?.get() ?: currentViewModelRef?.get()
-        if (receiver == null) {
-            Toast.makeText(activity, "\u672a\u83b7\u53d6\u5230\u9605\u8bfb\u5668\u72b6\u6001", Toast.LENGTH_SHORT).show()
-            return@runOnModuleUiThread
-        }
-        pendingReaderHighlightSheet = ReaderHighlightSheetRequest(globalRules, bookKey, bookTitle)
-        if (!sendReaderUiSheetStatus(receiver, "EpubFamily")) {
-            pendingReaderHighlightSheet = null
-            Toast.makeText(activity, "\u672a\u80fd\u6253\u5f00\u9ad8\u4eae\u89c4\u5219\u5f39\u7a97", Toast.LENGTH_SHORT).show()
-        }
-    }
 }
 
 internal fun ReaderHook.createNativeHighlightAction(icon: Any): Any? =
@@ -101,16 +72,6 @@ internal fun ReaderHook.highlightNativeSelection() {
     refreshReaderAfterSelectionHighlight()
     Toast.makeText(activity, "\u5df2\u6dfb\u52a0\u672c\u4e66\u9ad8\u4eae", Toast.LENGTH_SHORT).show()
 }
-
-internal fun ReaderHook.redHighlightedSnippet(result: FullTextSearchResult): SpannableString =
-    SpannableString(result.snippet).apply {
-        val start = result.snippetMatchStart.coerceIn(0, result.snippet.length)
-        val end = result.snippetMatchEnd.coerceIn(start, result.snippet.length)
-        if (end > start) {
-            setSpan(ForegroundColorSpan(Color.RED), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-    }
 
 internal fun ReaderHook.createReaderMark(
     id: Long,

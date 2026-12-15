@@ -60,10 +60,6 @@ internal object EmbeddedHostUi {
     fun bindUiFontResolver(resolver:()->Typeface?){uiFontResolver=resolver}
     fun bindUiFontFamilyResolver(resolver:(Context)->FontFamily){uiFontFamilyResolver=resolver}
     fun bindMaterialFontFamilyResolver(resolver:(Context,FontFamily)->FontFamily){materialFontFamilyResolver=resolver}
-    fun materialFontFamily(context:Context,nativeFamily:FontFamily):FontFamily {
-        val host=hostContext(context) ?: return nativeFamily
-        return materialFontFamilyResolver?.invoke(host,nativeFamily) ?: nativeFamily
-    }
     fun uiFontFamily(context:Context):FontFamily {
         val host=hostContext(context) ?: return FontFamily.Default
         return uiFontFamilyResolver?.invoke(host) ?: HostEmbeddedStyle.fonts(host).serif
@@ -216,10 +212,4 @@ internal object EmbeddedHostMetrics {
     const val SEARCH_BORDER=.4f
     const val THOUGHT_INSET=16f
     const val THOUGHT_CORNER=16f
-    const val RESULT_CORNER=8f
-    const val RESULT_INSET=16f
-    const val RESULT_BORDER=.5f
-    const val COVER_WIDTH=64
-    const val COVER_HEIGHT=90
-    const val COVER_HEIGHT_RATIO=1.41f
 }

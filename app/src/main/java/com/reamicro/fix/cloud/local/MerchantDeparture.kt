@@ -13,6 +13,7 @@ internal class MerchantDeparture(
     config: CloudTaskLocalRunner.MerchantConfig,
     blessingType: String,
     private val checkpoint: (JSONObject) -> Unit,
+    val loreGeneratedToday: () -> Boolean,
 ) {
     private val context = JSONObject()
         .put("previousTripId", previousTripId)
@@ -44,7 +45,10 @@ internal class MerchantDeparture(
     val configuredType: String get() = record.getJSONObject("context").optString("blessingType")
     val contextChanged: Boolean get() = !sameContext()
     // 兼容旧版已记录的材料不足状态，继续出发时不再次消耗材料。
-    val prayerSkipped: Boolean get() = record.optString("prayer") in setOf(PRAYER_SKIPPED, MATERIALS_UNAVAILABLE)
+    // Older versions persisted a read-only decision to reserve LUCK. Refresh it on each retry.
+    val prayerSkipped: Boolean get() = record.optString("prayer") == MATERIALS_UNAVAILABLE ||
+        (record.optString("prayer") == PRAYER_SKIPPED && prayerSkipReason != RESERVED_LUCK &&
+            prayerSkipReason != "已有求运签，保留供轶闻使用，不替换")
     val prayerSkipReason: String get() = record.optString("prayerSkipReason").ifBlank {
         if (record.optString("prayer") == MATERIALS_UNAVAILABLE) "祈福材料不足" else "祈禳失败"
     }
@@ -84,10 +88,18 @@ internal class MerchantDeparture(
         ) return
         record.put(key, value)
         state.put(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE, JSONObject(record.toString()))
-        checkpoint(state)
+        try {
+            checkpoint(state)
+        } catch (error: Exception) {
+            com.reamicro.fix.reload.TaskCancellation.rethrowIfCancelled(error)
+            throw CheckpointFailure(error)
+        }
     }
 
+    class CheckpointFailure(cause: Exception) : IllegalStateException("行商进度未保存，未继续请求", cause)
+
     companion object {
+        const val RESERVED_LUCK = "已有求运，保留供轶闻使用，不替换"
         private const val PRAYER_PENDING = "pending"
         private const val PRAYER_READY = "ready"
         private const val PRAYER_SKIPPED = "skipped"
@@ -114,9 +126,8 @@ internal class MerchantDeparture(
             if (code != null && code != JSONObject.NULL) {
                 if (code !is Number) return null
                 val numericCode = code.toString().toLongOrNull() ?: return null
-                if (numericCode != 0L && numericCode != 200L) {
-                    return message(body).ifBlank { "业务码 $code" }
-                }
+                if (numericCode in 500L..599L || numericCode in setOf(401L, 403L, 429L)) return null
+                if (numericCode != 0L && numericCode != 200L) return message(body).ifBlank { "业务码 $code" }
             }
             val data = body.optJSONObject("data") ?: if (body.has("data")) return null else body
             return if (data.opt("success") == false) message(data).ifBlank { "服务端未接受操作" } else null

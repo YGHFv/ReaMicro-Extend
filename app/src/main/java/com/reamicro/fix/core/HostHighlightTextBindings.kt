@@ -47,12 +47,22 @@ internal object HostHighlightTextBindings {
             args[index("range.tag")] = tag
             return constructor("range").newInstance(*args)
         }
-        fun span(color: Long, fontSize: Long?, family: Any?, background: Long?): Any {
+        fun span(color: Long, fontSize: Long?, family: Any?, background: Long?,
+            fontWeight: Int? = null, italic: Boolean? = null, letterSpacing: Long? = null,
+            decoration: Int? = null, fontFeatures: String? = null): Any {
             val args = arrayOfNulls<Any>(HostHighlightTextQueries.spanProperties.size)
             args[index("span.foreground")] = constructor("foreground").newInstance(color)
             args[index("span.fontSize")] = fontSize ?: 0L
             args[index("span.fontFamily")] = family
-            args[index("span.letterSpacing")] = 0L
+            fun boxedInt(role: String, value: Int?): Any? = value?.let {
+                field("span.$role").type.getDeclaredConstructor(java.lang.Integer.TYPE)
+                    .apply { isAccessible = true }.newInstance(it)
+            }
+            args[index("span.fontWeight")] = boxedInt("fontWeight", fontWeight)
+            args[index("span.fontStyle")] = boxedInt("fontStyle", italic?.let { if (it) 1 else 0 })
+            args[index("span.textDecoration")] = boxedInt("textDecoration", decoration)
+            args[index("span.fontFeatureSettings")] = fontFeatures
+            args[index("span.letterSpacing")] = letterSpacing ?: 0L
             args[index("span.background")] = background ?: 16L
             return constructor("span").newInstance(*args)
         }
@@ -70,7 +80,7 @@ internal object HostHighlightTextBindings {
         val required = listOf("annotated", "range", "span", "string", "composer", "foreground", "node", "layout", "input",
             "drawInterface", "paragraph", "rect", "modifier", "scope", "context", "canvasDraw", "canvas", "nativeCanvas").map { "class:$it" } +
             listOf("annotated", "range", "string", "span", "foreground").map { "constructor:$it" } +
-            listOf("basic", "content", "unit", "draw", "layoutCache", "drawDirect", "lineForOffset", "lineEnd", "lineStart", "bounds", "rect", "invalidate", "canvas").map { "method:$it" } +
+            listOf("basic", "content", "nightColors", "unit", "draw", "layoutCache", "drawDirect", "lineForOffset", "lineEnd", "lineStart", "bounds", "rect", "invalidate", "canvas").map { "method:$it" } +
             listOf("basic.text", "basic.composer", "annotated.text", "annotated.annotations").map { "value:$it" } +
             listOf("annotated.text", "annotated.annotations", "string.value", "cache.layout", "layout.input", "input.text",
                 "layout.paragraph", "paragraph.lineCount", "modifier.attached", "scope.draw", "draw.context", "canvas.native").map { "field:$it" } +
@@ -91,6 +101,9 @@ internal object HostHighlightTextBindings {
         check(c.field("annotated.text").type == String::class.java && c.field("annotated.annotations").type == List::class.java)
         for (name in listOf("fontSize", "letterSpacing", "background")) check(c.field("span.$name").type == java.lang.Long.TYPE)
         check(HostHighlightTextQueries.spanProperties.filterNot { it in setOf("fontSize", "letterSpacing", "background") }.all { !c.field("span.$it").type.isPrimitive })
+        for (name in listOf("fontWeight", "fontStyle", "textDecoration"))
+            c.field("span.$name").type.getDeclaredConstructor(java.lang.Integer.TYPE)
+        check(c.field("span.fontFeatureSettings").type == String::class.java)
         check(c.constructor("foreground").let { it.declaringClass == c.type("foreground") && it.parameterTypes.toList() == listOf(java.lang.Long.TYPE) })
         check(c.field("span.foreground").type.isAssignableFrom(c.type("foreground")))
         check(c.constructor("string").let { it.declaringClass == c.type("string") && it.parameterTypes.toList() == listOf(String::class.java) })
@@ -100,6 +113,8 @@ internal object HostHighlightTextBindings {
         check(c.index("basic.text") in basic.parameterTypes.indices && basic.parameterTypes[c.index("basic.text")] == c.type("annotated"))
         check(c.index("basic.composer") in basic.parameterTypes.indices && basic.parameterTypes[c.index("basic.composer")] == c.type("composer"))
         check(basic.parameterTypes.getOrNull(c.index("basic.composer") + 1 + c.index("basic.text") / 10) == java.lang.Integer.TYPE)
+        check(c.method("nightColors").let { Modifier.isStatic(it.modifiers) && it.returnType == c.type("annotated") &&
+            it.parameterTypes.toList() == listOf(c.type("annotated"), java.lang.Long.TYPE) })
         check(c.method("unit").let { Modifier.isStatic(it.modifiers) && it.parameterTypes.toList() == listOf(java.lang.Float.TYPE, java.lang.Long.TYPE) && it.returnType == java.lang.Long.TYPE })
         check(c.method("draw").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == c.type("node") && it.parameterCount == 1 && it.returnType == Void.TYPE })
         check(c.method("layoutCache").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == c.type("node") && it.parameterCount == 1 })

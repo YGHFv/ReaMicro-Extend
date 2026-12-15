@@ -8,7 +8,6 @@ import com.reamicro.fix.association.model.AssociationPlatforms
 import com.reamicro.fix.online.OnlineSourceEntry
 import com.reamicro.fix.online.search.decodeOnlineHtmlEntities
 import java.util.Locale
-import org.w3c.dom.Element
 import com.reamicro.fix.hook.webdav.*
 
 internal fun String.normalizedAssociationPlatformName(): String {
@@ -76,7 +75,6 @@ internal fun String.hexDecodeToString(): String {
     }.getOrDefault(this)
 }
 
-
 internal fun String.trimChapterHeadingSeparator(): String =
     trim().trimStart { it.isWhitespace() || it in "　:：/／、，,。.!！?？-—_；;]" }
 
@@ -91,11 +89,6 @@ internal fun String.xmlEscape(): String =
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
-
-internal fun Element.textOf(localName: String): String {
-    val nodes = getElementsByTagNameNS("*", localName)
-    return nodes.item(0)?.textContent?.trim().orEmpty()
-}
 
 internal fun Context.dp(value: Int): Int =
     (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -116,11 +109,6 @@ internal fun Context.resolveThemeColor(attr: Int, fallback: Int): Int {
     } finally {
         typedArray.recycle()
     }
-}
-
-internal fun Context.resolveOpaqueThemeColor(attr: Int, fallback: Int): Int {
-    val color = resolveThemeColor(attr, fallback)
-    return if (Color.alpha(color) < 64) fallback else color
 }
 
 internal fun Context.isNightMode(): Boolean =
@@ -174,11 +162,6 @@ internal fun Any.callInt(methodName: String): Int {
     return (value as? Number)?.toInt() ?: value?.toString()?.toIntOrNull() ?: 0
 }
 
-internal fun Any.callFloat(methodName: String): Float {
-    val value = invokeNoArg(methodName)
-    return (value as? Number)?.toFloat() ?: value?.toString()?.toFloatOrNull() ?: 0f
-}
-
 internal fun Any.invokeNoArg(methodName: String): Any? {
     val property = methodName.takeIf { it.startsWith("get") && it.length > 3 }
         ?.removePrefix("get")?.replaceFirstChar(Char::lowercaseChar)
@@ -201,25 +184,3 @@ internal fun Any.invokeNoArg(methodName: String): Any? {
     }
     error("Unbound storage accessor: ${javaClass.name}#$methodName")
 }
-
-internal fun String.htmlAttrEscape(): String =
-    replace("&", "&amp;")
-        .replace("\"", "&quot;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-
-internal fun String.jsonQuote(): String =
-    buildString {
-        append('"')
-        this@jsonQuote.forEach { ch ->
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> append(ch)
-            }
-        }
-        append('"')
-    }

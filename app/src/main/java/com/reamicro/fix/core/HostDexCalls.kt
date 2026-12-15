@@ -30,9 +30,9 @@ internal class HostDexCalls(apk: String) {
     data object Unknown : Value
 
     private val index = HostQuerySession.dexIndex(apk)
-    private data class Analysis(val calls: List<Call>, val writes: List<Write>, val casts: List<Cast>,
+    internal data class Analysis(val calls: List<Call>, val writes: List<Write>, val casts: List<Cast>,
         val equalityTexts: List<EqualityText>, val nullDefaults: List<NullDefault>, val comparisons: List<Comparison> = emptyList())
-    private val cache = HashMap<String, Analysis>()
+    private val cache = index.callAnalyses
     fun calls(descriptor: String): List<Call> = analysis(descriptor).calls
     fun calls(descriptor: String, parameters: Map<Int, Long>): List<Call> =
         analyze(index.method(descriptor), parameters).calls

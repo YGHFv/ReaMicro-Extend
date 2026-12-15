@@ -27,6 +27,9 @@ internal object HostHighlightTextQueries {
         val basic = method("basic", "androidx.compose.foundation.text.BasicTextKt", "BasicTextAnnotated")
         val content = method("content", "org.epub.ui.ContentKt", "Content")
         check(content.invokes.any { it.descriptor == basic.descriptor })
+        out["method:nightColors"] = content.invokes.filter { Modifier.isStatic(it.modifiers) &&
+            it.paramTypeNames == listOf(annotated.name, "long") && it.returnTypeName == annotated.name
+        }.one("reader night color conversion").descriptor
         out["value:basic.text"] = basic.paramTypeNames.indices.single { basic.paramTypeNames[it] == annotated.name }.toString()
         out["value:basic.composer"] = basic.paramTypes.indices.single { basic.paramTypes[it].descriptor == out.getValue("class:composer") }.toString()
 

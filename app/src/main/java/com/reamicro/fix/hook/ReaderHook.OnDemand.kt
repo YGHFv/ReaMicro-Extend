@@ -529,7 +529,7 @@ internal fun invokeOnDemandRecenter(
     method: Method, target: Any, spine: Int, epub: Any, cfi: Any?, continuation: Any?,
 ): Any? = when (method.parameterTypes.size) {
     4 -> method.invoke(target, spine, epub, cfi, continuation)
-    5 -> method.invoke(target, spine, epub, cfi, false, continuation)
+    5 -> method.invoke(target, spine, epub, cfi, requireNotNull(HostReaderWindowBindings.current?.textConversion(target)), continuation)
     else -> error("宿主重排接口参数不匹配：${method.parameterTypes.size}")
 }
 

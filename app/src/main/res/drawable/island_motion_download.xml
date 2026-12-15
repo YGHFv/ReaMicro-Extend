@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/island_motion_accelerated" android:drawable="@drawable/island_vector_download" android:state_accelerated="true" />
+    <item android:id="@+id/island_motion_enabled" android:drawable="@drawable/island_vector_download" android:state_enabled="true" />
+    <item android:id="@+id/island_motion_idle" android:drawable="@drawable/island_vector_download" />
+    <transition android:fromId="@id/island_motion_idle" android:toId="@id/island_motion_enabled" android:drawable="@drawable/island_vector_animation_download" />
+    <transition android:fromId="@id/island_motion_idle" android:toId="@id/island_motion_accelerated" android:drawable="@drawable/island_vector_animation_download" />
+    <transition android:fromId="@id/island_motion_enabled" android:toId="@id/island_motion_accelerated" android:drawable="@drawable/island_vector_animation_download" />
+</animated-selector>

@@ -68,6 +68,7 @@ import com.reamicro.fix.ui.ModuleTheme
 import com.reamicro.fix.ui.ModuleIconButton
 import com.reamicro.fix.ui.ModuleCircularProgressIndicator
 import com.reamicro.fix.ui.ModuleLinearProgressIndicator
+import com.reamicro.fix.ui.RetainedWindowContent
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -702,17 +703,18 @@ internal class EpubStructureView(
                 ) { renderPage(it) }
             }
 
-            sheet?.let { selected ->
+            RetainedWindowContent(sheet) { selected, show, onDismissFinished ->
                 WindowBottomSheet(
-                    show = true,
+                    show = show,
                     onDismissRequest = { if (!busy) sheet = null },
+                    onDismissFinished = onDismissFinished,
                     backgroundColor = palette.content,
                     cornerRadius = 20.dp,
                     insideMargin = DpSize.Zero,
                     outsideMargin = DpSize.Zero,
                     defaultWindowInsetsPadding = false,
                     dragHandleColor = palette.surfaceHighest,
-                    allowDismiss = !busy,
+                    allowDismiss = show && !busy,
                 ) {
                     Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 2.dp, end = 20.dp, bottom = 8.dp)
                         .navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -726,7 +728,7 @@ internal class EpubStructureView(
                         }
 
                         FileActionCard {
-                            SheetAction("重命名", StructureIcons.DriveFileRenameOutline, !busy) {
+                            SheetAction("重命名", StructureIcons.DriveFileRenameOutline, show && !busy) {
                                 sheet = null
                                 prompt = textPrompt("重命名", selected.name) { next ->
                                     val result = call("renameFile", selected.path, next)
@@ -743,12 +745,12 @@ internal class EpubStructureView(
                             }
                             if (selected.kind == "image") {
                                 StructureBookDetailDivider(activity.classLoader, palette)
-                                SheetAction("设置封面", HostEmbeddedIcons.ImageOutline, !busy) {
+                                SheetAction("设置封面", HostEmbeddedIcons.ImageOutline, show && !busy) {
                                     sheet = null
                                     perform { afterWrite(call("setCover", selected.path)) }
                                 }
                                 StructureBookDetailDivider(activity.classLoader, palette)
-                                SheetAction("设置横幅", StructureIcons.Panorama, !busy) {
+                                SheetAction("设置横幅", StructureIcons.Panorama, show && !busy) {
                                     sheet = null
                                     perform { afterWrite(call("setBanner", selected.path)) }
                                 }
@@ -759,7 +761,7 @@ internal class EpubStructureView(
                             FileActionCard(confirmed = confirmed) {
                                 SheetAction(if (confirmed) "确定删除吗？" else "删除文件",
                                     if (confirmed) HostEmbeddedIcons.DeleteForever else HostEmbeddedIcons.DeleteOutline,
-                                    !busy, destructive = true, confirmed = confirmed, chevron = !confirmed) {
+                                    show && !busy, destructive = true, confirmed = confirmed, chevron = !confirmed) {
                                     if (!confirmed) confirmDelete = true
                                     else perform {
                                         val result = call("deleteFile", selected.path)

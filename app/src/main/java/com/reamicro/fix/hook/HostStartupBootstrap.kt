@@ -143,19 +143,26 @@ internal class HostStartupBootstrap(
             if (created[activity] == true) HostCompositionReload.refresh(activity)
             attached[activity] = true
             HookInstallReport.record("Entry", "StartupComposition", true)
-            drawGates[activity]?.close()
-            HookRuntime.logAlways("ReaMicro startup first frame ready pid=${android.os.Process.myPid()}")
+            drawGates[activity]?.onBootstrapReady()
+            HookRuntime.logAlways("ReaMicro startup page bindings ready pid=${android.os.Process.myPid()}")
         }.onFailure {
             attached.remove(activity)
             HookInstallReport.record("Entry", "StartupComposition", false, it)
             HookRuntime.logError("ReaMicro startup page attachment deferred until next resume", it)
-            drawGates[activity]?.close()
+            drawGates.remove(activity)?.destroy()
         }
     }
 
     private fun releaseDrawGates() {
         drawGates.values.toList().forEach(HostStartupDrawGate::destroy)
         drawGates.clear()
+    }
+
+    private fun ensureDrawGate(activity: Activity) {
+        if (startupFailed || activity.isDestroyed || activity.isFinishing ||
+            attached[activity] == true) return
+        if (drawGates[activity]?.isClosed == false) return
+        drawGates[activity] = HostStartupDrawGate(activity)
     }
 
     override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
@@ -166,16 +173,19 @@ internal class HostStartupBootstrap(
         if (!isHost(activity)) return
         observe(activity, false)
         if (!created.containsKey(activity)) created[activity] = !ready
-        if (!startupFailed) drawGates.getOrPut(activity) { HostStartupDrawGate(activity) }
+        ensureDrawGate(activity)
         // Application dispatches this while onCreate is still on the stack.
         main.post { attach(activity) }
     }
     override fun onActivityResumed(activity: Activity) {
+        if (!isHost(activity)) return
         observe(activity, true)
-        if (isHost(activity)) DexKitUpdateScan.onStartupResume(activity)
+        ensureDrawGate(activity)
+        DexKitUpdateScan.onStartupResume(activity)
         attach(activity)
     }
     override fun onActivityPaused(activity: Activity) {
+        drawGates.remove(activity)?.destroy()
         if (current.get() === activity) {
             resumed = false
             DexKitUpdateScan.onPause(activity)

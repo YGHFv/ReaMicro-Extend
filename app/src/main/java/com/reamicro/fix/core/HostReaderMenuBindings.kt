@@ -25,6 +25,26 @@ internal object HostReaderMenuBindings {
         fun method(key: String) = members.method(key)
         fun field(key: String) = members.field(key)
         fun type(key: String) = members.type(key)
+        fun readerDarkMode(session: Any): Int? {
+            check(type("session").isInstance(session))
+            val state = field("readerDark").get(session) ?: return null
+            return (method("readerFlowValue").invoke(state) as? Number)?.toInt()
+        }
+        fun readerDarkCallers() = values.keys.filter { it.startsWith("method:readerDarkCaller.") }
+            .map { method(it.removePrefix("method:")) }
+        fun previewMaintenanceTypes() = values.keys.filter { it.startsWith("class:previewMaintenance.") }
+            .map { type(it.removePrefix("class:")) }
+        fun previewThemeWriters() = values.keys.filter { it.startsWith("method:previewThemeWriter.") }.map { key ->
+            val role = key.removePrefix("method:")
+            method(role) to values.getValue("value:$role.composer").toInt()
+        }
+        fun previewThemeCallers() = values.keys.filter { it.startsWith("method:previewThemeCaller.") }
+            .map { method(it.removePrefix("method:")) }
+        fun previewEffects() = values.keys.filter { it.startsWith("method:previewEffect.") }.map { key ->
+            val role = key.removePrefix("method:")
+            Triple(method(role), values.getValue("value:$role.callback").toInt(),
+                values.getValue("value:$role.composer").toInt())
+        }
         fun callers() = values.keys.filter { it.startsWith("method:caller.") }.map { method(it.removePrefix("method:")) }
         fun themeMatches(callback: Any, expectedSession: Any?): Boolean {
             if (!type("theme").isInstance(callback) || field("tag").getByte(callback).toLong() != values.getValue("value:tag").toLong()) return false
@@ -39,7 +59,11 @@ internal object HostReaderMenuBindings {
         val required = setOf("method:render", "class:menu", "class:book", "class:receiver", "class:vm", "field:book", "field:receiver",
             "class:session", "class:theme", "constructor:theme", "method:theme", "field:session", "field:tag", "value:tag",
             "method:clickable", "method:icon", "class:vector", "field:vectorName", "method:caller.0", "method:bottomBar", "method:catalog",
-            "class:status", "class:bottomContent", "method:bottomContent", "field:bottom.receiver", "field:bottom.book", "field:bottom.status", "value:bottomBranchCount")
+            "class:status", "class:bottomContent", "method:bottomContent", "field:bottom.receiver", "field:bottom.book", "field:bottom.status", "value:bottomBranchCount",
+            "method:readerTheme", "method:readerDark", "field:readerDark", "method:readerFlowValue",
+            "method:readerBackground", "method:readerBackgroundState", "class:readerFlow", "class:readerBackground",
+            "method:readerDarkCaller.0", "class:previewMaintenance.0", "method:previewEffect.0",
+            "method:previewThemeWriter.0", "method:previewThemeCaller.0")
         check(values.keys.containsAll(required)) { "Incomplete reader menu contract: ${required - values.keys}" }
         val members = HostRuntimeBindings.Members(values, loader)
         val c = Contract(values, members)
@@ -81,6 +105,31 @@ internal object HostReaderMenuBindings {
                 it.type in setOf(java.lang.Byte.TYPE, java.lang.Integer.TYPE) })
             values.getValue("value:bottomTag").toInt()
         }
+        val composer = icon.parameterTypes[4]
+        val function = c.method("readerTheme").parameterTypes[0]
+        check(function.isInterface && function.methods.any { it.parameterTypes.toList() == List(2) { Any::class.java } &&
+            it.returnType == Any::class.java })
+        check(c.method("readerTheme").let { Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
+            it.parameterTypes.toList() == listOf(function, composer, Integer.TYPE) })
+        check(c.method("readerDark").let { Modifier.isStatic(it.modifiers) && it.returnType == java.lang.Boolean.TYPE &&
+            it.parameterTypes.toList() == listOf(composer) })
+        check(c.field("readerDark").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == c.type("session") &&
+            it.type == c.type("readerFlow") })
+        check(c.method("readerFlowValue").let { !Modifier.isStatic(it.modifiers) && it.parameterCount == 0 &&
+            it.declaringClass.isAssignableFrom(c.type("readerFlow")) && it.returnType == Any::class.java })
+        check(c.method("readerBackground").let { Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
+            it.parameterTypes.toList() == listOf(c.type("readerBackground"), java.lang.Boolean.TYPE, composer, Integer.TYPE, Integer.TYPE) })
+        check(c.method("readerBackgroundState").let { Modifier.isStatic(it.modifiers) &&
+            it.returnType == c.type("readerBackground") && it.parameterTypes.toList() ==
+                listOf(java.lang.Long.TYPE, c.type("readerBackground"), composer, Integer.TYPE) })
+        check(c.readerDarkCallers().isNotEmpty())
+        check(c.previewThemeWriters().all { (method, composition) -> Modifier.isStatic(method.modifiers) &&
+            method.parameterTypes.getOrNull(composition) == composer })
+        check(c.previewThemeCallers().isNotEmpty())
+        check(c.previewMaintenanceTypes().all(function::isAssignableFrom))
+        check(c.previewEffects().all { (method, callback, composition) -> Modifier.isStatic(method.modifiers) &&
+            method.returnType == Void.TYPE && method.parameterTypes.getOrNull(callback) == function &&
+            method.parameterTypes.getOrNull(composition) == composer })
         return c
     }
 }

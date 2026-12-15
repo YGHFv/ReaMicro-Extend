@@ -1,6 +1,8 @@
 package com.reamicro.fix.core
 
 import com.reamicro.fix.xposed.HookRuntime
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.UndeclaredThrowableException
 
 class ComposeInterop(
     private val classLoader: ClassLoader,
@@ -24,9 +26,19 @@ class ComposeInterop(
         }
         return ui.function(functionClass, fallback = { args -> fallback(args?.map { it }?.toTypedArray()) }) { args ->
             val callbackArgs = args?.map { it }?.toTypedArray()
-            runCatching { block(callbackArgs) }
-                .onFailure { HookRuntime.logAlways("$logPrefix failed in $name callback: ${it.stackTraceToString()}") }
-                .getOrElse { fallback(callbackArgs) }
+            try {
+                block(callbackArgs)
+            } catch (failure: Throwable) {
+                var cause = failure
+                while (cause is InvocationTargetException || cause is UndeclaredThrowableException) {
+                    cause = cause.cause?.takeIf { it !== cause } ?: break
+                }
+                // A failed composable may still have open groups. Let Compose abort it instead
+                // of returning Unit and continuing with a corrupt group/remember stack.
+                runCatching { HookRuntime.logAlways("$logPrefix failed in $name callback: ${cause.stackTraceToString()}") }
+                if (callbackArgs?.any(ui.composerClass::isInstance) == true) throw cause
+                fallback(callbackArgs)
+            }
         }
     }
     fun colorToArgb(color: Long, fallback: Int = 0): Int =

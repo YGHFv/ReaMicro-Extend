@@ -22,9 +22,6 @@ internal fun DiscoverRowRenderer.renderDiscoverButton(
     arrow(composer, nativeArrowColor, nativeArrow, 16, onDiscoverClick)
 }
 
-internal fun ReaMicroSettingsHook.fillMaxWidthModifier(base: Any): Any =
-    requireNotNull(requireNotNull(HostUiBindings.current).call("fillWidth", base, 1f))
-
 internal class DiscoverRowRenderer {
     private val host = requireNotNull(HostDiscoverBindings.current)
     private val ui = requireNotNull(HostUiBindings.current)

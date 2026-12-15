@@ -236,25 +236,6 @@ class AccountCompletionController(
         }
     }
 
-    fun importCredential(raw: String): AccountDisplayItem {
-        return synchronized(advancedSettings.operationLock) {
-            val activity = activityProvider() ?: error("当前没有可用页面")
-            val imported = decodePortableCredential(raw).copy(lastUsedAt = System.currentTimeMillis())
-            val accounts = loadStoredAccounts(activity)
-                .associateByTo(linkedMapOf()) { it.accountId }
-            val existing = accounts[imported.accountId]
-            accounts[imported.accountId] = existing?.mergeWith(imported) ?: imported
-            saveStoredAccounts(activity, accounts.values.toList())
-            val currentId = currentAccountPreview(activity)?.accountId
-            return@synchronized AccountDisplayItem(
-                accountId = imported.accountId,
-                nickname = imported.nickname,
-                identity = displayIdentity(imported.email, imported.thirdBinds),
-                isCurrent = imported.accountId == currentId,
-            )
-        }
-    }
-
     fun importCredentials(raw: String): ImportResult {
         return synchronized(advancedSettings.operationLock) {
             val activity = activityProvider() ?: error("当前没有可用页面")
@@ -329,33 +310,6 @@ class AccountCompletionController(
         return true
     }
 
-    fun exportAccountDataBundle(accountId: Long): ExportedAccountDataBundle {
-        val activity = activityProvider() ?: error("当前没有可用页面")
-        val account = resolveAccountForDataExport(activity, accountId)
-        val fileName = buildAccountDataExportFileName(account.accountId)
-        val bytes = ByteArrayOutputStream().use { output ->
-            writeAccountDataZip(output.buffered(), activity, account)
-            output.toByteArray()
-        }
-        return ExportedAccountDataBundle(
-            account = AccountDisplayItem(
-                accountId = account.accountId,
-                nickname = account.nickname,
-                identity = displayIdentity(account.email, account.thirdBinds),
-                isCurrent = currentAccountPreview(activity)?.accountId == account.accountId,
-            ),
-            fileName = fileName,
-            bytes = bytes,
-        )
-    }
-
-    fun exportAllAccountDataBundles(): List<ExportedAccountDataBundle> {
-        val accountIds = displayAccounts().map { it.accountId }.distinct()
-        if (accountIds.isEmpty()) error("暂无可导出的账号")
-        persistCurrentAccountSnapshot()
-        return accountIds.map(::exportAccountDataBundle)
-    }
-
     fun exportAccountDataBundleFile(accountId: Long): ExportedAccountDataFileBundle {
         val activity = activityProvider() ?: error("当前没有可用页面")
         val account = resolveAccountForDataExport(activity, accountId)
@@ -385,74 +339,6 @@ class AccountCompletionController(
         if (accountIds.isEmpty()) error("暂无可导出的账号")
         persistCurrentAccountSnapshot()
         return accountIds.map(::exportAccountDataBundleFile)
-    }
-
-    fun exportAccountBooksBundle(accountId: Long): ExportedAccountBooksBundle {
-        val activity = activityProvider() ?: error("当前没有可用页面")
-        val account = resolveAccountForDataExport(activity, accountId)
-        val root = File(activity.filesDir, "${account.accountId}/books")
-        if (!root.exists() || !root.isDirectory) error("该账号暂无图书")
-        val bookFiles = root.walkTopDown().filter { it.isFile }.toList()
-        val bookDirs = root.listFiles()
-            ?.filter { it.isDirectory && it.walkTopDown().any(File::isFile) }
-            ?.sortedBy { it.name }
-            .orEmpty()
-        if (bookDirs.isEmpty()) error("No exportable book directories")
-        val bookRowsByUuid = loadAccountBookRows(activity, account.accountId)
-            .associateBy { it.optString("uuid").trim() }
-        val exportedBooks = JSONArray()
-        val usedNames = linkedSetOf<String>()
-        val exportPlans = bookDirs.map { bookDir ->
-            val uuid = bookDir.name.trim()
-            val row = bookRowsByUuid[uuid]
-            val title = row?.optString("title")?.trim()
-                ?.takeIf(String::isNotBlank)
-                ?: row?.optString("name")?.trim()?.takeIf(String::isNotBlank)
-                ?: uuid
-            val entryName = uniqueBookArchiveEntryName(usedNames, title)
-            exportedBooks.put(
-                JSONObject().apply {
-                    put("uuid", uuid)
-                    put("title", title)
-                    put("file", entryName)
-                },
-            )
-            BookExportPlan(uuid = uuid, title = title, directory = bookDir, entryName = entryName)
-        }
-        if (bookFiles.isEmpty()) error("该账号暂无图书")
-        val bytes = ByteArrayOutputStream().use { output ->
-            ZipOutputStream(output.buffered()).use { zip ->
-                writeJsonEntry(
-                    zip,
-                    "manifest.json",
-                    JSONObject().apply {
-                        put("type", "account_books_export")
-                        put("format", 2)
-                        put("accountId", account.accountId)
-                        put("nickname", account.nickname)
-                        put("identity", displayIdentity(account.email, account.thirdBinds))
-                        put("exportedAt", System.currentTimeMillis())
-                        put("fileCount", bookFiles.size)
-                        put("bookCount", exportedBooks.length())
-                        put("books", exportedBooks)
-                    },
-                )
-                exportPlans.forEach { plan ->
-                    addBytesEntry(zip, buildEpubBytes(plan.directory), plan.entryName)
-                }
-            }
-            output.toByteArray()
-        }
-        return ExportedAccountBooksBundle(
-            account = AccountDisplayItem(
-                accountId = account.accountId,
-                nickname = account.nickname,
-                identity = displayIdentity(account.email, account.thirdBinds),
-                isCurrent = currentAccountPreview(activity)?.accountId == account.accountId,
-            ),
-            fileName = buildAccountBooksExportFileName(account.accountId),
-            bytes = bytes,
-        )
     }
 
     fun exportAccountBooksBundleFile(accountId: Long): ExportedAccountBooksFileBundle {
@@ -1571,12 +1457,6 @@ class AccountCompletionController(
         }
     }
 
-    private fun buildEpubBytes(bookDir: File): ByteArray =
-        ByteArrayOutputStream().use { output ->
-            ZipOutputStream(output).use { epub -> writeEpubDirectory(bookDir, epub) }
-            output.toByteArray()
-        }
-
     private fun buildEpubFile(bookDir: File, tempDir: File): File {
         val outputFile = File.createTempFile("reamicro_book_", ".epub", tempDir)
         FileOutputStream(outputFile).buffered().use { output ->
@@ -1708,29 +1588,6 @@ class AccountCompletionController(
         }
         val encoded = Base64.encodeToString(payload.toString().toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         return "$PORTABLE_PREFIX$encoded"
-    }
-
-    private fun decodePortableCredential(raw: String): StoredAccount {
-        val trimmed = raw.trim()
-        if (trimmed.isBlank()) error("剪贴板中没有账号凭证")
-        val jsonString = runCatching {
-            when {
-                trimmed.startsWith("{") -> trimmed
-                trimmed.startsWith(PORTABLE_PREFIX) -> String(
-                    Base64.decode(trimmed.removePrefix(PORTABLE_PREFIX), Base64.DEFAULT),
-                    Charsets.UTF_8,
-                )
-                else -> String(Base64.decode(trimmed, Base64.DEFAULT), Charsets.UTF_8)
-            }
-        }.getOrElse {
-            error("账号凭证格式不正确")
-        }
-        val json = runCatching { JSONObject(jsonString) }
-            .getOrElse { error("账号凭证格式不正确") }
-        return when {
-            json.has("session") || json.has("localLibraryPrefs") -> StoredAccount.fromJson(json)
-            else -> PortableCredential.fromJson(json).toStoredAccount()
-        }.also(::validateStoredAccount)
     }
 
     private fun decodePortableCredentials(raw: String, depth: Int = 0): List<StoredAccount> {
@@ -1904,22 +1761,10 @@ class AccountCompletionController(
         val accounts: List<AccountDisplayItem>,
     )
 
-    data class ExportedAccountDataBundle(
-        val account: AccountDisplayItem,
-        val fileName: String,
-        val bytes: ByteArray,
-    )
-
     data class ExportedAccountDataFileBundle(
         val account: AccountDisplayItem,
         val fileName: String,
         val file: File,
-    )
-
-    data class ExportedAccountBooksBundle(
-        val account: AccountDisplayItem,
-        val fileName: String,
-        val bytes: ByteArray,
     )
 
     data class ExportedAccountBooksFileBundle(
@@ -2424,7 +2269,6 @@ class AccountCompletionController(
             }
         }
     }
-
 }
 
 private fun jsonArrayToStringList(array: JSONArray?): List<String> {

@@ -25,9 +25,7 @@ internal data class RemoteOnlineChapter(
 internal data class OnlineChapterUpdateSlot(
     val remoteIndex: Int,
     val stored: StoredOnlineChapter?,
-) {
-    val isNew: Boolean get() = stored == null
-}
+)
 
 internal object OnlineChapterUpdatePlanner {
     fun isVolumeNode(

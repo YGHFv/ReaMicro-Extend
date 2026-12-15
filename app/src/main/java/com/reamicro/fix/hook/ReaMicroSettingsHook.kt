@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.NinePatchDrawable
+import android.text.Layout
+import android.text.StaticLayout
 import android.widget.EditText
 import android.widget.TextView
 import com.reamicro.fix.core.HookInstallReport
@@ -26,7 +28,6 @@ class ReaMicroSettingsHook(
     internal val settings: XposedModuleSettings,
     internal val onGlobalFontChanged: () -> Unit = {},
 ) {
-
     internal val composeInterop = ComposeInterop(
         classLoader = classLoader,
         resolveClass = ::cls,
@@ -36,24 +37,18 @@ class ReaMicroSettingsHook(
 
     internal val nativeUi by lazy { com.reamicro.fix.core.HostNativeUi(classLoader) }
     internal val accountController = AccountCompletionController(classLoader, activityProvider)
-    internal val settingsBuildDepth = ThreadLocal.withInitial { 0 }
     internal val itemCount = ThreadLocal.withInitial { 0 }
     internal val injectingModuleItem = ThreadLocal.withInitial { false }
 
     internal val highlightScreenBuildDepth = ThreadLocal.withInitial { 0 }
     internal val highlightEntryInjected = ThreadLocal.withInitial { false }
 
-    internal val accountSecurityBuildDepth = ThreadLocal.withInitial { 0 }
-    internal val accountSecurityItemCount = ThreadLocal.withInitial { 0 }
-    internal val accountSwitchEntryInjected = ThreadLocal.withInitial { false }
     internal val navigatingModuleRoute = ThreadLocal.withInitial { false }
     internal val navigationPages = InjectedNavigationState(this)
     internal val bookStructurePages = BookStructurePages(this)
     internal val methodCache = mutableMapOf<String, Method>()
 
     @Volatile internal var highlightScreenEntryOnClick: (() -> Unit)? = null
-    internal var lazyItemDefaultMethod: Method? = null
-
     @Volatile internal var aboutVersionTapCount: Int = 0
 
     @Volatile internal var aboutVersionUiState: Any? = null
@@ -70,6 +65,7 @@ class ReaMicroSettingsHook(
         com.reamicro.fix.reload.ModuleResources.handler(android.os.Looper.getMainLooper())
     }
     @Volatile internal var fontLibraryVersionUiState: Any? = null
+    internal val fontSettingsVersionUiState = fontSettingsVersionState()
     @Volatile internal var onlineSourceVersionUiState: Any? = null
     @Volatile internal var cloudAutomationVersionUiState: Any? = null
     @Volatile internal var cloudAutomationLoading: Boolean = false
@@ -114,6 +110,7 @@ class ReaMicroSettingsHook(
     @Volatile internal var lastExternalImportToken: String = ""
     @Volatile internal var lastExternalImportAtMs: Long = 0L
     @Volatile internal var pendingHighlightNinePatchInputRef: WeakReference<EditText>? = null
+    @Volatile internal var pendingHighlightNinePatchCallback: ((String) -> Unit)? = null
     internal val previewFontFamilyCache = HashMap<String, Any>()
     internal val failedPreviewFontFamilyLogKeys = HashSet<String>()
     internal val fontFilesCacheLock = Any()
@@ -135,6 +132,7 @@ class ReaMicroSettingsHook(
 
     fun install() {
         activeInstance = this
+        settings.onFontSettingsChanged = { bumpFontSettingsVersion() }
         com.reamicro.fix.reload.ModuleResources.cleanup {
             nativeNavigationInstalled = false
             fallbackSettings = null
@@ -151,7 +149,10 @@ class ReaMicroSettingsHook(
             cachedFontFilesIdentity = null
             cachedFontFiles = emptyList()
             synchronized(previewFontFamilyCache) { previewFontFamilyCache.clear() }
-            if (activeInstance === this) activeInstance = null
+            if (activeInstance === this) {
+                settings.onFontSettingsChanged = null
+                activeInstance = null
+            }
         }
         HookRuntime.withManagementHooks {
             HostSettingsDialogs.install(classLoader, activityProvider)
@@ -171,7 +172,7 @@ class ReaMicroSettingsHook(
             },
         ))
     }
-    internal inner class ReaderHighlightPreviewTextView(context: Context) : TextView(context) {
+    internal inner class ReaderHighlightPreviewPainter(private val view: TextView) {
         private var previewCss: String = ""
         private var previewPath: String = ""
         private var previewSlice: String = ""
@@ -190,17 +191,12 @@ class ReaMicroSettingsHook(
             hasFallbackFill: Boolean,
         ) {
             previewCss = css
-            previewPath = path
-            previewSlice = slice
+            previewPath = com.reamicro.fix.reader.ReaderHighlightCss.backgroundPath(readerHighlightCssProperties(css), path)
+            previewSlice = if (readerHighlightCssProperties(css).containsKey("background-image")) reedenNineSlice(css) else slice
             previewFallbackColor = fallbackColor
             previewHasFallbackFill = hasFallbackFill
             invalidatePreviewBitmap()
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            drawPreviewLineBackgrounds(canvas)
-            super.onDraw(canvas)
+            view.invalidate()
         }
 
         private fun invalidatePreviewBitmap() {
@@ -210,26 +206,38 @@ class ReaMicroSettingsHook(
             previewNinePatchDrawable = null
             previewDrawLogKey = ""
             val assetName = previewPath.removePrefix("asset://").takeIf { it != previewPath }
-            val bitmap = ReaderHighlightImageAssets.decodeBitmap(previewPath, context, LOG_PREFIX) ?: return
+            val bitmap = ReaderHighlightImageAssets.decodeBitmap(previewPath, view.context, LOG_PREFIX) ?: return
             previewBitmap = bitmap
             HookRuntime.log("$LOG_PREFIX highlight preview bitmap loaded path=$previewPath size=${bitmap.width}x${bitmap.height} alpha=${bitmap.hasAlpha()}")
             if (bitmap.ninePatchChunk != null) {
-                previewNinePatchDrawable = NinePatchDrawable(resources, bitmap, bitmap.ninePatchChunk, Rect(), assetName ?: File(previewPath).name)
+                previewNinePatchDrawable = NinePatchDrawable(view.resources, bitmap, bitmap.ninePatchChunk, Rect(), assetName ?: File(previewPath).name)
             }
         }
 
-        private fun drawPreviewLineBackgrounds(canvas: Canvas) {
-            val layout = layout ?: run {
+        private fun resolveDrawLayout(): Layout? {
+            if (!view.text.isNullOrEmpty()) return view.layout
+            val hintText = view.hint
+            if (hintText.isNullOrEmpty()) return view.layout
+            val availWidth = view.width - view.totalPaddingLeft - view.totalPaddingRight
+            if (availWidth <= 0) return view.layout
+            return StaticLayout.Builder.obtain(hintText, 0, hintText.length, view.paint, availWidth)
+                .setLineSpacing(view.lineSpacingExtra, view.lineSpacingMultiplier)
+                .setIncludePad(view.includeFontPadding)
+                .build()
+        }
+
+        fun drawPreviewLineBackgrounds(canvas: Canvas) {
+            val layout = resolveDrawLayout() ?: run {
                 logPreviewDrawOnce("layout-null|$previewPath", "highlight preview draw skipped: layout unavailable path=$previewPath")
                 return
             }
             val bitmap = previewBitmap
             val hasImage = bitmap != null
-            if (!hasImage && !previewHasFallbackFill) {
+            if (!hasImage && !previewHasFallbackFill && !com.reamicro.fix.reader.ReaderHighlightCss.hasBoxDrawing(readerHighlightCssProperties(previewCss))) {
                 logPreviewDrawOnce("empty|$previewPath", "highlight preview draw skipped: no image/fallback path=$previewPath")
                 return
             }
-            val box = previewBoxStyle(previewCss, resources.displayMetrics.density)
+            val box = previewBoxStyle(previewCss, view.resources.displayMetrics.density)
             val nineSlice = bitmap?.let { parsePreviewNineSlice(previewSlice, it.width, it.height) }
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = previewFallbackColor }
             var drawnRects = 0
@@ -238,10 +246,10 @@ class ReaMicroSettingsHook(
                 val lineRight = layout.getLineRight(line)
                 if (lineRight <= lineLeft) continue
                 val rect = Rect(
-                    (totalPaddingLeft + lineLeft - box.paddingLeftPx - box.marginLeftPx).toInt(),
-                    (totalPaddingTop + layout.getLineTop(line) - box.paddingTopPx - box.marginTopPx).toInt(),
-                    (totalPaddingLeft + lineRight + box.paddingRightPx + box.marginRightPx).toInt(),
-                    (totalPaddingTop + layout.getLineBottom(line) + box.paddingBottomPx + box.marginBottomPx).toInt(),
+                    (view.totalPaddingLeft + lineLeft - box.paddingLeftPx - box.marginLeftPx).toInt(),
+                    (view.totalPaddingTop + layout.getLineTop(line) - box.paddingTopPx - box.marginTopPx).toInt(),
+                    (view.totalPaddingLeft + lineRight + box.paddingRightPx + box.marginRightPx).toInt(),
+                    (view.totalPaddingTop + layout.getLineBottom(line) + box.paddingBottomPx + box.marginBottomPx).toInt(),
                 )
                 if (rect.width() <= 0 || rect.height() <= 0) continue
                 val saveCount = if (box.radiusPx > 0f) {
@@ -254,6 +262,7 @@ class ReaMicroSettingsHook(
                 } else {
                     -1
                 }
+                if (previewHasFallbackFill) canvas.drawRect(rect, fillPaint)
                 if (bitmap != null) {
                     when {
                         previewNinePatchDrawable != null -> {
@@ -261,10 +270,8 @@ class ReaMicroSettingsHook(
                             previewNinePatchDrawable?.draw(canvas)
                         }
                         nineSlice != null -> drawPreviewNineSlice(canvas, bitmap, nineSlice, rect)
-                        else -> drawPreviewBitmapByBackgroundSize(canvas, bitmap, rect, box.backgroundSize)
+                        else -> drawReaderHighlightBitmap(canvas, bitmap, rect, readerHighlightCssProperties(previewCss), view.resources.displayMetrics.density)
                     }
-                } else {
-                    canvas.drawRect(rect, fillPaint)
                 }
                 if (saveCount >= 0) canvas.restoreToCount(saveCount)
                 drawPreviewCssBorder(canvas, rect, box)
@@ -272,7 +279,7 @@ class ReaMicroSettingsHook(
             }
             logPreviewDrawOnce(
                 "draw|$previewPath|$drawnRects|${bitmap?.width}x${bitmap?.height}",
-                "highlight preview draw path=$previewPath rects=$drawnRects bitmap=${bitmap?.width}x${bitmap?.height} size=${width}x${height}",
+                "highlight preview draw path=$previewPath rects=$drawnRects bitmap=${bitmap?.width}x${bitmap?.height} size=${view.width}x${view.height}",
             )
         }
 
@@ -283,8 +290,43 @@ class ReaMicroSettingsHook(
         }
     }
 
-    internal val readerHighlightCssSizeRegex = Regex("""\b\d+(?:\.\d+)?(?:px|dp|em|rem)?\b""", RegexOption.IGNORE_CASE)
-    internal val readerHighlightCssColorRegex = Regex("""rgba?\([^)]+\)|#[0-9a-fA-F]{6,8}""")
+    internal inner class ReaderHighlightPreviewTextView(context: Context) : TextView(context) {
+        private val painter = ReaderHighlightPreviewPainter(this)
+
+        init { tag = "reamicro-font-preview" }
+
+        fun setHighlightPreview(
+            css: String,
+            path: String,
+            slice: String,
+            fallbackColor: Int,
+            hasFallbackFill: Boolean,
+        ) = painter.setHighlightPreview(css, path, slice, fallbackColor, hasFallbackFill)
+
+        override fun onDraw(canvas: Canvas) {
+            painter.drawPreviewLineBackgrounds(canvas)
+            super.onDraw(canvas)
+        }
+    }
+
+    internal inner class ReaderHighlightPreviewEditText(context: Context) : EditText(context) {
+        private val painter = ReaderHighlightPreviewPainter(this)
+
+        init { tag = "reamicro-font-preview" }
+
+        fun setHighlightPreview(
+            css: String,
+            path: String,
+            slice: String,
+            fallbackColor: Int,
+            hasFallbackFill: Boolean,
+        ) = painter.setHighlightPreview(css, path, slice, fallbackColor, hasFallbackFill)
+
+        override fun onDraw(canvas: Canvas) {
+            painter.drawPreviewLineBackgrounds(canvas)
+            super.onDraw(canvas)
+        }
+    }
 
     internal inner class SettingsDialogColors(context: Context, paletteOverride: ModuleDialogTheme.Palette? = null) {
         private val palette = paletteOverride ?: ModuleDialogTheme.palette(context)
@@ -455,6 +497,5 @@ class ReaMicroSettingsHook(
             }?.onFailure {
                 HookRuntime.log("$LOG_PREFIX reader highlight plan page render failed: ${it.stackTraceToString()}")
             }?.getOrDefault(false) ?: false
-
     }
 }

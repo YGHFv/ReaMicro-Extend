@@ -23,27 +23,9 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 
-class YouShuLoginExpiredException : RuntimeException("YouShu login expired")
-
 object YouShuLoginState {
     const val BASE_URL = YouShuCookiePolicy.BASE_URL
     const val MOBILE_BASE_URL = YouShuCookiePolicy.MOBILE_BASE_URL
-
-    fun canSearchWithCookie(
-        cookieHeader: String = YouShuLoginCookies.cookieHeader(),
-        htmlFetcher: (String, Map<String, String>, Int, Int) -> String = { url, headers, connectTimeoutMs, readTimeoutMs ->
-            HttpClient.get(
-                url = url,
-                headers = headers,
-                connectTimeoutMs = connectTimeoutMs,
-                readTimeoutMs = readTimeoutMs,
-            )
-        },
-    ): Boolean {
-        if (!YouShuLoginCookies.hasLoginCookie(cookieHeader)) return false
-        // Retain the attachment ABI. The native HTTP layer rebinds this legacy header per URL.
-        return checkWithCookie({ cookieHeader }, htmlFetcher) == YouShuLoginStatus.VALID
-    }
 
     fun checkWithCookie(
         cookieProvider: (String) -> String = YouShuLoginCookies::cookieHeader,
@@ -80,10 +62,6 @@ object YouShuLoginState {
         return if (results.isEmpty()) YouShuLoginStatus.EXPIRED else YouShuLoginPolicy.combine(results)
     }
 
-    fun canSearchWithWebView(
-        htmlFetcher: (String, Long) -> String? = YouShuWebSearchBridge::fetchHtml,
-    ): Boolean = checkWithWebView(htmlFetcher) == YouShuLoginStatus.VALID
-
     fun checkWithWebView(
         htmlFetcher: (String, Long) -> String? = YouShuWebSearchBridge::fetchHtml,
     ): YouShuLoginStatus {
@@ -102,9 +80,6 @@ object YouShuLoginState {
         }
         return YouShuLoginPolicy.combine(results)
     }
-
-    fun isLoginExpiredHtml(html: String): Boolean =
-        YouShuLoginPolicy.classify(html) == YouShuLoginStatus.EXPIRED
 
     private const val LOGIN_CHECK_KEYWORD = "\u51e1\u4eba\u4fee\u4ed9\u4f20"
     private const val CONNECT_TIMEOUT_MS = 1_500
@@ -340,13 +315,6 @@ object YouShuLoginCookies {
             manager.flush()
         }
     }
-
-    fun cookieNames(cookieHeader: String = cookieHeader()): String =
-        cookieHeader.split(';')
-            .map { it.trim().substringBefore('=') }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString(",")
 
     fun hasLoginCookie(cookieHeader: String = cookieHeader()): Boolean =
         YouShuCookiePolicy.hasLoginCookie(cookieHeader)

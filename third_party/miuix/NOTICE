@@ -1,34 +1,39 @@
 Miuix sources: https://github.com/compose-miuix-ui/miuix
-Upstream tag: v0.9.5-rc02
-Upstream commit: e636bd6c07f14d588fe084f0c3a5b57eafe20230
-Integration version: 0.9.5-rc02
-Compose Multiplatform Android artifacts: 1.13.0-rc01
-Android Gradle Plugin: 9.5.3; Kotlin: 2.4.21; compileSdk: 37.2; build tools: 37.0.0
+Upstream tag: v0.9.5-rc06
+Upstream commit: 5c732e1181e5d7d1d19b36fcd1c93fdc6cc5014e
+Integration version: 0.9.5-rc06
+Compose Multiplatform Android artifacts: 1.13.0
+Android Gradle Plugin: 9.5.3; Kotlin: 2.5.0; compileSdk: 37.2; build tools: 37.0.0
 Unused material3-window-size-class and kotlinx-collections-immutable dependencies
 are omitted by the Android adapters; retained sources do not reference them.
 
-Only commonMain and androidMain source files needed by the app, its Android
-adapters and their dependencies are included. Unused components and other
-platforms are excluded at source level; R8 and resource shrinking are disabled.
-Icons and glass-icons retain 14 selected source files, including all declarations
-and weights in each retained file. No source file is trimmed or rewritten.
-SOURCE_MANIFEST.json records all 211 retained Kotlin files; each is byte-identical
-to the pinned upstream source. The 449 Android baseline profile rules are also
-copied directly from upstream.
+The Android adapters compile commonMain and androidMain sources directly.
+The selected components use the upstream miuix-icons-symbol renderer and 26
+unmodified variable outlines. Each includes the full continuous weight range.
+Other platforms, unused components and unused symbols are excluded at source
+level. SOURCE_MANIFEST.json records the SHA-256 for all 232 retained Kotlin
+files, the eight Android baseline profiles (437 rules), and the upstream license.
+Each is byte-identical to the corresponding file in the pinned revision.
+ReaMicro Extend fills in the upstream Info symbol for the About tab: the ring
+becomes a solid disc with the "i" cut out. The outline is stored in
+app/src/main/java/com/reamicro/fix/ui/ModuleSymbols.kt.
 
 Android build adapters and integration wrappers are provided by ReaMicro Extend.
-Glass dialogs, cards, text fields, menus, app bars and navigation use upstream
-renderers and their opaque fallbacks. RC2's layerBackdrop supplies recording and
-drawing directly; the old CapturedBackdrop recorder has been removed.
-WindowDialogHost supplies upstream WindowComponentHost. Dialogs use upstream
-OverlayDialog and GlassDialog motion. The page AOSP transition follows the RC2
-example implementation; Expansion sources use upstream navTransitionSource.
-WindowPopupScope isolates popup roots in an independent platform window.
-The entry dropdown adapter retains disabled/unknown selected values, which are
-not supported by the upstream string-list preference; it delegates rendering,
-layout, animation and anchor tracking to the RC2 glass components.
-ScaffoldGlassIconMenu supplies the Scaffold host for the upstream BoxScope menu.
-Task time pickers add application accessibility actions around NumberPicker.
-These wrappers leave upstream component rendering and animation unchanged.
+The UI, preference and glass modules depend on miuix-icons-symbol; the material
+module exposes the lifecycle runtime used by the Android graphics reset code.
+The UI module uses MaterialKolor 6.1.0. Static surface-container levels,
+unified Monet tonal palettes, live Android wallpaper color observation, disabled
+slider/switch colors and centered dialog motion come from unmodified upstream
+sources. Dialog cards delegate their colors to GlassCardDefaults. RC06 backdrop
+recording guards, graphics-resource reset generations, Vivo runtime shaders,
+variable icon caching, navigation expansion and pager accessibility actions
+come from the same unmodified upstream revision. The app gates pager semantics
+along with touch input and blocks all input on disabled segmented controls.
+
+WindowDialogHost delegates to WindowComponentHost, which binds the dialog's
+own navigation dispatcher. WindowPopupScope gives each window its own popup
+root. ScaffoldGlassIconMenu hosts GlassIconDropdownMenu in the root Scaffold.
+EntryGlassDropdownPreference preserves the app's disabled/unknown selection;
+it uses the upstream dropdown arrow, animated anchor, popup and item renderer.
 
 The upstream source is licensed under Apache License 2.0; see upstream/LICENSE.

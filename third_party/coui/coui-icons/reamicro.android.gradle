@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace 'com.itos.coui.icons'
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    defaultConfig {
+        minSdk = 31
+    }
+    buildFeatures {
+        compose true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    api project(':coui')
+    implementation libs.compose.foundation
+}

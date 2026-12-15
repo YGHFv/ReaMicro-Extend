@@ -3,10 +3,6 @@ package com.reamicro.fix.ui
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -19,15 +15,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
+import com.itos.coui.layout.Divider as CouiDivider
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.LocalTaskAccount
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.glass.GlassDialogButton
-import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class AccountDialog { Closed, Manage, Import, Remark, Delete }
@@ -89,7 +81,11 @@ internal fun ModuleTaskAccountDialogs(
             when (session.kind) {
                 AccountDialog.Manage -> AccountManageBody(ui = ui, accounts = accounts)
                 AccountDialog.Import -> {
-                    Text(stringResource(R.string.accounts_import_description), style = MiuixTheme.textStyles.body2)
+                    Text(
+                        stringResource(R.string.accounts_import_description),
+                        style = moduleBodyTextStyle(),
+                        color = moduleOnSurfaceColor(),
+                    )
                     Spacer(Modifier.height(12.dp))
                     ModuleDialogTextField(
                         state = session.credential,
@@ -102,7 +98,11 @@ internal fun ModuleTaskAccountDialogs(
                     CapsuleTextButton(label = stringResource(R.string.accounts_choose_file), enabled = !ui.busy, onClick = onChooseFile)
                 }
                 AccountDialog.Remark -> {
-                    Text(session.account?.label.orEmpty(), style = MiuixTheme.textStyles.body2)
+                    Text(
+                        session.account?.label.orEmpty(),
+                        style = moduleBodyTextStyle(),
+                        color = moduleOnSurfaceColor(),
+                    )
                     Spacer(Modifier.height(12.dp))
                     ModuleDialogTextField(state = ui.remark,
                         inputTransformation = { if (length > 80) replace(80, length, "") },
@@ -112,15 +112,24 @@ internal fun ModuleTaskAccountDialogs(
                 AccountDialog.Delete -> {
                     Text(
                         stringResource(R.string.accounts_delete_confirm, session.account?.label.orEmpty()),
-                        style = MiuixTheme.textStyles.body2,
+                        style = moduleBodyTextStyle(),
+                        color = moduleOnSurfaceColor(),
                     )
                 }
                 AccountDialog.Closed -> Unit
             }
-            if (ui.busy) Text(stringResource(
-                if (session.kind == AccountDialog.Delete) R.string.accounts_deleting else R.string.accounts_saving,
-            ), style = MiuixTheme.textStyles.body2)
-            if (session.error.isNotBlank()) Text(session.error, color = MiuixTheme.colorScheme.error)
+            if (ui.busy) Text(
+                stringResource(if (session.kind == AccountDialog.Delete) R.string.accounts_deleting else R.string.accounts_saving),
+                style = moduleBodyTextStyle(),
+                color = moduleSecondaryTextColor(),
+            )
+            if (session.error.isNotBlank()) {
+                Text(
+                    session.error,
+                    style = if (isModuleCouiStyle()) moduleBodyTextStyle() else MiuixTheme.textStyles.main,
+                    color = moduleDangerColor(),
+                )
+            }
         }
     }
 }
@@ -137,21 +146,26 @@ private fun AccountManageBody(
     ui: ModuleAccountsUi,
     accounts: List<LocalTaskAccount>,
 ) {
-    Text(stringResource(R.string.accounts_description), style = MiuixTheme.textStyles.body2)
+    val coui = isModuleCouiStyle()
+    Text(
+        stringResource(R.string.accounts_description),
+        style = moduleBodyTextStyle(),
+        color = moduleOnSurfaceColor(),
+    )
     Spacer(Modifier.height(12.dp))
     CapsuleTextButton(label = stringResource(R.string.accounts_import)) { ui.show(AccountDialog.Import) }
     Spacer(Modifier.height(12.dp))
     if (accounts.isEmpty()) {
         Text(
             stringResource(R.string.accounts_empty_hint),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            style = moduleFieldHintTextStyle(),
+            color = moduleSecondaryTextColor(),
         )
     } else {
         ModuleDialogCard {
             accounts.forEachIndexed { index, account ->
                 val deleteDescription = stringResource(R.string.accounts_delete_named, account.label)
-                BasicComponent(
+                ModuleBasicRow(
                     title = account.label,
                     summary = if (account.remark.isNotBlank()) "${account.name} · ${account.id}" else account.id,
                     onClick = {
@@ -160,40 +174,23 @@ private fun AccountManageBody(
                         ui.show(AccountDialog.Remark)
                     },
                     endActions = {
-                        if (useModuleGlass()) {
-                            GlassDialogButton(
-                                onClick = { ui.editing = account; ui.show(AccountDialog.Delete) },
-                                modifier = Modifier.semantics { contentDescription = deleteDescription },
-                                role = GlassDialogButtonRole.Destructive,
-                                cornerRadius = 50.dp,
-                                minWidth = 36.dp,
-                                minHeight = 34.dp,
-                                insideMargin = PaddingValues(horizontal = 12.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.accounts_delete_action),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        } else {
-                            TextButton(
-                                text = stringResource(R.string.accounts_delete_action),
-                                modifier = Modifier.semantics { contentDescription = deleteDescription },
-                                colors = ButtonDefaults.textButtonColors(
-                                    color = Color.Transparent,
-                                    textColor = MiuixTheme.colorScheme.error,
-                                ),
-                                onClick = { ui.editing = account; ui.show(AccountDialog.Delete) },
-                            )
-                        }
+                        ModuleDialogActionButton(
+                            text = stringResource(R.string.accounts_delete_action),
+                            onClick = { ui.editing = account; ui.show(AccountDialog.Delete) },
+                            modifier = Modifier.semantics { contentDescription = deleteDescription },
+                            dangerous = true,
+                        )
                     },
                 )
                 if (index < accounts.lastIndex) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.45f),
-                    )
+                    if (coui) {
+                        CouiDivider()
+                    } else {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MiuixTheme.colorScheme.dividerLine.copy(alpha = 0.45f),
+                        )
+                    }
                 }
             }
         }

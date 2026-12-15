@@ -14,6 +14,7 @@ from app.config_store import bounded_config_int
 from app.crypto import encrypt_secret
 from app.responses import response
 from app.scheduler import (
+    TASK_CONFIGURATION_FIELDS,
     apply_task_action,
     find_owned_task,
     next_task_run,
@@ -31,6 +32,7 @@ from app.state import (
     load_tasks,
     merge_duplicate_tasks,
     save_tasks,
+    task_credential_id,
 )
 
 router = APIRouter()
@@ -266,10 +268,35 @@ async def configure_task(task_id: str, request: Request, owner: str = Depends(ta
         task = tasks.get(task_id)
         if task is None or task.get("owner") != owner:
             raise HTTPException(status_code=404, detail=response(code="TASK_NOT_FOUND", message="任务不存在"))
-        task.update(changes)
+        now = int(datetime.now(timezone.utc).timestamp() * 1000)
+        duplicate = find_duplicate_task(tasks, {**task, **changes}, exclude_id=task_id)
+        if duplicate and duplicate[1].get("status") == "running":
+            raise HTTPException(status_code=409, detail=response(
+                code="TASK_BUSY", message="同账号同类型的任务正在执行，请等待完成后修改",
+            ))
         if "request" in payload:
-            require_owned_credential(values["credentials"], credential_id, owner, str(task.get("taskType", "")))
+            credentials = values["credentials"]
+            require_owned_credential(credentials, credential_id, owner, str(task.get("taskType", "")))
+            previous_credential = task_credential_id(task)
+            previous_account = credentials.get(previous_credential, {}).get("accountId")
+            account_changed = credential_id != previous_credential and (
+                not previous_account or previous_account != credentials.get(credential_id, {}).get("accountId")
+            )
+            if account_changed and task.get("taskType") in {"yeshe_checkin", "yeshe_draw_card", "traveling_merchant"}:
+                if task.get("status") == "running":
+                    raise HTTPException(status_code=409, detail=response(code="TASK_BUSY", message="请等待当前任务完成后更换账号"))
+                prior = duplicate[1] if duplicate else {}
+                progress = {key: value for key, value in prior.items()
+                            if key not in TASK_CONFIGURATION_FIELDS and key != "executionId"}
+                for key in task.keys() - TASK_CONFIGURATION_FIELDS:
+                    del task[key]
+                task.update(progress)
+                task.setdefault("automationStateVersion", 1)
+                if task.get("enabled", True) and task.get("status") not in {"paused", "cancelled"}:
+                    task["status"] = "scheduled"
+                    task["nextRunAt"] = 0 if task.get("taskType") == "yeshe_draw_card" and not task.get("triggeredByCheckinReward") else now
             task["requestEncrypted"] = encrypt_secret(request_value)
+        task.update(changes)
         if "enabled" in payload:
             task["enabled"] = bool(payload.get("enabled"))
             task["status"] = "scheduled" if task["enabled"] else "paused"
@@ -278,15 +305,8 @@ async def configure_task(task_id: str, request: Request, owner: str = Depends(ta
             task["executionMode"] = "server"
             task.pop("deviceLeaseToken", None)
             task.pop("deviceLeaseUntil", None)
-        now = int(datetime.now(timezone.utc).timestamp() * 1000)
         task["updatedAt"] = max(now, bounded_config_int(task.get("updatedAt", 0), 0, 0) + 1)
-        duplicate = find_duplicate_task(tasks, task, exclude_id=task_id)
         if duplicate:
-            # 已开始的外部请求无法撤回，不能删除它并让另一任务重复执行。
-            if duplicate[1].get("status") == "running":
-                raise HTTPException(status_code=409, detail=response(
-                    code="TASK_BUSY", message="同账号同类型的任务正在执行，请等待完成后修改",
-                ))
             tasks.pop(duplicate[0], None)
         return task, duplicate[0] if duplicate else ""
     task, removed_id = runtime.get_state_store().mutate_namespaces(("credentials", "tasks"), configure)

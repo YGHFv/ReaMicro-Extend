@@ -67,22 +67,6 @@ class ApiServerSettingsStore(private val contextProvider: () -> Context?) {
         }
     }
 
-    fun cachedMeta(): ApiServerMeta? = runCatching {
-        val raw = prefs()?.getString(KEY_CACHED_META, null) ?: return null
-        val json = JSONObject(raw)
-        if (json.optString("requestIdentity") != get().requestIdentity()) return null
-        ApiServerMeta(
-            apiVersion = json.optString("apiVersion"),
-            serverId = json.optString("serverId"),
-            features = json.optJSONArray("features").toStringSet(),
-            authModes = json.optJSONArray("authModes").toStringSet().mapTo(linkedSetOf(), ApiAuthMode::fromWireValue),
-            minModuleVersion = json.optString("minModuleVersion"),
-            serverTime = json.optString("serverTime"),
-            signingPublicKey = json.optString("signingPublicKey"),
-            authRequired = json.optBoolean("authRequired", false),
-        )
-    }.getOrNull()
-
     fun cacheMeta(meta: ApiServerMeta, request: ApiServerSettings) {
         val json = JSONObject()
             .put("requestIdentity", request.requestIdentity())
@@ -185,9 +169,4 @@ class ApiServerSettingsStore(private val contextProvider: () -> Context?) {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "reamicro-api-server-credentials"
     }
-}
-
-private fun JSONArray?.toStringSet(): Set<String> = buildSet {
-    val array = this@toStringSet ?: return@buildSet
-    for (index in 0 until array.length()) array.optString(index).takeIf(String::isNotBlank)?.let(::add)
 }

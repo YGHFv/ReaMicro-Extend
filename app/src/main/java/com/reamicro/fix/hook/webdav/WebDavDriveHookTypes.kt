@@ -103,13 +103,6 @@ internal data class OnlineChapterUpdateResult(
     val pending: Int = 0,
 )
 
-internal data class OnlineFailedRetryResult(
-    val retried: Int,
-    val failed: Int,
-    val changed: Boolean,
-    val attempted: Int,
-)
-
 internal data class OnlineCompletionImportResult(
     val imported: Boolean,
     val bookDir: File?,
@@ -222,9 +215,6 @@ internal class WebDavPageColors(context: Context) {
     val accent = p.primary
     val actionText = p.onPrimary
     val brandTitle = p.primary
-    val illustrationSurface = p.rowBackground
-    val illustrationBand = native?.roles?.get("SurfaceContainerHigh") ?: p.border
-    val illustrationLine = p.border
 }
 
 internal class WebDavBackButton(context: Context, iconColor: Int) : View(context) {
@@ -291,48 +281,6 @@ internal class WebDavLogoView(context: Context, private val accentColor: Int) : 
         rect.set(w * 0.26f, h * 0.82f, w * 0.74f, h * 0.88f)
         canvas.drawRoundRect(rect, dp(2).toFloat(), dp(2).toFloat(), paint)
         paint.alpha = 255
-    }
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density + 0.5f).toInt()
-}
-
-internal class WebDavEmptyView(context: Context, private val colors: WebDavPageColors) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
-    private val rect = RectF()
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        paint.style = Paint.Style.FILL
-        paint.color = colors.illustrationSurface
-        rect.set(w * 0.17f, h * 0.27f, w * 0.83f, h * 0.86f)
-        canvas.drawRoundRect(rect, dp(10).toFloat(), dp(10).toFloat(), paint)
-
-        paint.color = colors.illustrationBand
-        rect.set(w * 0.25f, h * 0.18f, w * 0.75f, h * 0.38f)
-        canvas.drawRoundRect(rect, dp(8).toFloat(), dp(8).toFloat(), paint)
-
-        paint.color = colors.accent
-        rect.set(w * 0.36f, h * 0.45f, w * 0.64f, h * 0.68f)
-        canvas.drawRoundRect(rect, dp(7).toFloat(), dp(7).toFloat(), paint)
-
-        paint.color = Color.WHITE
-        path.reset()
-        path.moveTo(w * 0.43f, h * 0.57f)
-        path.cubicTo(w * 0.43f, h * 0.51f, w * 0.49f, h * 0.47f, w * 0.55f, h * 0.49f)
-        path.cubicTo(w * 0.57f, h * 0.45f, w * 0.63f, h * 0.43f, w * 0.68f, h * 0.47f)
-        path.cubicTo(w * 0.74f, h * 0.47f, w * 0.78f, h * 0.51f, w * 0.78f, h * 0.57f)
-        path.cubicTo(w * 0.78f, h * 0.63f, w * 0.73f, h * 0.67f, w * 0.67f, h * 0.67f)
-        path.lineTo(w * 0.47f, h * 0.67f)
-        path.cubicTo(w * 0.44f, h * 0.67f, w * 0.40f, h * 0.63f, w * 0.43f, h * 0.57f)
-        canvas.drawPath(path, paint)
-
-        paint.color = colors.illustrationLine
-        rect.set(w * 0.31f, h * 0.76f, w * 0.69f, h * 0.79f)
-        canvas.drawRoundRect(rect, dp(2).toFloat(), dp(2).toFloat(), paint)
     }
 
     private fun dp(value: Int): Int =

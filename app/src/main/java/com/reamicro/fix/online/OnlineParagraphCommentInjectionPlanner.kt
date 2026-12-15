@@ -19,18 +19,6 @@ internal data class OnlineParagraphCommentInjectionPlan(
         return bounded + insertedBefore
     }
 
-    fun shiftedRange(start: Int, endExclusive: Int): IntRange {
-        val boundedStart = start.coerceIn(0, originalText.length)
-        val boundedEnd = endExclusive.coerceIn(boundedStart, originalText.length)
-        return shiftedOffset(
-            boundedStart,
-            includeInsertionAtOffset = true,
-        )..shiftedOffset(
-            boundedEnd,
-            includeInsertionAtOffset = true,
-        )
-    }
-
     fun insertedOffset(insertion: OnlineParagraphCommentInsertion): Int {
         val insertionIndex = insertions.indexOf(insertion)
         require(insertionIndex >= 0) { "插入项不属于当前规划" }
@@ -67,7 +55,6 @@ internal object OnlineParagraphCommentInjectionPlanner {
                 }
                 var matchedEnd = index + paragraph.length
                 if (index < 0 && paragraph.endsWith(normalizedText.text)) {
-
                     index = paragraph.length - normalizedText.text.length
                     matchedEnd = normalizedText.text.length
                 }

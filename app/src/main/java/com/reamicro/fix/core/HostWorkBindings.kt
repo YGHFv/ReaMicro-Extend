@@ -39,9 +39,13 @@ internal object HostWorkBindings {
         fun bookshelf(manager: Any): Any = requireNotNull(field("manager.bookshelf").get(manager))
         fun handleId(handle: Any) = field("handle.id").get(handle) as String
         fun stateName(state: Any) = (field("state.status").get(state) as Enum<*>).name
+        fun recordFields(role: String, required: List<String>) = required +
+            listOf("isCompacting").filter { "field:$role.$it" in values }
         private val statuses by lazy { type("status").enumConstants.associateBy { (it as Enum<*>).name } }
         private fun record(role: String, properties: Map<String, Any?>): Any {
             val args = arrayOfNulls<Any>(constructor(role).parameterCount)
+            // Module-created work is not in the host's archive compaction phase.
+            if (role == "state" && "field:state.isCompacting" in values) args[slot("state.isCompacting")] = false
             properties.forEach { (name, value) -> args[slot("$role.$name")] = value }
             return constructor(role).newInstance(*args)
         }
@@ -95,7 +99,7 @@ internal object HostWorkBindings {
         fun cancel(tracker: Any, id: String) = locked(tracker) {
             val current = currentState(tracker, id) ?: return@locked
             if (stateName(current) !in setOf("Running", "Idle")) return@locked
-            val properties = STATE_FIELDS.associateWith { field("state.$it").get(current) }.toMutableMap()
+            val properties = recordFields("state", STATE_FIELDS).associateWith { field("state.$it").get(current) }.toMutableMap()
             properties["status"] = statuses.getValue("Cancelled")
             // The host lock is reentrant; its updater publishes both task flow and snapshot list.
             update(tracker, id, record("state", properties))
@@ -124,9 +128,11 @@ internal object HostWorkBindings {
                 m.returnType == result && Modifier.isStatic(m.modifiers) == static)
         }
         check(c.type("status").isEnum && c.type("status").enumConstants.map { (it as Enum<*>).name }.toSet() == STATUSES.toSet())
-        for ((role, names) in mapOf("state" to STATE_FIELDS, "snapshot" to SNAPSHOT_FIELDS, "handle" to listOf("id", "state"))) {
+        for ((role, names) in mapOf("state" to c.recordFields("state", STATE_FIELDS),
+            "snapshot" to c.recordFields("snapshot", SNAPSHOT_FIELDS), "handle" to listOf("id", "state"))) {
             for (name in names) field("$role.$name", role, when (name) {
-                "status" -> c.type("status"); "progress" -> Integer.TYPE; "state" -> c.type("stateFlow"); else -> string
+                "status" -> c.type("status"); "progress" -> Integer.TYPE; "state" -> c.type("stateFlow")
+                "isCompacting" -> java.lang.Boolean.TYPE; else -> string
             })
             check(names.map { c.field("$role.$it") }.distinct().size == names.size)
             if (role == "snapshot") continue

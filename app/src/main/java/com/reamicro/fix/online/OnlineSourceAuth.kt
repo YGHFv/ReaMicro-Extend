@@ -21,68 +21,6 @@ object OnlineSourceAuth {
     private const val KEY_COOKIE_TIME_PREFIX = "online_login_cookie_time_"
     private const val KEY_VARIABLE_PREFIX = "online_source_variable_"
     private const val KEY_LOGIN_HEADER_PREFIX = "online_login_header_"
-    private const val KEY_DOMAIN_COOKIE_PREFIX = "online_cookie_domain_"
-
-    /** The imported engine uses the same account preferences as the source editor. */
-    internal fun parserLoginInfo(context: Context, source: OnlineSourceEntry): String? =
-        prefs(context)?.getString(KEY_INFO_PREFIX + source.id, null)
-            ?: loginInfo(context, source).takeIf { it.isNotEmpty() }?.let { JSONObject(it).toString() }
-
-    internal fun parserLoginHeader(context: Context, source: OnlineSourceEntry): String? =
-        prefs(context)?.getString(KEY_LOGIN_HEADER_PREFIX + source.id, null)
-
-    internal fun putParserLoginInfo(context: Context, source: OnlineSourceEntry, value: String?) =
-        putParserValue(context, source, KEY_INFO_PREFIX, value)
-
-    internal fun putParserLoginHeader(context: Context, source: OnlineSourceEntry, value: String?) =
-        putParserValue(context, source, KEY_LOGIN_HEADER_PREFIX, value)
-
-    internal fun putParserVariable(context: Context, source: OnlineSourceEntry, value: String?) =
-        putParserValue(context, source, KEY_VARIABLE_PREFIX, value)
-
-    private fun putParserValue(context: Context, source: OnlineSourceEntry, prefix: String, value: String?) {
-        OnlineSourceStore.withCurrent(source) {
-            val edit = requireNotNull(prefs(context)).edit()
-            if (value == null) edit.remove(prefix + source.id) else edit.putString(prefix + source.id, value)
-            check(edit.commit()) { "无法保存书源登录状态" }
-        }
-    }
-
-    internal fun parserCookie(context: Context, domain: String, source: OnlineSourceEntry?): String? {
-        val preferences = prefs(context) ?: return null
-        val key = KEY_DOMAIN_COOKIE_PREFIX + domain
-        if (preferences.contains(key)) return preferences.getString(key, null)
-        // Read the legacy per-source cookie only for that source's own domain.
-        val host = source?.sourceUrl?.let { runCatching { URL(it).host }.getOrNull() }
-        return if (host == domain || host?.endsWith(".$domain") == true) {
-            preferences.getString(KEY_COOKIE_PREFIX + source!!.id, null)
-        } else null
-    }
-
-    internal fun putParserCookie(context: Context, domain: String, value: String?, source: OnlineSourceEntry?) {
-        fun write() {
-            val edit = requireNotNull(prefs(context)).edit()
-            // A tombstone prevents deleted cookies from reappearing through the legacy fallback.
-            edit.putString(KEY_DOMAIN_COOKIE_PREFIX + domain, value.orEmpty())
-            val host = source?.sourceUrl?.let { runCatching { URL(it).host }.getOrNull() }
-            if (source != null && (host == domain || host?.endsWith(".$domain") == true)) {
-                edit.putString(KEY_COOKIE_PREFIX + source.id, value.orEmpty())
-                edit.putLong(KEY_COOKIE_TIME_PREFIX + source.id, System.currentTimeMillis())
-            }
-            check(edit.commit()) { "无法保存书源 Cookie" }
-        }
-        if (source == null) write() else OnlineSourceStore.withCurrent(source, ::write)
-    }
-
-    internal fun clearParserCookies(context: Context) {
-        val preferences = requireNotNull(prefs(context))
-        val edit = preferences.edit()
-        preferences.all.keys.filter {
-            it.startsWith(KEY_DOMAIN_COOKIE_PREFIX) || it.startsWith(KEY_COOKIE_PREFIX) ||
-                it.startsWith(KEY_COOKIE_TIME_PREFIX)
-        }.forEach(edit::remove)
-        check(edit.commit()) { "无法删除书源 Cookie" }
-    }
 
     fun supportsCredentialLogin(source: OnlineSourceEntry): Boolean =
         loginEndpoint(source) != null || loginFields(source).isNotEmpty()

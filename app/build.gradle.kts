@@ -127,7 +127,6 @@ val bundleModule by tasks.registering(Zip::class) {
 android {
     namespace = "com.reamicro.fix"
 
-    // Follow the pinned Miuix rc01 build platform, including its minor API level.
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -149,8 +148,8 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         minSdk = 26
         targetSdk = 37
-        versionCode = 85
-        versionName = "2.3.4.1"
+        versionCode = 86
+        versionName = "2.3.5"
     }
 
     compileOptions {
@@ -251,11 +250,13 @@ dependencies {
     implementation(libs.androidx.navigationevent)
     implementation(project(":miuix-ui"))
     implementation(project(":miuix-preference"))
-    implementation(project(":miuix-icons"))
+    implementation(project(":miuix-icons-symbol"))
     implementation(project(":miuix-material"))
     implementation(project(":miuix-glass"))
-    implementation(project(":miuix-glass-icons"))
     implementation(project(":miuix-nav"))
+    implementation(project(":coui"))
+    implementation(project(":coui-icons"))
+    implementation(libs.materialkolor.utilities)
 
     implementation(libs.hiddenapibypass)
 

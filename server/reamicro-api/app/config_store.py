@@ -43,6 +43,25 @@ def bounded_config_int(value: Any, default: int, minimum: int) -> int:
         return default
 
 
+def merchant_transport_preference(request: dict[str, Any]) -> int | None:
+    """Missing/blank inherits the last trip, zero travels without a vehicle."""
+    value = request.get("merchantTransportId")
+    if value is None or isinstance(value, str) and not value.strip():
+        return None
+    text = str(value).strip()
+    if not text.isascii() or not text.isdecimal() or len(text) > 19:
+        return -1
+    number = int(text)
+    return number if number <= 2**63 - 1 else -1
+
+
+def public_merchant_transport(request: dict[str, Any]) -> dict[str, Any]:
+    selected = merchant_transport_preference(request)
+    return {"merchantTransportSpecified": False} if selected is None else {
+        "merchantTransportSpecified": True, "merchantTransportId": selected,
+    }
+
+
 def normalized_config_list(value: Any) -> list[str]:
     if isinstance(value, str):
         values = value.replace("\r", "\n").replace(",", "\n").splitlines()

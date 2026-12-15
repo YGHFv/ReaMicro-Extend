@@ -34,7 +34,7 @@ internal data class CloudAutomationTaskSpec(
     fun resolveBlessingChoice(value: String?): String {
         val normalized = value?.trim()?.uppercase()
         return blessingOptions.firstOrNull {
-            it == normalized || CloudTaskLocalRunner.blessingLabel(it) == normalized
+            it == normalized || CloudTaskLocalRunner.blessingLabel(it) == normalized?.removeSuffix("签")
         } ?: blessingOptions.firstOrNull().orEmpty()
     }
 }
@@ -45,7 +45,7 @@ internal val CLOUD_AUTOMATION_TASKS = listOf(
     CloudAutomationTaskSpec(
         taskType = "yeshe_checkin",
         title = "每日轶闻",
-        description = "获取每日轶闻并按结束时间领取奖励；生成轶闻前按配置求运，也可选择不祈禳",
+        description = "获取每日轶闻，可领取时自动领奖；生成轶闻前按配置求运，也可选择不祈禳",
         blessingOptions = listOf(CloudTaskLocalRunner.BLESSING_LUCK, BLESSING_NONE),
     ),
     CloudAutomationTaskSpec(
@@ -76,6 +76,12 @@ internal val CLOUD_AUTOMATION_TASKS = listOf(
         title = "期物典当",
         description = "把当日可典当的期物换成铜钱；祈禳/传承/夺宝要用的消耗品会跳过",
     ),
+)
+
+internal val LOCAL_AUTOMATION_TASKS = CLOUD_AUTOMATION_TASKS + CloudAutomationTaskSpec(
+    taskType = "courtyard_care",
+    title = "庭院养护",
+    description = "到期时自动浇水、喂食，通知记录品种变化",
 )
 
 internal fun ReaMicroSettingsHook.renderCloudAutomationSettingsContent(innerPaddings: Any, composer: Any) {
@@ -435,7 +441,7 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
         val merchantPrincipal = apiServerEdit(activity, colors, "新行商本金（铜）", (task?.merchantPrincipal?.takeIf { it > 0L })?.toString().orEmpty()).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
         }
-        val merchantTransport = apiServerEdit(activity, colors, "新行商车马 transportId", (task?.merchantTransportId?.takeIf { it > 0L })?.toString().orEmpty()).apply {
+        val merchantTransport = apiServerEdit(activity, colors, "车马 ID（填 0 不派车马，留空沿用上趟）", task?.merchantTransportId?.toString().orEmpty()).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         card.addView(account, apiServerRowParams(activity))
@@ -520,7 +526,14 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
                 request.put("merchantAutoComplete", merchantAutoComplete.isChecked)
                 merchantCity.text.toString().trim().takeIf(String::isNotBlank)?.let { request.put("merchantCityCode", it) }
                 merchantPrincipal.text.toString().trim().toLongOrNull()?.takeIf { it > 0L }?.let { request.put("merchantPrincipal", it) }
-                merchantTransport.text.toString().trim().toLongOrNull()?.takeIf { it > 0L }?.let { request.put("merchantTransportId", it) }
+                val text = merchantTransport.text.toString().trim()
+                if (text.isNotEmpty()) {
+                    val transport = text.toLongOrNull()?.takeIf { it >= 0 } ?: run {
+                        status.text = "车马 ID 应为非负整数，留空沿用上趟"
+                        return@setOnClickListener
+                    }
+                    request.put("merchantTransportId", transport)
+                }
             }
             val requestSettings = serverSettings.copy(hostAccountId = currentCredential.accountId)
             saveButton.isEnabled = false

@@ -9,7 +9,7 @@ import org.luckypray.dexkit.DexKitBridge
 
 /** Queries run during installation/rescan; callbacks use already bound members. */
 internal object HostQuerySession {
-    private const val SCHEMA = "feature-queries-4"
+    private const val SCHEMA = "feature-queries-8"
     private val lock = Any()
     private val local = ThreadLocal<Session?>()
     private var active: Session? = null

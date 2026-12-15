@@ -8,4 +8,10 @@ internal object HighlightOwnedRanges {
         ranges: List<T>,
         tag: (T) -> String,
     ): List<T> = ranges.filterNot { isOwned(tag(it)) }
+
+    fun <T> restoreAfterColorTransform(original: List<T>, transformed: List<T>, tag: (T) -> String): List<T>? {
+        val owned = original.filter { isOwned(tag(it)) }
+        if (owned.isEmpty()) return null
+        return keepHostRanges(transformed, tag) + owned
+    }
 }

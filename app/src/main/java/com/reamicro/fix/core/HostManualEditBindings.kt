@@ -90,11 +90,11 @@ internal object HostManualEditBindings {
                 callback("toolbar", 2)
                 val scaffold = s.method("scaffold"); val top = s.method("topBar")
                 check(Modifier.isStatic(scaffold.modifiers) && scaffold.parameterCount == 13 && scaffold.returnType == void)
-                check(Modifier.isStatic(top.modifiers) && top.parameterCount == 11 && top.returnType == void)
-                check(s.number("scaffold.toolbar") == 1 && s.number("topBar.actions") == 7 &&
-                    s.number("topBar.changed") == 9 && s.number("topBar.defaults") == 10)
+                val layout = AppTopBarArguments.forCount(top.parameterCount)
+                check(Modifier.isStatic(top.modifiers) && top.returnType == void)
+                check(s.number("scaffold.toolbar") == 1)
                 check(s.number("scaffold.changed") == 11 && s.number("scaffold.defaults") == 12)
-                check(scaffold.parameterTypes[10] == s.type("composer") && top.parameterTypes[8] == s.type("composer") &&
+                check(scaffold.parameterTypes[10] == s.type("composer") && top.parameterTypes[layout.composer] == s.type("composer") &&
                     top.parameterTypes.takeLast(2) == listOf(int, int))
                 val image = s.method("candidateImage")
                 check(Modifier.isStatic(image.modifiers) && image.returnType == void && image.parameterCount == 7 &&

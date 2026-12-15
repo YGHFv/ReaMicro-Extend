@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="island_control_cancel" type="drawable">@drawable/island_control_cancel_dark</item>
+</resources>

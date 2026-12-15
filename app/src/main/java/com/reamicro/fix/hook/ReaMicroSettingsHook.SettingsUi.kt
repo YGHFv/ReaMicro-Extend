@@ -59,7 +59,6 @@ internal fun ReaMicroSettingsHook.openInjectedRouteViaHostNavigation(
     route: InjectedRoute,
     navGraphScopeOverride: Any? = null,
 ): Boolean {
-
     val candidates = listOfNotNull(navGraphScopeOverride, lastKnownNavGraphScope, currentSettingsNavGraphScope)
         .distinctBy { System.identityHashCode(it) }
     if (candidates.isEmpty()) return false
@@ -246,19 +245,7 @@ internal fun ReaMicroSettingsHook.invokeAppTopBar(
             targetUnit()
         }
     }
-    val args = AppTopBarArguments.plan(
-        parameterTypes = m.parameterTypes,
-        composer = composer,
-        title = title,
-        onBack = backProxy,
-        navIcon = navIcon,
-        windowInsets = windowInsets,
-        actions = actions,
-        function0ClassName = FUNCTION0_CLASS,
-        function3ClassName = FUNCTION3_CLASS,
-        imageVectorClassName = IMAGE_VECTOR_CLASS,
-        windowInsetsClassName = WINDOW_INSETS_CLASS,
-    )
+    val args = AppTopBarArguments.forCount(m.parameterCount).plan(title, composer, backProxy, navIcon, windowInsets, actions)
     m.invoke(null, *args)
 }
 
@@ -322,15 +309,6 @@ internal fun ReaMicroSettingsHook.renderAccountCompletionSettingsContent(innerPa
     }
     renderHostLazyColumn(innerPaddings, content, composer)
 }
-
-internal fun ReaMicroSettingsHook.completionEntryRow(key: String, title: String, enabled: Boolean, route: InjectedRoute): ActionRow =
-    ActionRow(
-        key = key,
-        title = title,
-        subtitle = if (enabled) "\u5df2\u542f\u7528" else "\u672a\u542f\u7528",
-        trailing = "\u8bbe\u7f6e",
-        onClick = { openNestedInjectedRoute(route) },
-    )
 
 internal fun ReaMicroSettingsHook.renderBookshelfCompletionSettingsContent(innerPaddings: Any, composer: Any) {
     val content = functionProxy("BookshelfCompletionList", FUNCTION1_CLASS) { args ->
@@ -1567,10 +1545,6 @@ internal fun ReaMicroSettingsHook.renderHostActionRow(row: ActionRow, composer: 
         colors = transparentListItemColors(composer),
         supporting = supporting,
         trailing = trailing,
-        defaultMask = listItemDefaultMask(
-            hasSupporting = supporting != null,
-            hasTrailing = trailing != null,
-        ),
     )
 }
 
@@ -1629,7 +1603,6 @@ internal fun ReaMicroSettingsHook.renderHostSwitchRow(
         composer = composer,
         colors = transparentListItemColors(composer),
         trailing = trailing,
-        defaultMask = 412,
     )
 }
 
@@ -1750,19 +1723,6 @@ internal fun ReaMicroSettingsHook.addLazyItem(lazyListScope: Any, key: Int, item
     }
     nativeUi.addItem(lazyListScope, itemKey ?: "reamicro-$key", content)
 }
-internal fun ReaMicroSettingsHook.runOnMainThreadOrLog(name: String, block: () -> Unit) {
-    val mainLooper = runCatching { android.os.Looper.getMainLooper() }.getOrNull()
-    @Suppress("DEPRECATION")
-    val current = runCatching { android.os.Looper.myLooper() }.getOrNull()
-    if (mainLooper != null && current == mainLooper) {
-        block()
-        return
-    }
-    HookRuntime.logAlways(
-        "[ReaMicro] $name skipped: not on main thread (main=${mainLooper != null} current=${current != null})",
-    )
-}
-
 internal fun ReaMicroSettingsHook.settingsCardModifier(composer: Any, backgroundOverride: Long? = null): Any {
     updateModuleDialogTheme(composer)
     val ui = requireNotNull(com.reamicro.fix.core.HostUiBindings.current)

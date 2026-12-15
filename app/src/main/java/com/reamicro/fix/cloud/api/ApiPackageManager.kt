@@ -109,9 +109,6 @@ class ApiPackageManager(
         if (expectedSource == null) persist() else OnlineSourceStore.withCurrent(expectedSource, ::persist)
     }
 
-    fun isRegistered(kind: ApiPackageKind, packageId: String): Boolean =
-        installed().any { it.kind == kind && it.packageId == packageId }
-
     fun installed(): List<InstalledApiPackage> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return installedKeys().mapNotNull { key ->

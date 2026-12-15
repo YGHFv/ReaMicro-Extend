@@ -1,8 +1,8 @@
 package com.reamicro.fix.core
 
-/** Completing an update does not acknowledge its result before the user dismisses it. */
+/** Only a new installation or its unacknowledged result creates an automatic announcement. */
 internal object HostScanAnnouncement {
-    fun pending(current: HostScanUpdateStamp, completed: HostScanUpdateStamp?,
+    fun pending(current: HostScanUpdateStamp, updateDetected: Boolean,
         unacknowledged: HostScanUpdateStamp?): Boolean =
-        current != completed || current == unacknowledged
+        updateDetected || current == unacknowledged
 }

@@ -3,6 +3,7 @@ package com.reamicro.fix.hook
 import android.view.KeyEvent
 import android.view.View
 import com.reamicro.fix.core.HostReaderGuardBindings
+import com.reamicro.fix.core.HostSelectionBindings
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
 
@@ -27,8 +28,10 @@ internal fun ReaderHook.hookReaderBackKey() {
             val vm = currentViewModelRef?.get() ?: return
             val state = symbols.method("currentState").invoke(vm) ?: return
             if (!stateClass.isInstance(state)) return
-            val selection = currentSelectionControllerRef?.get() ?: return
-            if (!selectionClass.isInstance(selection)) return
+            val source = currentSelectionSourceRef?.get() ?: return
+            val contract = HostSelectionBindings.current ?: return
+            val selection = contract.activeController(source)
+            if (selection != null && !selectionClass.isInstance(selection)) return
             val release = shouldReleaseReaderBackKey(
                 contractAvailable = true,
                 keyCode = event.keyCode,
@@ -37,7 +40,7 @@ internal fun ReaderHook.hookReaderBackKey() {
                 cancelled = event.isCanceled,
                 readerStatus = readerUiStatusName(statusField.get(state)),
                 sheetHidden = hiddenClass.isInstance(sheetField.get(state)),
-                selectionKnownEmpty = selectionMethod.invoke(selection) == null,
+                selectionKnownEmpty = selection == null || selectionMethod.invoke(selection) == null,
                 editorOrDialogOpen = selectionEditPreparing.get() || selectionEditSaving.get() ||
                     searchPageDialogRef?.get()?.isShowing == true,
             )

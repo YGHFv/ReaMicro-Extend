@@ -1,5 +1,7 @@
 package com.reamicro.fix.hook
 
+import com.reamicro.fix.core.AppTopBarArguments
+
 import com.reamicro.fix.cloud.webdav.hasWebDavLogin
 import com.reamicro.fix.core.HostNativeUi
 import com.reamicro.fix.core.HostStorageBindings
@@ -124,6 +126,7 @@ internal class HostStorageUiBridge(private val drive: WebDavDriveHook) {
     }
     private fun installStorageTitle() {
         val topBar = native.method("topBar")
+        val top = AppTopBarArguments.forCount(topBar.parameterCount)
         hook(topBar, object : HookCallback() {
             override fun before(param: Call) {
                 val title = when {
@@ -131,9 +134,7 @@ internal class HostStorageUiBridge(private val drive: WebDavDriveHook) {
                     (drive.webDavCloudTitleDepth.get() ?: 0) > 0 -> WEBDAV_TITLE
                     else -> return
                 }
-                param.args[0] = title
-                param.args[9] = ((param.args[9] as Int) and 14.inv()) or 6
-                param.args[10] = (param.args[10] as Int) and 1.inv()
+                top.setTitle(param.args, title)
             }
         })
         HookRuntime.deoptimize(topBar)

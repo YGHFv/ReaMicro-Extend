@@ -55,12 +55,13 @@ class HostNativeUi(private val loader: ClassLoader) {
         modifier: Any,
         composer: Any,
         colors: Any,
-        defaultMask: Int,
         supporting: Any? = null,
         trailing: Any? = null,
     ) {
+        // Nullable slots are always explicit. Changing default-mask bits during recomposition
+        // changes which parameters the host remembers and shifts its subsequent state slots.
         ui.call("listItem", headline, modifier, supporting, null, trailing, colors,
-            0f, composer, 196614, defaultMask)
+            0f, composer, 0, 4 or 16 or 128 or 256)
     }
     fun listColors(composer: Any): Any = boundValue("listColors", ui.value("listColorBase"), composer)
     fun settingsArrow(): Any = ui.value("settingsArrow")
@@ -90,7 +91,6 @@ class HostNativeUi(private val loader: ClassLoader) {
     }
     fun weight(scope: Any, base: Any, value: Float = 1f): Any = ui.rowWeight(scope, base, value)
     fun spacer(modifier: Any, composer: Any) { ui.call("box", modifier, composer, 0) }
-    fun emptyBox(modifier: Any, composer: Any) { ui.call("box", modifier, composer, 0) }
     fun addItem(scope: Any, key: Any?, content: Any) { ui.instance("item", scope, key, null, content) }
     fun scaffold(topBar: Any, background: Long, content: Any, composer: Any) {
         ui.call("scaffold", null, topBar, null, null, null, 0, background, 0L, null, content, composer, 805306416, 445)

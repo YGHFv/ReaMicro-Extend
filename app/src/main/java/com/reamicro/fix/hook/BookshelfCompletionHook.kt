@@ -394,14 +394,10 @@ internal class BookshelfCompletionHook(
                 }
             } finally {
                 interruptRegistration?.close()
-                val report = BookshelfUpdateReport(results, total, reason == "startup", errorMessage)
+                val report = BookshelfUpdateReport(results, total, reason == "startup", errorMessage,
+                    paused = control.shouldPause && !control.isCancelled, stopped = control.isCancelled)
                 runCatching {
-                    val message = when {
-                        control.shouldPause && !control.isCancelled -> "已暂停后续更新，${report.summary}，可长按更新继续"
-                        cancellation.isCancelled -> "已取消后续更新，已提交结果保留，${report.summary}"
-                        else -> report.summary
-                    }
-                    notifier?.finish(message, null,
+                    notifier?.finish(report.progressMessage, null,
                         success = completed && errorMessage == null && results.all { it.success })
                 }.onFailure { HookRuntime.logError("ReaMicro shelf progress completion failed", it) }
                 drive.onlineCompletionRunningUpdates.remove(taskKey, cancellation)

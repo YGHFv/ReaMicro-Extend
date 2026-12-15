@@ -484,7 +484,6 @@ internal fun ReaderHook.ensureSearchNavigationBar(activity: Activity) {
             candidate.attach()
             candidate
         } catch (error: Exception) {
-
             HookRuntime.logError("$LOG_PREFIX search navigation bar attach failed", error)
             Toast.makeText(activity, "已定位结果，但搜索导航栏加载失败，请重新打开全文搜索", Toast.LENGTH_LONG).show()
             return
@@ -496,9 +495,6 @@ internal fun ReaderHook.ensureSearchNavigationBar(activity: Activity) {
     ensureSearchOverlayThemeCallbacks(activity)
     bar.render(searchNavigator?.cursorIndex ?: nav.currentIndex, state.results.size, nav.currentIndex >= 0, searchNavigator?.failedIndex != null)
     bar.visible(!readerBottomMenuVisible)
-}
-internal fun ReaderHook.updateSearchNavigationBarPosition() {
-    searchNavigationView?.visible(!readerBottomMenuVisible)
 }
 internal fun ReaderHook.isSearchNavigationCurrent(navigation: SearchNavigationState): Boolean =
     searchNavigationState?.bookKey == navigation.bookKey
@@ -791,36 +787,6 @@ internal fun ReaderHook.logSearchHighlightRenderInput(label: String, before: Int
     )
 }
 
-internal fun ReaderHook.logSearchHighlightResolvePage(status: String, count: Int, mark: Any) {
-    if (!settingsProvider().readerHighlightPerformanceLogEnabled) return
-    val id = transientHighlightMarkId(mark) ?: return
-    if (activeSearchHighlightRenderLogId != id) {
-        activeSearchHighlightRenderLogId = id
-        activeSearchHighlightRenderLogCount = 0
-    }
-    if (activeSearchHighlightRenderLogCount >= 8) return
-    activeSearchHighlightRenderLogCount++
-    HookRuntime.log(
-        "$LOG_PREFIX full-text search highlight ResolvePage $status result=$count " +
-            describeSearchHighlightMark(mark),
-    )
-}
-
-internal fun ReaderHook.logSearchHighlightContentOverlay(status: String, count: Int, mark: Any) {
-    if (!settingsProvider().readerHighlightPerformanceLogEnabled) return
-    val id = transientHighlightMarkId(mark) ?: transientHighlightResolvedMarkId(mark) ?: return
-    if (activeSearchHighlightRenderLogId != id) {
-        activeSearchHighlightRenderLogId = id
-        activeSearchHighlightRenderLogCount = 0
-    }
-    if (activeSearchHighlightRenderLogCount >= 12) return
-    activeSearchHighlightRenderLogCount++
-    HookRuntime.log(
-        "$LOG_PREFIX full-text search highlight ContentOverlay $status count=$count " +
-            describeSearchHighlightMark(mark),
-    )
-}
-
 internal fun ReaderHook.createResolvedSearchHighlightMark(mark: Any): Any? =
     runCatching {
         requireNotNull(com.reamicro.fix.core.HostReaderRecordBindings.current).resolved(mark)
@@ -937,15 +903,6 @@ internal fun ReaderHook.isInjectedTransientHighlightMark(mark: Any): Boolean {
 
 internal fun ReaderHook.searchResultHighlightMarkId(mark: Any): Long? {
     val id = (readerMarkValue(mark, "id") as? Number)?.toLong() ?: return null
-    return if (SearchHighlightPlanner.isHighlightId(id, SEARCH_HIGHLIGHT_MARK_ID_BASE, SEARCH_HIGHLIGHT_MARK_ID_RANGE)) {
-        id
-    } else {
-        null
-    }
-}
-
-internal fun ReaderHook.searchResultHighlightResolvedMarkId(mark: Any): Long? {
-    val id = (readerMarkValue(mark, "id", "resolved") as? Number)?.toLong() ?: return null
     return if (SearchHighlightPlanner.isHighlightId(id, SEARCH_HIGHLIGHT_MARK_ID_BASE, SEARCH_HIGHLIGHT_MARK_ID_RANGE)) {
         id
     } else {

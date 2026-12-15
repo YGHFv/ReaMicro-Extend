@@ -159,9 +159,9 @@ internal object HostEpubSourceQueries {
         put("field:document.directory", nativeDocument.fields.single { !Modifier.isStatic(it.modifiers) &&
             Modifier.isFinal(it.modifiers) && it.typeName == "java.lang.String" }.descriptor)
         val fullScreen = known("document.fullScreen", "org.epub.html.HtmlDocument", "isFullScreen")
-        if (parseBody.paramCount == 6) {
+        if (parseBody.paramCount >= 6) {
             // 新版将全屏图片细分为普通、整页和左右跨页；源投影必须沿用原文档的模式。
-            val mode = parseBody.paramTypes.last()
+            val mode = parseBody.paramTypes[5]
             check(mode.modifiers and 0x4000 != 0)
             put("class:imageMode", mode.descriptor)
             val converter = fullScreen.invokes.filter { Modifier.isStatic(it.modifiers) &&
@@ -171,6 +171,19 @@ internal object HostEpubSourceQueries {
                 .mapNotNull { it.arguments.singleOrNull() as? HostDexCalls.Field }.distinct().single()
             check(nativeDocument.fields.any { it.descriptor == source.descriptor && it.typeName == "java.lang.String" })
             put("field:document.imageModeSource", source.descriptor)
+        }
+        if (parseBody.paramCount == 7) {
+            val converter = parseBody.paramTypes[6]
+            val argument = parseBody.callers.filter { it.declaredClassName == nativeDocument.name }
+                .flatMap { flow.calls(it.descriptor) }.filter { it.descriptor == parseBody.descriptor }
+                .map { (it.arguments[6] as HostDexCalls.Field).descriptor }.distinct().single()
+            check(nativeDocument.fields.any { it.descriptor == argument && it.typeName == converter.name && !Modifier.isStatic(it.modifiers) })
+            put("class:textConverter", converter.descriptor)
+            put("field:document.textConverter", argument)
+            method("textConverter.convert", parseBody.invokes.filter {
+                it.declaredClassName == converter.name && !Modifier.isStatic(it.modifiers) &&
+                    it.paramTypeNames == listOf("java.lang.String") && it.returnTypeName == "java.lang.String"
+            }.one("body text conversion"))
         }
         val build = method("builder.build", builder.methods.filter { !Modifier.isStatic(it.modifiers) && it.paramCount == 0 &&
             it.returnTypeName == cfi.name }.one("builder result"))

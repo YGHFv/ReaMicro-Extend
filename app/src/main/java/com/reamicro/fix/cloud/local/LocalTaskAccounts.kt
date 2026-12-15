@@ -5,9 +5,15 @@ import java.util.Base64
 import java.io.InputStream
 import java.io.ByteArrayOutputStream
 
-internal data class LocalTaskAccount(val id: String, val nickname: String = "", val remark: String = "") {
+internal data class LocalTaskAccount(
+    val id: String,
+    val nickname: String = "",
+    val remark: String = "",
+    val generation: String = "",
+) {
     val name: String get() = remark.trim().ifBlank { nickname.trim() }.ifBlank { id }
     val label: String get() = if (name == id) id else "$name · $id"
+    fun needsNicknameRefresh(attemptedGeneration: String?): Boolean = remark.isBlank() && generation != attemptedGeneration
 }
 
 /** Credentials are never included in generated toString(), logs or task history. */
@@ -18,7 +24,7 @@ internal class LocalTaskAccountCredential(val account: LocalTaskAccount, val tok
 internal object LocalTaskCredentials {
     const val MAX_BYTES = 1024 * 1024
     const val MAX_ACCOUNTS = 50
-    val taskTypes = listOf("yeshe_checkin", "yeshe_draw_card", "cloud_auto_read", "traveling_merchant", "pawn")
+    val taskTypes = listOf("yeshe_checkin", "yeshe_draw_card", "cloud_auto_read", "traveling_merchant", "pawn", CourtyardCare.TASK_TYPE)
     private const val PREFIX = "REAMICRO_ACCOUNT_1:"
 
     fun read(input: InputStream): String {
@@ -80,20 +86,24 @@ internal object LocalTaskCredentials {
 }
 
 internal fun localTaskAccount(accountId: String, root: JSONObject): LocalTaskAccount =
-    LocalTaskAccount(accountId, localTaskNickname(root), root.optString("remark"))
+    LocalTaskAccount(accountId, localTaskNickname(root, accountId), root.optString("remark"), root.optString("accountGeneration"))
 
 internal fun normalizeLocalTaskNickname(value: Any?): String =
     (value as? String).orEmpty().filterNot(Char::isISOControl).trim().take(80)
 
+internal fun profileNickname(profile: JSONObject): String =
+    normalizeLocalTaskNickname(profile.opt("nickName")).ifBlank { normalizeLocalTaskNickname(profile.opt("nickname")) }
+
 /** Portable credentials carry the host profile in userData; older exports may omit the display copy. */
-internal fun localTaskNickname(json: JSONObject): String {
+internal fun localTaskNickname(json: JSONObject, accountId: String = json.optString("accountId")): String {
     val nickname = normalizeLocalTaskNickname(json.opt("nickname"))
         .ifBlank { normalizeLocalTaskNickname(json.opt("nickName")) }
     if (nickname.isNotBlank()) return nickname
-    val profile = json.optJSONObject("userData")
-        ?: (json.opt("userData") as? String)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        ?: return ""
-    if (json.has("accountId") && profile.has("id") && json.optString("accountId") != profile.optString("id")) return ""
-    return normalizeLocalTaskNickname(profile.opt("nickName"))
-        .ifBlank { normalizeLocalTaskNickname(profile.opt("nickname")) }
+    val profile = when (val userData = json.opt("userData")) {
+        is JSONObject -> userData
+        is String -> runCatching { JSONObject(userData) }.getOrNull() ?: return ""
+        else -> return ""
+    }
+    if (accountId.isNotBlank() && profile.has("id") && accountId != profile.optString("id")) return ""
+    return profileNickname(profile)
 }

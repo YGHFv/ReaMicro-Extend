@@ -19,6 +19,7 @@ import com.reamicro.fix.cloud.local.mergeLocalTaskSnapshot
 import com.reamicro.fix.cloud.local.mergeRestoredLocalTaskRecords
 import com.reamicro.fix.cloud.local.nextLocalTaskAt
 import com.reamicro.fix.cloud.local.normalizeModuleMerchantConfig
+import com.reamicro.fix.cloud.local.recoveredAutoReadSchedule
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -32,6 +33,7 @@ import java.nio.file.attribute.FileTime
 
 internal class RootTaskRepository(
     private val directory: File,
+    private val clock: () -> Long = System::currentTimeMillis,
     private val moduleEnabled: () -> Boolean = { true },
 ) : LocalTaskRepository {
     private val stateFile = File(directory, "state.json")
@@ -157,7 +159,7 @@ internal class RootTaskRepository(
                     val targetTasks = target.optJSONObject("tasks") ?: JSONObject().also { target.put("tasks", it) }
                     sourceTasks.keys().forEach { taskType ->
                         val config = sourceTasks.optJSONObject(taskType) ?: return@forEach
-                        targetTasks.put(taskType, LocalTaskStore.mergeMirroredTask(taskType, targetTasks.optJSONObject(taskType), config, System.currentTimeMillis()))
+                        targetTasks.put(taskType, LocalTaskStore.mergeMirroredTask(taskType, targetTasks.optJSONObject(taskType), config, clock()))
                     }
                     // Empty credentials revoke a previously synchronized token for this account.
                     if (source.has("token")) target.put("token", source.optString("token"))
@@ -257,16 +259,24 @@ internal class RootTaskRepository(
         }
     }
 
-    private fun nextTaskAt(root: JSONObject): Long {
+    private fun nextTaskAt(root: JSONObject, persistRecovery: Boolean = false): Long {
         if (!root.optBoolean("enabled")) return 0L
         if (root.has("kick") || (root.optJSONArray("requests")?.length() ?: 0) > 0) return 1L
-        val now = System.currentTimeMillis()
+        val now = clock()
         return accounts(root).keys().asSequence().flatMap { accountId ->
             val tasks = account(root, accountId)?.optJSONObject("tasks") ?: JSONObject()
             val checkin = tasks.optJSONObject("yeshe_checkin") ?: JSONObject()
             tasks.keys().asSequence().mapNotNull { taskType ->
-                val task = tasks.optJSONObject(taskType) ?: return@mapNotNull null
-                nextLocalTaskAt(localTaskFromJson(taskType, task), task, checkin, now)
+                val state = tasks.optJSONObject(taskType) ?: return@mapNotNull null
+                val task = localTaskFromJson(taskType, state)
+                if (persistRecovery) {
+                    // Save the corrected deadline before arming the helper. Recomputing it at wake-up can skip today.
+                    recoveredAutoReadSchedule(task, state, now)?.let { recovery ->
+                        LocalTaskRuntimeMerge.patch(state, recovery, now)
+                        return@mapNotNull recovery.getLong(LocalTaskStore.KEY_NEXT_RUN_AT).coerceAtLeast(1L)
+                    }
+                }
+                nextLocalTaskAt(task, state, checkin, now)
             }
         }.minOrNull() ?: 0L
     }
@@ -305,11 +315,12 @@ internal class RootTaskRepository(
                     if (write) {
                         Files.deleteIfExists(File(directory, ".state.json.tmp").toPath())
                         Files.deleteIfExists(File(directory, ".next-run-at.tmp").toPath())
-                        updated = root.toString()
-                        if (updated != original) atomicWrite("state.json", updated)
                         // The helper arms whole wall-clock seconds. Rounding down can launch
                         // the runner before LocalTaskEngine considers the task due.
-                        val next = nextTaskAt(root).let { if (it <= 0L) 0L else 1L + (it - 1L) / 1000L }.toString()
+                        val deadline = nextTaskAt(root, persistRecovery = true)
+                        val next = (if (deadline <= 0L) 0L else 1L + (deadline - 1L) / 1000L).toString()
+                        updated = root.toString()
+                        if (updated != original) atomicWrite("state.json", updated)
                         val schedule = File(directory, "next-run-at")
                         if (!schedule.isFile || schedule.readText(Charsets.UTF_8) != next) atomicWrite("next-run-at", next)
                     }

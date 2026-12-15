@@ -14,12 +14,6 @@ internal const val KOTLIN_FUNCTION3_CLASS = HostClasses.Kotlin.FUNCTION3
 internal const val READER_RULE_SHEET_HEIGHT_DP = 355
 internal const val READER_HIGHLIGHT_CONTEXT_REFRESH_DELAY_MS = 250L
 @Volatile internal var latestThemeColors: ThemeColors? = null
-internal val READER_TYPE_SETTING_TITLE_TEXTS = setOf("\u5b57\u53f7", "\u95f4\u8ddd", "\u5b57\u4f53")
-internal val ARRANGEMENT_SPACED_BY_METHOD_CANDIDATES = listOf(
-    "spacedBy-0680j_4",
-    "m837spacedBy0680j_4",
-    "m874spacedBy0680j_4",
-)
 internal const val MAX_SEARCH_RESULTS = 2000
 internal const val MAX_MATCHES_PER_FILE = 200
 internal const val SEARCH_SNIPPET_RADIUS = 32
@@ -49,12 +43,3 @@ internal const val SEARCH_HIGHLIGHT_MARK_ID_BASE = -9_223_372_036_854_000_000L
 internal const val SEARCH_HIGHLIGHT_MARK_ID_RANGE = 100_000L
 internal const val SELECTION_HIGHLIGHT_MARK_ID_BASE = -9_223_372_036_853_800_000L
 internal const val SELECTION_HIGHLIGHT_MARK_ID_RANGE = 100_000L
-internal val BLOCK_SEARCH_TAGS = setOf(
-    "p", "div", "section", "article", "li", "blockquote", "pre",
-    "h1", "h2", "h3", "h4", "h5", "h6",
-)
-internal val SKIPPED_SEARCH_TAGS = setOf("head", "script", "style", "title", "svg", "math")
-internal val SEARCH_VOID_TAGS = setOf(
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
-)
-internal val COVER_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")

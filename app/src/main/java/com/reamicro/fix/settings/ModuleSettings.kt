@@ -22,7 +22,6 @@ object ModuleSettings {
     const val KEY_READER_DIALOGUE_HIGHLIGHT_ENABLED = "reader_dialogue_highlight_enabled"
     const val KEY_READER_SELECTION_HIGHLIGHT_ENABLED = "reader_selection_highlight_enabled"
     const val KEY_READER_HIGHLIGHT_PERFORMANCE_LOG_ENABLED = "reader_highlight_performance_log_enabled"
-    const val KEY_HOST_CRASH_UPLOAD_ENABLED = "host_crash_upload_enabled"
     const val KEY_CONCISE_LOG_ENABLED = "concise_log_enabled"
     const val KEY_INLINE_SEARCH_ICON_ENABLED = "inline_search_icon_enabled"
     const val KEY_SHELF_HIDE_SYNC = "shelf_hide_sync"
@@ -34,9 +33,7 @@ object ModuleSettings {
     const val KEY_SHELF_SKIP_COMPLETED = "shelf_skip_completed"
     const val KEY_HOME_DEFAULT_PAGE_ENABLED = "home_default_page_enabled"
     const val KEY_ONLINE_DISCOVER_ENABLED = "online_discover_enabled"
-    const val KEY_BOOK_IMAGE_SELECTION_ENABLED = "book_image_selection_enabled"
     const val KEY_BOOK_LOCAL_EXPORT_ENABLED = "book_local_export_enabled"
-    const val KEY_BOOK_BACKUP_SCROLL_ENABLED = "book_backup_scroll_enabled"
     const val KEY_ACCOUNT_PREFERENCE_RESTORE_ENABLED = "account_preference_restore_enabled"
     const val KEY_ACCOUNT_SWITCH_ENTRY_ENABLED = "account_switch_entry_enabled"
     const val KEY_FONT_ENABLED = "font_enabled"
@@ -438,14 +435,14 @@ data class ReaderHighlightSettingsSnapshot(
 
     fun defaultDarkStyle(): ReaderHighlightStyle = styleById(defaultDarkStyleId)
 
-    fun globalRulesEnabledForBook(bookKey: String): Set<String>? =
+    fun globalRulesEnabledForBook(bookKey: String, bookTitle: String = ReaderHighlightBookContext.bookTitle): Set<String>? =
         bookGlobalRules[bookKey]
             ?: bookGlobalRules.entries.firstOrNull { (storedBookKey, _) ->
                 readerHighlightBookIdentityMatches(
                     storedBookKey = storedBookKey,
                     storedBookTitle = "",
                     currentBookKey = bookKey,
-                    currentBookTitle = ReaderHighlightBookContext.bookTitle,
+                    currentBookTitle = bookTitle,
                 )
             }?.value
 
@@ -458,8 +455,8 @@ data class ReaderHighlightSettingsSnapshot(
     fun enabledGlobalRuleIds(): Set<String> =
         globalRules().filter { it.enabled }.map { it.id }.toSet()
 
-    fun effectiveGlobalRuleIdsForBook(bookKey: String): Set<String> =
-        globalRulesEnabledForBook(bookKey) ?: enabledGlobalRuleIds()
+    fun effectiveGlobalRuleIdsForBook(bookKey: String, bookTitle: String = ReaderHighlightBookContext.bookTitle): Set<String> =
+        globalRulesEnabledForBook(bookKey, bookTitle) ?: enabledGlobalRuleIds()
 
     fun bookRules(bookKey: String): List<ReaderHighlightRule> =
         rules.filter { it.bookKey == bookKey }
@@ -573,7 +570,6 @@ data class ReaderHighlightRule(
 
     val allowCrossParagraph: Boolean = false,
 ) {
-
     val needsPattern: Boolean
         get() = type in READER_HIGHLIGHT_PATTERN_TYPES
 

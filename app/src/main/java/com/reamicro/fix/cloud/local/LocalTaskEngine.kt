@@ -12,7 +12,7 @@ internal class LocalTaskEngine(
     private val execute: ((String, JSONObject, JSONObject, JSONObject) -> CloudTaskLocalRunner.Outcome)? = null,
     private val onCompleted: (String, LocalTask, CloudTaskLocalRunner.Outcome) -> Unit = { _, _, _ -> },
     private val beforeExecute: (String, LocalTask) -> Unit = { _, _ -> },
-    private val onExecuting: (String, LocalTask) -> Unit = { _, _ -> },
+    private val onExecuting: (String, LocalTask, MerchantTransport) -> Unit = { _, _, _ -> },
     private val onFinished: (String, LocalTask) -> Unit = { _, _ -> },
 ) {
     fun runDue(
@@ -25,7 +25,7 @@ internal class LocalTaskEngine(
         if (Thread.currentThread().isInterrupted) return results
         if (requested != null && expectedAccountGeneration != null &&
             store.accountGeneration(requested.accountId) != expectedAccountGeneration) return results
-        recoverTasks()
+        recoverTasks(hostBatch)
         while (results.size < maxTasks && !Thread.currentThread().isInterrupted && store.executionEnabled()) {
             triggerRewardDraws()
             val now = clock()
@@ -47,12 +47,15 @@ internal class LocalTaskEngine(
             if (store.accountGeneration(key.accountId) != accountGeneration ||
                 (requested != null && expectedAccountGeneration != null && accountGeneration != expectedAccountGeneration)
             ) continue
-            val credentialResult = runCatching { store.token(key.accountId) }
-            val token = credentialResult.getOrDefault("")
             val stateInput = store.runtimeState(key.accountId, task.taskType)
-            val timeLock = if (task.taskType == AutoReadTimeLock.TASK_TYPE) {
-                AutoReadTimeLock.deferredOutcome(task.durationMinutes, stateInput, now)
-            } else null
+            val timeLock = when {
+                task.taskType == CourtyardCare.TASK_TYPE -> CourtyardCare.deferredOutcome(stateInput, now)
+                task.taskType == AutoReadTimeLock.TASK_TYPE && !task.randomReadDuration ->
+                    AutoReadTimeLock.deferredOutcome(task.durationMinutes, stateInput, now)
+                else -> null
+            }
+            val credentialResult = if (timeLock == null) runCatching { store.token(key.accountId) } else Result.success("")
+            val token = credentialResult.getOrDefault("")
             var stopAfterTask = false
             try {
                 var outcome = timeLock ?: if (token.isBlank()) {
@@ -81,15 +84,25 @@ internal class LocalTaskEngine(
                                 if (!store.executionEnabled() || Thread.currentThread().isInterrupted) {
                                     throw InterruptedException("任务已停止，保留进度等待下次执行")
                                 }
-                                runCatching { onExecuting(key.accountId, task) }
+                                fun running(transport: MerchantTransport) {
+                                    runCatching { onExecuting(key.accountId, task, transport) }
+                                }
+                                if (task.taskType != "traveling_merchant" || execute != null) running(MerchantTransport.NONE)
                                 val credential = JSONObject().put("baseUrl", CloudTaskLocalRunner.REAMICRO_BASE_URL).put("token", token)
                                 val request = localTaskRequest(task).apply {
+                                    if (task.taskType == "traveling_merchant" && task.blessingType.isNotBlank()) {
+                                        val lore = store.runtimeState(key.accountId, "yeshe_checkin")
+                                        val loreId = lore.opt("claimLoreId")?.toString()?.toLongOrNull() ?: 0L
+                                        if (loreId > 0L) {
+                                            put("merchantLoreDate", lore.optString("lastCheckinDate"))
+                                        }
+                                    }
                                     if (hostBatch && task.taskType == AutoReadTimeLock.TASK_TYPE) {
                                         put("hostReadOncePerDay", task.hostReadOncePerDay)
                                     }
                                 }
                                 if (execute != null) execute.invoke(task.taskType, stateInput, request, credential)
-                                else CloudTaskLocalRunner.runTask(task.taskType, stateInput, request, credential, clock = clock) { progress ->
+                                else CloudTaskLocalRunner.runTask(task.taskType, stateInput, request, credential, clock = clock, merchantRunning = ::running) { progress ->
                                     active.check()
                                     store.recordState(key.accountId, task.taskType, JSONObject(progress.toString())
                                         .put(LocalTaskRuntimeMerge.CONFIG_CONTEXT, task.configUpdatedAt)
@@ -128,16 +141,23 @@ internal class LocalTaskEngine(
                 val override = state.optLong("nextRunAtOverride")
                 state.remove("nextRunAtOverride")
                 val candidate = if (task.taskType == AutoReadTimeLock.TASK_TYPE && override <= 0L && outcome.result == "success") {
-                    AutoReadTimeLock.nextDailyAt(task.timeOfDay, task.durationMinutes, finished)
+                    AutoReadDuration.nextDailyAt(task, finished)
                 } else if (task.taskType == "yeshe_draw_card" && !task.drawAtCustomTime && outcome.result == "success") {
                     0L
                 } else nextLocalRunAt(task.taskType, task.timeOfDay, outcome.result, override, finished)
-                state.put("nextRunAt", AutoReadTimeLock.clampNextAt(task, state, candidate, finished))
+                val next = if (task.taskType == CourtyardCare.TASK_TYPE) {
+                    val scheduled = if (timeLock != null && !hostBatch) maxOf(candidate, task.nextRunAt) else candidate
+                    CourtyardCare.clampNextAt(scheduled, finished)
+                } else AutoReadTimeLock.clampNextAt(task, state, candidate, finished)
+                state.put("nextRunAt", next)
                     .put("lastMessage", outcome.message).put("lastRunAt", finished)
                     .put(LocalTaskRuntimeMerge.DRAW_CONTEXT, LocalTaskRuntimeMerge.drawScheduleContext(task))
                     .put(LocalTaskRuntimeMerge.ACCOUNT_CONTEXT, accountGeneration)
                 if (task.taskType == "yeshe_draw_card") state.put("drawPending", outcome.result != "success")
                     .put("drawScheduleVersion", LocalTaskRuntimeMerge.DRAW_SCHEDULE_VERSION)
+                if (!hostBatch && task.taskType == CourtyardCare.TASK_TYPE) {
+                    state.put(CourtyardCare.SCHEDULE_VERSION_KEY, CourtyardCare.SCHEDULE_VERSION)
+                }
                 val record = LocalTaskRecord(finished, task.taskType, outcome.result, outcome.message, outcome.detail.toString())
                 store.recordExecution(key.accountId, task, state, record, outcome.notify)
                 results += record
@@ -155,21 +175,44 @@ internal class LocalTaskEngine(
         return results
     }
 
-    private fun recoverTasks() {
+    private fun recoverTasks(hostBatch: Boolean) {
         for (accountId in store.accountIds()) {
             val generation = store.accountGeneration(accountId)
             for (task in store.list(accountId).filter { it.enabled }) {
                 val runtime = store.runtimeState(accountId, task.taskType)
-                val state = if (task.taskType == "yeshe_draw_card" && !runtime.optBoolean("drawPending") &&
+                val state = if (!hostBatch && LocalTaskRuntimeMerge.needsDrawTriggerInitialization(task, runtime)) {
+                    val checkin = store.runtimeState(accountId, "yeshe_checkin")
+                    val pending = runtime.optBoolean("drawPending")
+                    // Enabling or changing the trigger waits for a new reward, without replaying an old one.
+                    JSONObject().put(LocalTaskRuntimeMerge.DRAW_TRIGGER_CONTEXT, LocalTaskRuntimeMerge.drawScheduleContext(task))
+                        .put("drawScheduleVersion", LocalTaskRuntimeMerge.DRAW_SCHEDULE_VERSION)
+                        .put("drawPending", pending)
+                        .put("drawRewardLoreId", checkin.optLong("claimLoreId")
+                            .takeIf { !pending && checkin.optString("claimCompletedDate") == AutoReadTimeLock.recordDate(clock()) &&
+                                checkin.optLong("claimCompletedAt") <= task.scheduleUpdatedAt }
+                            ?: runtime.optLong("drawRewardLoreId"))
+                        .put("nextRunAt", if (pending) task.nextRunAt.takeIf { it > 0L } ?: (clock() + 60_000L)
+                        else if (task.drawAtCustomTime) {
+                            task.nextRunAt.takeIf { it > 0L } ?: nextDailyRunAt(task.timeOfDay, clock())
+                        } else 0L)
+                } else if (task.taskType == "yeshe_draw_card" && !runtime.optBoolean("drawPending") &&
                     (runtime.optInt("drawScheduleVersion") < LocalTaskRuntimeMerge.DRAW_SCHEDULE_VERSION ||
                         (if (task.drawAtCustomTime) task.nextRunAt <= 0L else task.nextRunAt != 0L))) {
                     JSONObject().put("drawScheduleVersion", LocalTaskRuntimeMerge.DRAW_SCHEDULE_VERSION)
                         .put("nextRunAt", if (task.drawAtCustomTime) {
                             task.nextRunAt.takeIf { it > 0L } ?: nextDailyRunAt(task.timeOfDay, clock())
                         } else 0L)
-                } else recoveredAutomationState(task.taskType, runtime, clock()) ?: continue
+                } else if (!hostBatch) {
+                    recoveredAutoReadSchedule(task, runtime, clock())
+                        ?: recoveredCourtyardSchedule(task, runtime, clock())
+                        ?: recoveredAutomationState(task.taskType, runtime, clock())
+                        ?: continue
+                } else {
+                    recoveredAutomationState(task.taskType, runtime, clock()) ?: continue
+                }
                 store.recordState(accountId, task.taskType, state
                     .put(LocalTaskRuntimeMerge.CONFIG_CONTEXT, task.configUpdatedAt)
+                    .put(LocalTaskRuntimeMerge.DRAW_CONTEXT, LocalTaskRuntimeMerge.drawScheduleContext(task))
                     .put(LocalTaskRuntimeMerge.ACCOUNT_CONTEXT, generation))
             }
         }
@@ -195,6 +238,9 @@ internal fun localTaskRequest(task: LocalTask): JSONObject = JSONObject().apply 
     when (task.taskType) {
         "cloud_auto_read" -> {
             put("durationMinutes", task.durationMinutes)
+            put(AutoReadDuration.RANDOM, task.randomReadDuration)
+            put(AutoReadDuration.MIN, task.minReadDurationMinutes)
+            put(AutoReadDuration.MAX, task.maxReadDurationMinutes)
             if (task.books.isNotEmpty()) {
                 put("books", JSONArray(task.books.map { JSONObject().put("bookId", it.bookId).put("name", it.name) }))
                 put("bookLimit", task.books.size)
@@ -202,6 +248,10 @@ internal fun localTaskRequest(task: LocalTask): JSONObject = JSONObject().apply 
         }
         "yeshe_draw_card" -> put("dailyLimit", task.dailyDrawLimit)
         "pawn" -> put("forbiddenPawnPropIds", JSONArray(task.forbiddenPawnPropIds.sorted()))
+        CourtyardCare.TASK_TYPE -> {
+            put(LocalTaskStore.KEY_COURTYARD_WATERING, task.courtyardWateringEnabled)
+            put(LocalTaskStore.KEY_COURTYARD_FEEDING, task.courtyardFeedingEnabled)
+        }
         "traveling_merchant" -> {
             put("merchantAutoComplete", task.merchantAutoComplete)
             if (task.merchantCityCode.isNotBlank()) put("merchantCityCode", task.merchantCityCode)

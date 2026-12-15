@@ -17,7 +17,6 @@ data class AiApiConfig(
     val enabled: Boolean = true,
     val name: String = "",
 ) {
-
     val displayName: String
         get() = name.ifBlank { model.ifBlank { baseUrl } }
 }
@@ -269,9 +268,6 @@ object AiApiStore {
         }
     }
 
-    fun enabled(context: Context?): AiApiConfig? =
-        list(context).firstOrNull { it.enabled }
-
     fun dictionaryApi(context: Context?): AiApiConfig? {
         context ?: return null
         val configs = list(context)
@@ -497,15 +493,6 @@ object AiApiStore {
         }
     }
 
-    fun dictionary(config: AiApiConfig, text: String): AiApiTestResult {
-        return dictionary(config, text, BUILTIN_DICTIONARY_PRESETS.first(), disableThinking = true)
-    }
-
-    fun dictionary(context: Context?, config: AiApiConfig, text: String): AiApiTestResult {
-        val settings = dictionarySettings(context)
-        return dictionary(config, text, dictionaryPreset(context, settings.presetId), settings.disableThinking)
-    }
-
     fun dictionary(context: Context?, config: AiApiConfig, text: String, preset: AiDictionaryPreset): AiApiTestResult {
         val settings = dictionarySettings(context)
         return dictionary(config, text, preset, settings.disableThinking)
@@ -593,12 +580,6 @@ object AiApiStore {
             text.contains("unknown") ||
             text.contains("unrecognized") ||
             text.contains("invalid")
-    }
-
-    fun maskedKey(apiKey: String): String {
-        val value = apiKey.trim()
-        if (value.length <= 10) return "*".repeat(value.length.coerceAtLeast(4))
-        return value.take(4) + "..." + value.takeLast(4)
     }
 
     private fun parse(json: JSONObject): AiApiConfig =

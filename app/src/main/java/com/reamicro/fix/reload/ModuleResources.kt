@@ -175,6 +175,11 @@ object ModuleResources {
         }
         if (retired) action()
     }
+
+    internal fun removeCleanup(action: () -> Unit) {
+        synchronized(cleanups) { cleanups.remove(action) }
+    }
+
     fun blockWhile(reason: () -> String?) = synchronized(gate) {
         if (!accepting) throw RejectedExecutionException("Module generation is retiring")
         synchronized(blockers) { blockers += reason }

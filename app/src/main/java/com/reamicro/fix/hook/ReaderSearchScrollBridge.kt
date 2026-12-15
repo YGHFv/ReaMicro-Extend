@@ -252,8 +252,14 @@ internal class ReaderSearchScrollBridge(private val reader: ReaderHook) {
         } == true } ?: return null
         val controller = capture.controller.get() ?: return null
         val viewport = capture.viewport.get() ?: return null
-        val endpoint = c.method("scroll.resolve").invoke(controller, target.start) ?: return null
-        val nodes = c.required("selection.nodes", controller) as Map<*, *>
+        val local = "field:scroll.nodes" in c.values
+        val nodes = c.required(if (local) "scroll.nodes" else "selection.nodes", controller) as Map<*, *>
+        val resolve = c.method("scroll.resolve")
+        val endpoint = if (local) {
+            resolve.invoke(null, target.start, c.required("scroll.nodeValues", nodes))
+        } else {
+            resolve.invoke(controller, target.start)
+        } ?: return null
         val node = nodes[c.required("endpoint.nodeId", endpoint)] ?: return null
         if (!c.type("selectable").isInstance(node)) return null
         val text = requireNotNull(HostHighlightTextBindings.current)

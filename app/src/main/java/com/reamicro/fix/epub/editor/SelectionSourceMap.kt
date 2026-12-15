@@ -155,8 +155,8 @@ internal class SelectionSourceMap @JvmOverloads constructor(
             }
         }
     }
-    fun plan(start: SelectionCfiPoint, end: SelectionCfiPoint, quote: String): SelectionSourcePlan {
-        require(quote.isNotBlank()) { "没有可编辑的选区文本" }
+    fun plan(start: SelectionCfiPoint, end: SelectionCfiPoint, quote: String? = null): SelectionSourcePlan {
+        require(quote?.isBlank() != true) { "没有可编辑的选区文本" }
         require(start.spine == end.spine && start.itemRef == end.itemRef && start.bodyIndex == end.bodyIndex) { "暂不支持跨章节修改，请分章节选择" }
         fun position(point: SelectionCfiPoint): Int {
             require(point.bodyIndex == bodyIndex && point.offsetIndex == 1 && point.steps.isNotEmpty() && point.steps.all { it > 0 && it < Int.MAX_VALUE }) {
@@ -172,8 +172,9 @@ internal class SelectionSourceMap @JvmOverloads constructor(
         val b = position(end)
         require(a < b && b <= text.length) { "选区起止位置无效" }
         fun visible(value: String) = value.filter { it != '\ufffc' && it != '\ufffd' }.replace("\r\n", "\n")
-        val expected = visible(quote)
         val projected = visible(text.substring(a, b))
+        require(projected.isNotBlank()) { "没有可编辑的选区文本" }
+        val expected = visible(quote ?: projected)
         val withoutStructuralBreaks = visible(buildString {
             for (i in a until b) if (i !in structuralBreaks) append(text[i])
         })
@@ -221,7 +222,7 @@ internal class SelectionSourceMap @JvmOverloads constructor(
         }
         require(visibleIndex == projected.length) { "选区换行映射不一致，未写入" }
         val projection = SelectionSourceText(projected, selectedStarts, selectedEnds)
-        return SelectionSourcePlan(source, ranges, quote, start, end, editorText = projected,
+        return SelectionSourcePlan(source, ranges, quote ?: projected, start, end, editorText = projected,
             projection = projection, blockBreaks = selectedBreaks, projectedFrom = a, projectedUntil = b,
             blockOrigins = blockOrigins.filterKeys { it in a until b }.mapKeys { it.key - a },
             renderedStreams = strictReadingRuns)
@@ -232,6 +233,7 @@ internal fun mapSelectionTextNode(
     raw: String,
     sourceStart: Int,
     expected: String,
+    convertText: (String) -> String? = { it },
     decodeEntity: (String) -> String,
 ): SelectionSourceText {
     val chars = StringBuilder()
@@ -284,7 +286,8 @@ internal fun mapSelectionTextNode(
             starts.subList(from, to).toIntArray(), ends.subList(from, to).toIntArray())
     }
     val first = normalized(true)
-    val mapped = if (first.text == expected) first else normalized(false).takeIf { it.text == expected }
+    val mapped = if (convertText(first.text) == expected) first else normalized(false).takeIf { convertText(it.text) == expected }
     require(mapped != null) { "文本节点的实体/空白映射与宿主不一致" }
-    return mapped
+    require(mapped.text.length == expected.length) { "文字转换改变了字符位置，无法映射原文" }
+    return mapped.copy(text = expected)
 }

@@ -50,8 +50,6 @@ internal class ManualAssociationCoverStore(cache: File) {
         }
     }
 
-    @Synchronized fun contains(key: String): Boolean = entries[key]?.file?.isFile == true
-
     @Synchronized fun discard(key: String) {
         entries[key]?.let { it.retained = false; collect(key, it) }
     }

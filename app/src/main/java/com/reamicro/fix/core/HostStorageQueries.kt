@@ -567,6 +567,12 @@ internal object HostStorageQueries {
                 } == true }.one("import sheet intent dispatcher"))
             out.type("intent", requireNotNull(dispatch.paramTypes.single()))
         }
+        private fun isLogoutConfirmationDialog(target: MethodData, function1: String, composer: String): Boolean {
+            val p = target.paramTypeNames
+            return Modifier.isStatic(target.modifiers) && target.returnTypeName == "void" && p.size == 10 &&
+                p[0] == "java.lang.Object" && p[2] == function1 && p[4] == "java.lang.String" &&
+                p[5] == function1 && p[7] == composer && p.takeLast(2) == listOf("int", "int")
+        }
         private fun account(out: Output) {
             out.type("flow", flow)
             val sheet = method(base.getValue("method:$SHEET#BookLibrarySheet"))
@@ -575,13 +581,7 @@ internal object HostStorageQueries {
             val function0 = out.type("function0", known("kotlin.jvm.functions.Function0"))
             val function1 = out.type("function1", known("kotlin.jvm.functions.Function1"))
             out.type("dir", known(DIR))
-            val logoutDialog = ACCOUNT_SCREENS.values.mapNotNull { base["method:$it#LogOut"] }
-                .flatMap { method(it).invokes }.filter { target ->
-                val p = target.paramTypeNames
-                Modifier.isStatic(target.modifiers) && target.returnTypeName == "void" && p.size == 10 &&
-                    p[0] == "java.lang.Object" && p[2] == function1.name && p[4] == "java.lang.String" &&
-                    p[5] == function1.name && p[7] == composer.name && p.takeLast(2) == listOf("int", "int")
-            }.one("account logout confirmation dialog")
+            val logoutDialogs = linkedSetOf<String>()
             for ((key, logical) in ACCOUNT_SCREENS) {
                 val owner = known(logical)
                 val screen = out.method("$key.screen", owner.methods.filter { Modifier.isStatic(it.modifiers) &&
@@ -590,10 +590,6 @@ internal object HostStorageQueries {
                 for ((name, semantic) in mapOf("folder" to "DefaultFolder",
                     "order" to "QueryOrderBy", "direction" to "QueryOrderDirection"))
                     out.method("$key.$name", method(base.getValue("method:$logical#$semantic")))
-                out.method("$key.logout", owner.methods.filter { Modifier.isStatic(it.modifiers) &&
-                    it.paramTypeNames == listOf(function0.name, composer.name, "int") && it.returnTypeName == "void" &&
-                    it.invokes.any { call -> call.descriptor == logoutDialog.descriptor }
-                }.one("$key account logout"))
                 val types = code.classTokens(screen.descriptor)
                 val nativeVm = out.type("$key.vm", types.mapNotNull(bridge::getClassData).single { type ->
                     type.methods.any { it.isConstructor && it.paramCount == 1 &&
@@ -611,6 +607,17 @@ internal object HostStorageQueries {
                 }.one("$key retained account content")
                 out.type("$key.content", requireNotNull(retained.declaredClass))
                 out.method("$key.content", retained)
+                // Restrict to methods invoked by the retained account screen content so unrelated
+                // confirmation dialogs merged into the same obfuscated screen class by R8 are ignored.
+                val retainedCalls = retained.invokes.map { it.descriptor }.toSet()
+                val logout = out.method("$key.logout", owner.methods.filter { Modifier.isStatic(it.modifiers) &&
+                    it.descriptor in retainedCalls &&
+                    it.paramTypeNames == listOf(function0.name, composer.name, "int") && it.returnTypeName == "void" &&
+                    it.invokes.any { call -> isLogoutConfirmationDialog(call, function1.name, composer.name) }
+                }.one("$key account logout"))
+                logoutDialogs += logout.invokes.filter { call ->
+                    isLogoutConfirmationDialog(call, function1.name, composer.name)
+                }.one("$key account logout confirmation dialog").descriptor
                 out.field("$key.contentVm", calls.casts(retained.descriptor).filter { it.type == nativeVm.descriptor }
                     .map { (it.value as HostDexCalls.Field).descriptor }.distinct().single())
                 out.method("$key.acquireVm", method(calls.casts(screen.descriptor).single {
@@ -630,6 +637,7 @@ internal object HostStorageQueries {
                 val authType = out.type("$key.auth", known(if (key == "webdav") AUTH else LOCAL_AUTH))
                 check(candidates.any { (_, call) -> (call.arguments[1] as? HostDexCalls.Allocation)?.type == authType.descriptor })
             }
+            check(logoutDialogs.size == 1) { "Expected shared account logout confirmation dialog, found $logoutDialogs" }
         }
         private fun routes(out: Output) {
             val nav = HostRuntimeQueries.navigation(bridge, calls)

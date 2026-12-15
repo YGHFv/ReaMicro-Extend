@@ -2,14 +2,16 @@ package com.reamicro.fix.core
 
 import java.lang.reflect.Modifier
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod
+import org.luckypray.dexkit.query.matchers.ClassMatcher
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import org.luckypray.dexkit.result.ClassData
 import org.luckypray.dexkit.result.MethodData
 
 /** Reader extras bind behavior and data flow from the current APK, independently per feature. */
 internal object HostReaderExtrasQueries {
-    val GROUPS = listOf("autoPage", "fontFamilies", "fontCompletion", "importOverwrite", "importMetadata", "virtualPageGuard")
+    val GROUPS = listOf("autoPage", "fontFamilies", "fontCompletion", "fontPreview", "importOverwrite", "importMetadata", "virtualPageGuard")
     private const val VM = "app.zhendong.reamicro.ui.reader.ReaderViewModel"
     private const val PROVIDER = "org.epub.FontProvider"
     private const val FAMILY = "androidx.compose.ui.text.font.FontFamily"
@@ -67,6 +69,7 @@ internal object HostReaderExtrasQueries {
             "autoPage" -> autoPage(this)
             "fontFamilies" -> fontFamilies(this)
             "fontCompletion" -> fontCompletion(this)
+            "fontPreview" -> fontPreview(this)
             "importOverwrite" -> importOverwrite(this)
             "importMetadata" -> importMetadata(this)
             "virtualPageGuard" -> virtualPages(this)
@@ -127,6 +130,67 @@ internal object HostReaderExtrasQueries {
                 candidate.returnTypeName == family.name && candidate.usingFields.any { it.field.descriptor == songField } &&
                 candidate.usingFields.map { it.field }.filter { it.declaredClassName == provider.name && it.typeName == family.name }
                     .distinctBy { it.descriptor }.size == 2 }.one("original built-in song family"))
+        }
+
+        private fun fontPreview(out: Output) {
+            val family = out.type("family", known(FAMILY))
+            val weight = out.type("weight", known("androidx.compose.ui.text.font.FontWeight"))
+            val composer = out.type("composer", known("androidx.compose.runtime.Composer"))
+            val function = out.type("function2", known("kotlin.jvm.functions.Function2"))
+            val consume = out.method("consume", knownMethod("androidx.compose.runtime.Composer", "consume"))
+            out.method("weight", ctor(weight, "int"))
+            val typography = out.type("typography", requireNotNull(anchor("ReaderTypography(contentFontFamily=")
+                .one("reader typography identity").declaredClass))
+            out.field("typographyFamily", typography.fields.single { !Modifier.isStatic(it.modifiers) && it.typeName == family.name }.descriptor)
+            val layout = known("androidx.compose.ui.text.TextLayoutInput")
+            val basic = knownMethod("androidx.compose.foundation.text.BasicTextKt", "BasicTextAnnotated")
+            val consumedTypes = flow.casts(basic.descriptor).filter {
+                (it.value as? HostDexCalls.Call)?.descriptor == consume.descriptor
+            }.map { it.type }.toSet()
+            // TextLayoutInput's toString formats this interface through helpers on some
+            // builds. Prove it from its stored type, BasicText's consume, and resolve shape.
+            val candidates = layout.fields.filter { !Modifier.isStatic(it.modifiers) }.mapNotNull { it.type }
+                .filter { Modifier.isInterface(it.modifiers) && it.descriptor in consumedTypes }.distinctBy { it.descriptor }
+                .flatMap { api -> bridge.findClass(FindClass.create().matcher(ClassMatcher.create().addInterface(api.name)))
+                    .filter { !Modifier.isInterface(it.modifiers) && it.methods.any { candidate ->
+                        !Modifier.isStatic(candidate.modifiers) && candidate.paramTypeNames == listOf(family.name, weight.name, "int", "int")
+                    } }.map { api to it } }
+            val (resolverApi, resolverImpl) = candidates.distinctBy { it.first.descriptor to it.second.descriptor }.single()
+            val resolverInterface = out.type("resolverInterface", resolverApi)
+            val resolver = out.type("resolver", resolverImpl)
+            val resolve = out.method("resolve", resolver.methods.filter { !Modifier.isStatic(it.modifiers) &&
+                it.paramTypeNames == listOf(family.name, weight.name, "int", "int")
+            }.one("reader font resolver"))
+            val state = out.type("state", requireNotNull(resolve.returnType))
+            val hierarchy = linkedMapOf<String, ClassData>()
+            fun collect(type: ClassData) {
+                if (hierarchy.putIfAbsent(type.descriptor, type) != null) return
+                type.interfaces.forEach(::collect); type.superClass?.let(::collect)
+            }
+            collect(state)
+            out.method("stateGet", hierarchy.values.filter { Modifier.isInterface(it.modifiers) }.flatMap { it.methods }.filter {
+                !Modifier.isStatic(it.modifiers) && it.isMethod && it.paramCount == 0 && it.returnTypeName == "java.lang.Object"
+            }.one("resolved typeface state value"))
+            fun local(method: MethodData, valueType: ClassData): String = flow.casts(method.descriptor).filter { it.type == valueType.descriptor }
+                .mapNotNull { it.value as? HostDexCalls.Call }.filter { it.descriptor == consume.descriptor }
+                .mapNotNull { it.arguments.lastOrNull() as? HostDexCalls.Field }.map { it.descriptor }.distinct().single()
+            val corners = anchor("本章剩余 ", "本书剩余 ").one("reader corner typography")
+            val localTypography = local(corners, typography)
+            out.field("localTypography", localTypography)
+            val owner = requireNotNull(requireNotNull(bridge.getFieldData(localTypography)).declaredClass)
+            val wrappers = owner.methods.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+                it.paramCount == 3 && it.paramTypeNames.drop(1) == listOf(composer.name, "int") &&
+                isSubtype(it.paramTypes[0], function) &&
+                it.usingFields.any { field -> field.field.descriptor == localTypography }
+            }
+            val wrapper = wrappers.singleOrNull() ?: error("Native reader typography provider: local=$localTypography " +
+                "owner=${owner.descriptor} expectedComposer=${composer.descriptor} expectedFunction=${function.descriptor} " +
+                "candidates=" + owner.methods.filter { Modifier.isStatic(it.modifiers) }.joinToString { candidate ->
+                    "${candidate.descriptor} fields=${candidate.usingFields.map { it.field.descriptor }}"
+                })
+            out.method("wrapper", wrapper)
+            out.type("content", wrapper.paramTypes[0])
+            out.field("localResolver", local(basic, resolverInterface))
         }
 
         private fun fontCompletion(out: Output) {

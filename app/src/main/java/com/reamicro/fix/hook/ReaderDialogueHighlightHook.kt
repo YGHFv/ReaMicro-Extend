@@ -25,8 +25,10 @@ import com.reamicro.fix.reader.CrossParagraphRangeMapper
 import com.reamicro.fix.reader.DialogueHighlightRangeFinder
 import com.reamicro.fix.reader.HighlightDelimiterRangeFinder
 import com.reamicro.fix.reader.HighlightParagraphIndex
+import com.reamicro.fix.reader.ReaderHighlightCss
 import com.reamicro.fix.reader.ReaderHighlightRegex
 import com.reamicro.fix.reader.HighlightOwnedRanges
+import com.reamicro.fix.reader.HighlightStyleOwnership
 import com.reamicro.fix.settings.ReaderHighlightSettingsSnapshot
 import com.reamicro.fix.settings.ModuleSettings
 import com.reamicro.fix.settings.ReaderHighlightRule
@@ -35,6 +37,7 @@ import com.reamicro.fix.settings.ReaderHighlightBookContext
 import com.reamicro.fix.settings.ReaderHighlightRuleType
 import com.reamicro.fix.settings.ReaderHighlightStyle
 import com.reamicro.fix.settings.XposedModuleSettings
+import com.reamicro.fix.settings.enabledHighlightRulesForBook
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
@@ -67,8 +70,10 @@ class ReaderDialogueHighlightHook(
     private val annotationRangesCache = ReaderIdentityCache<Map<String, List<Any>>>()
     private val refreshedTextCache = ReaderIdentityCache<Any>()
     private val paragraphIndex = HighlightParagraphIndex<Any>()
-    private val highlightStyleCache = object : LinkedHashMap<Triple<ReaderHighlightStyle, Boolean, String>, Any>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<ReaderHighlightStyle, Boolean, String>, Any>?): Boolean = size > 64
+    private data class HighlightStyleKey(val style: ReaderHighlightStyle, val dark: Boolean, val font: String, val owner: String)
+    private val highlightStyleOwnership = HighlightStyleOwnership()
+    private val highlightStyleCache = object : LinkedHashMap<HighlightStyleKey, Any>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<HighlightStyleKey, Any>?): Boolean = size > 64
     }
     private var enabledRuleKey: Triple<ReaderHighlightSettingsSnapshot, String, String>? = null
     private var enabledRuleSnapshot: List<ReaderHighlightRule> = emptyList()
@@ -98,9 +103,13 @@ class ReaderDialogueHighlightHook(
     @Volatile private var lastAppliedLogKey: String = ""
     @Volatile private var lastHighlightPerformanceLogAtMs: Long = 0L
     fun install() {
-        com.reamicro.fix.reload.ModuleResources.cleanup { paragraphIndex.clear() }
+        com.reamicro.fix.reload.ModuleResources.cleanup {
+            paragraphIndex.clear()
+            highlightStyleOwnership.clear()
+        }
         com.reamicro.fix.core.HookInstallReport.installAll("ReaderDialogueHighlightHook", listOf(
             "content" to ::hookContentDom,
+            "nightColors" to ::hookContentNightColors,
             "basicText" to ::hookBasicTextNinePatchDraw,
             "textNode" to ::hookTextNodeNinePatchDraw,
             "configuration" to ::hookActivityConfigurationChanges,
@@ -144,6 +153,17 @@ class ReaderDialogueHighlightHook(
                         // First round has complete content, before font metrics and adaptive spacing.
                         if (param.args[symbols.roundIndex] == 0) applyDialogueHighlight(param.thisObject)
                     }
+
+                    override fun after(param: Call) {
+                        if (param.throwable != null || param.args[symbols.roundIndex] != 0) return
+                        val dom = param.thisObject ?: return
+                        runCatching {
+                            val content = symbols.field("content").get(dom) ?: return
+                            // Persist ownership on the measured DOM so a new module generation
+                            // can recognize it without retaining this generation's identity table.
+                            repairHighlightOwnership(content)?.let { symbols.field("content").set(dom, it) }
+                        }.onFailure { HookRuntime.logError("$LOG_PREFIX measured highlight ownership restoration failed", it) }
+                    }
                 })
                 handles += HookRuntime.hookMethod(symbols.method("onMeasure"), object : HookCallback() {
                     override fun after(param: Call) {
@@ -169,7 +189,8 @@ class ReaderDialogueHighlightHook(
             contentDom ?: return
             val symbols = requireNotNull(com.reamicro.fix.core.HostHighlightDomBindings.current)
             val contentField = symbols.field("content")
-            val content = contentField.get(contentDom) ?: return
+            val original = contentField.get(contentDom) ?: return
+            val content = repairHighlightOwnership(original) ?: original
             val text = annotatedStringText(content)
             val nextContent = highlightedAnnotatedString(content, contentDom) ?: return
             if (highlightMarkerToken() != expectedVersion) return
@@ -409,15 +430,17 @@ class ReaderDialogueHighlightHook(
         checkHighlightRuntimeVersion()
         annotatedString ?: return null
         val refreshed = refreshedTextCache.getOrBuild(annotatedString) {
-            if (hasCurrentReaderHighlightMarker(annotatedString) && settings.snapshot().canHighlightReaderDialogue) {
+            val repaired = repairHighlightOwnership(annotatedString)
+            val current = repaired ?: annotatedString
+            if (hasCurrentReaderHighlightMarker(current) && settings.snapshot().canHighlightReaderDialogue) {
+                return@getOrBuild repaired
+            }
+            val markerCount = highlightMarkerRanges(current).size
+            val rawNineRanges = ninePatchRanges(current)
+            if (markerCount == 0 && rawNineRanges.isEmpty() && !hasOwnedHighlightStyle(current)) {
                 return@getOrBuild null
             }
-            val markerCount = highlightMarkerRanges(annotatedString).size
-            val rawNineRanges = ninePatchRanges(annotatedString)
-            if (markerCount == 0 && rawNineRanges.isEmpty() && !hasOwnedHighlightStyle(annotatedString)) {
-                return@getOrBuild null
-            }
-            highlightedAnnotatedString(annotatedString, contentDom = null)
+            highlightedAnnotatedString(current, contentDom = null) ?: repaired
         }
         return refreshed.takeIf { highlightMarkerToken() == expectedVersion }
     }
@@ -468,12 +491,13 @@ class ReaderDialogueHighlightHook(
                 ) }
                 if (ranges.isEmpty()) return@flatMap emptyList()
                 val highlightStyle = highlight.styleById(rule.styleIdForTheme(dark))
-                val style = createHighlightSpanStyle(highlightStyle, dark) ?: return@flatMap emptyList()
-                val ninePatchPath = highlightStyle.ninePatchPathForTheme(dark).trim()
-                if (ninePatchPath.isNotBlank()) {
-                    val highlightCss = highlightStyle.cssForTheme(dark)
-                    val ninePatchSlice = highlightStyle.ninePatchSliceForTheme(dark)
-                        .ifBlank { reedenNineSlice(highlightCss) }
+                val style = createHighlightSpanStyle(highlightStyle, dark, ownershipTag) ?: return@flatMap emptyList()
+                val highlightCss = highlightStyle.cssForTheme(dark)
+                val ninePatchPath = ReaderHighlightCss.backgroundPath(
+                    ReaderHighlightCss.properties(highlightCss), highlightStyle.ninePatchPathForTheme(dark).trim())
+                if (ninePatchPath.isNotBlank() || ReaderHighlightCss.hasBoxDrawing(ReaderHighlightCss.properties(highlightCss))) {
+                    val ninePatchSlice = if (ReaderHighlightCss.properties(highlightCss).containsKey("background-image")) reedenNineSlice(highlightCss)
+                        else highlightStyle.ninePatchSliceForTheme(dark).ifBlank { reedenNineSlice(highlightCss) }
                     ranges.forEach { range ->
                         ninePatchAnnotations.add(NinePatchAnnotation(ninePatchPath, ninePatchSlice, highlightCss, range.first, range.last))
                     }
@@ -523,11 +547,8 @@ class ReaderDialogueHighlightHook(
     private fun enabledHighlightRules(highlight: ReaderHighlightSettingsSnapshot, bookKey: String, bookTitle: String): List<ReaderHighlightRule> {
         val key = Triple(highlight, bookKey, bookTitle)
         if (enabledRuleKey == key) return enabledRuleSnapshot
-        val globalIds = highlight.globalRulesEnabledForBook(bookKey)
-        val rules = highlight.rules.filter { rule ->
-            rule.enabled && if (rule.bookKey.isBlank()) globalIds == null || rule.id in globalIds
-            else rule.appliesToBook(bookKey, bookTitle)
-        }.sortedBy { highlightRulePriority(it.type) }
+        val rules = highlight.enabledHighlightRulesForBook(bookKey, bookTitle)
+            .sortedBy { highlightRulePriority(it.type) }
         enabledRuleKey = key
         enabledRuleSnapshot = rules
         return rules
@@ -717,22 +738,51 @@ class ReaderDialogueHighlightHook(
         }
     }
 
-    private fun createHighlightSpanStyle(style: ReaderHighlightStyle, dark: Boolean): Any? {
-        val fontSelection = style.fontFamilyForTheme(dark).ifBlank { settings.fontSettings().globalFamily }
-        val fontFile = if (fontSelection.isBlank() || fontSelection == FAMILY_SYSTEM || fontSelection == FAMILY_SOURCE_HAN_SERIF) null
-            else resolveFontFile(fontSelection)
+    private fun createHighlightSpanStyle(style: ReaderHighlightStyle, dark: Boolean, ownershipTag: String): Any? {
+        val css = ReaderHighlightCss.properties(style.cssForTheme(dark))
+        val candidates = listOfNotNull(css["font-family"]?.let(ReaderHighlightCss::fontFamily),
+            style.fontFamilyForTheme(dark), settings.fontSettings().globalFamily).filter(String::isNotBlank).distinct()
+        var fontSelection = ""
+        var fontFile: File? = null
+        for (candidate in candidates) {
+            val builtIn = candidate == FAMILY_SYSTEM || candidate == FAMILY_SOURCE_HAN_SERIF
+            val file = if (builtIn) null else resolveFontFile(candidate)
+            if (builtIn || file != null) { fontSelection = candidate; fontFile = file; break }
+        }
         val fontKey = com.reamicro.fix.epub.editor.FontSelectionResolution.cacheKey(fontSelection, fontFile)
-        val key = Triple(style, dark, fontKey)
+        // Equal settings may be shared by different rules; their ownership must remain distinct.
+        val key = HighlightStyleKey(style, dark, fontKey, ownershipTag)
         synchronized(highlightStyleCache) { highlightStyleCache[key]?.let { return it } }
-        val css = parseCssStyle(style.cssForTheme(dark))
-        val color = composeColor(css.color.ifBlank { style.colorForTheme(dark) })
-        val background = css.backgroundColor.takeIf { it.isNotBlank() }?.let(::composeColor)
-        val fontSize = parseCssFontSize(css.fontSize)
+        val color = composeColor(css["color"].orEmpty().ifBlank { style.colorForTheme(dark) })
+        // The canvas also applies padding, rounded corners and image transparency to the fill.
+        val background: Long? = null
+        val fontSize = parseCssFontSize(css["font-size"].orEmpty())
         val fontFamily = resolveFontFamily(fontSelection, fontFile)
-        val created = textBindings.span(color, fontSize, fontFamily, background)
+        val created = textBindings.span(color, fontSize, fontFamily, background,
+            fontWeight = css["font-weight"]?.let(ReaderHighlightCss::fontWeight),
+            italic = css["font-style"]?.let { !it.equals("normal", true) },
+            letterSpacing = parseCssLetterSpacing(css["letter-spacing"].orEmpty()),
+            decoration = ReaderHighlightCss.decoration(css),
+            fontFeatures = css["font-feature-settings"]?.let { if (it.equals("normal", true)) "" else it },
+        )
         return created.also {
+            highlightStyleOwnership.tagFor(it, ownershipTag)
             synchronized(highlightStyleCache) { highlightStyleCache[key] = it }
         }
+    }
+
+    private fun repairHighlightOwnership(text: Any): Any? {
+        var changed = false
+        val ranges = allAnnotatedRanges(text).map { range ->
+            val item = annotatedRangeItem(range) ?: return@map range
+            val tag = annotatedRangeTag(range)
+            val restored = highlightStyleOwnership.tagFor(item, tag)
+            if (tag == restored) return@map range
+            val start = annotatedRangeStart(range) ?: return@map range
+            val end = annotatedRangeEnd(range) ?: return@map range
+            createTaggedAnnotatedRange(item, start, end, restored)?.also { changed = true } ?: range
+        }
+        return if (changed) newAnnotatedStringFromRanges(text, ranges) else null
     }
 
     private fun spanStylesWithoutInjectedHighlights(annotatedString: Any): List<Any> =
@@ -740,32 +790,29 @@ class ReaderDialogueHighlightHook(
 
     private fun isNightMode(): Boolean {
         val context = activityProvider() ?: return false
-        return (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        // 阅读主题独立于应用配色；全局调色板可能刚被书架或设置页覆盖。
+        HostReaderTheme.currentDark(context)?.let { return it }
+        val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+        return HostThemeColors.snapshot(context, systemDark).dark
     }
 
-    private fun parseCssStyle(css: String): CssStyle {
-        if (css.isBlank()) return CssStyle()
-        val values = css.split(';')
-            .mapNotNull { part ->
-                val index = part.indexOf(':')
-                if (index <= 0) null else part.substring(0, index).trim().lowercase() to part.substring(index + 1).trim()
-            }
-            .toMap()
-        return CssStyle(
-            color = values["color"].orEmpty(),
-            backgroundColor = values["background-color"].orEmpty().ifBlank { values["background"].orEmpty() },
-            fontSize = values["font-size"].orEmpty(),
-        )
+    private fun parseCssLetterSpacing(value: String): Long? {
+        if (value.equals("normal", true)) return packEmTextUnit(0f)
+        val (number, unit) = ReaderHighlightCss.scalar(value, false) ?: return null
+        return when (unit) {
+            "em", "rem" -> packEmTextUnit(number)
+            "pt" -> packSpTextUnit(number * 96f / 72f)
+            else -> packSpTextUnit(number)
+        }
     }
 
     private fun parseCssFontSize(value: String): Long? {
         val trimmed = value.trim().lowercase()
         if (trimmed.isBlank()) return null
-        val match = Regex("""^(-?\d+(?:\.\d+)?)\s*(px|sp|em|rem|pt)?$""").find(trimmed) ?: return null
-        val number = match.groupValues[1].toFloatOrNull() ?: return null
+        val (number, parsedUnit) = ReaderHighlightCss.scalar(trimmed, false) ?: return null
         if (number <= 0f) return null
-        return when (val unit = match.groupValues[2]) {
+        return when (val unit = parsedUnit) {
             "em", "rem" -> packEmTextUnit(number.coerceIn(0.1f, 10f))
             else -> {
                 val sp = if (unit == "pt") number * 96f / 72f else number
@@ -786,6 +833,7 @@ class ReaderDialogueHighlightHook(
     private fun parseAndroidColor(value: String): Int? {
         val trimmed = value.trim()
         if (trimmed.isBlank()) return null
+        ReaderHighlightCss.color(trimmed)?.let { return it }
         runCatching { Color.parseColor(trimmed) }.getOrNull()?.let { return it }
         val groups = Regex("""rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)""")
             .find(trimmed)
@@ -877,8 +925,8 @@ class ReaderDialogueHighlightHook(
     }
 
     private fun handleReaderNightModeObserved(activity: Activity) {
-        val current = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+        if (activity !== activityProvider()) return
+        val current = isNightMode()
         val previous = lastObservedNightMode
         lastObservedNightMode = current
         if (previous == null || previous == current) return
@@ -913,6 +961,46 @@ class ReaderDialogueHighlightHook(
         synchronized(this) { enabledRuleKey = null; enabledRuleSnapshot = emptyList() }
         lastNinePatchLogKey = ""
         lastAppliedLogKey = ""
+    }
+
+    private fun hookContentNightColors() {
+        val symbols = textBindings
+        val handle = HookRuntime.hookMethod(symbols.method("nightColors"), object : HookCallback() {
+            override fun before(param: Call) {
+                val original = param.args[0] ?: return
+                runCatching {
+                    val repaired = repairHighlightOwnership(original) ?: original
+                    val ranges = allAnnotatedRanges(repaired)
+                    val owned = ranges.filter { HighlightOwnedRanges.isOwned(annotatedRangeTag(it)) }
+                    if (owned.isEmpty()) return
+                    // Native adaptive measure/builders discard Range tags. Exclude our styles
+                    // from the color-only conversion, which also rebuilds and loses those tags.
+                    val host = newAnnotatedStringFromRanges(repaired,
+                        HighlightOwnedRanges.keepHostRanges(ranges, ::annotatedRangeTag)) ?: return
+                    param.setObjectExtra("reamicro.highlight.night.owned", owned)
+                    param.args[0] = host
+                }.onFailure { HookRuntime.logError("$LOG_PREFIX reader night highlight isolation failed", it) }
+            }
+
+            override fun after(param: Call) {
+                if (param.throwable != null) return
+                @Suppress("UNCHECKED_CAST")
+                val owned = param.getObjectExtra("reamicro.highlight.night.owned") as? List<Any> ?: return
+                val transformed = param.result ?: return
+                runCatching {
+                    val ranges = HighlightOwnedRanges.restoreAfterColorTransform(
+                        owned, allAnnotatedRanges(transformed), ::annotatedRangeTag,
+                    ) ?: return
+                    param.result = newAnnotatedStringFromRanges(transformed, ranges) ?: return
+                }.onFailure { HookRuntime.logError("$LOG_PREFIX reader night highlight restoration failed", it) }
+            }
+        })
+        try {
+            HookRuntime.deoptimize(symbols.method("content"))
+        } catch (error: Throwable) {
+            handle.unhook()
+            throw error
+        }
     }
 
     private fun hookBasicTextNinePatchDraw() {
@@ -1135,7 +1223,8 @@ class ReaderDialogueHighlightHook(
             val css = parts.getOrNull(2).orEmpty()
             val start = (annotatedRangeStart(range) ?: return@mapNotNull null).coerceIn(0, length)
             val end = (annotatedRangeEnd(range) ?: return@mapNotNull null).coerceIn(0, length)
-            if (path.isBlank() || end <= start) null else NinePatchRange(start, end, path, slice, css)
+            if (end <= start || path.isBlank() && !ReaderHighlightCss.hasBoxDrawing(cssProperties(css))) null
+            else NinePatchRange(start, end, path, slice, css)
         }
     }
 
@@ -1146,10 +1235,12 @@ class ReaderDialogueHighlightHook(
         val density = activityProvider()?.resources?.displayMetrics?.density ?: 1f
         val rectsByRange = cachedLineRects(layout, density, state)
         state.ranges.forEachIndexed { index, range ->
-            val image = imageCache.get(range.path)
-            if (image == null) return@forEachIndexed
+            val image = range.path.takeIf(String::isNotBlank)?.let(imageCache::get)
             val box = reedenBoxStyle(range.css, density)
-            val nineSlice = parseNineSlice(range.slice, image.bitmap.width, image.bitmap.height)
+            val values = cssProperties(range.css)
+            val fill = (values["background-color"] ?: values["background"])?.let(ReaderHighlightCss::color)
+            val fillPaint = fill?.let { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = it } }
+            val nineSlice = image?.let { parseNineSlice(range.slice, it.bitmap.width, it.bitmap.height) }
             val rects = rectsByRange.getOrNull(index).orEmpty()
             rects.forEach { rect ->
                 val saveCount = if (box.radiusPx > 0f) {
@@ -1163,13 +1254,16 @@ class ReaderDialogueHighlightHook(
                 } else {
                     -1
                 }
-                if (nineSlice != null) {
-                    drawNineSlice(canvas, image.bitmap, nineSlice, rect, state)
-                } else if (image.bitmap.ninePatchChunk == null) {
-                    drawBitmapByBackgroundSize(canvas, image.bitmap, rect, box.backgroundSize, state)
-                } else {
-                    image.drawable.bounds = rect
-                    image.drawable.draw(canvas)
+                if (fillPaint != null) canvas.drawRect(rect, fillPaint)
+                if (image != null) {
+                    if (nineSlice != null) {
+                        drawNineSlice(canvas, image.bitmap, nineSlice, rect, state)
+                    } else if (image.bitmap.ninePatchChunk == null) {
+                        drawReaderHighlightBitmap(canvas, image.bitmap, rect, values, density)
+                    } else {
+                        image.drawable.bounds = rect
+                        image.drawable.draw(canvas)
+                    }
                 }
                 if (saveCount >= 0) canvas.restoreToCount(saveCount)
                 drawCssBorder(canvas, rect, box, state)
@@ -1329,38 +1423,6 @@ class ReaderDialogueHighlightHook(
         }
     }
 
-    private fun drawBitmapByBackgroundSize(
-        canvas: android.graphics.Canvas,
-        bitmap: android.graphics.Bitmap,
-        dst: Rect,
-        backgroundSize: String,
-        state: NinePatchDrawState,
-    ) {
-        if (backgroundSize.contains("100% 100%", ignoreCase = true) ||
-            backgroundSize.contains("stretch", ignoreCase = true)
-        ) {
-            canvas.drawBitmap(bitmap, null, dst, null)
-            return
-        }
-        drawCoverBitmap(canvas, bitmap, dst, state.sourceRect)
-    }
-
-    private fun drawCoverBitmap(canvas: android.graphics.Canvas, bitmap: android.graphics.Bitmap, dst: Rect, src: Rect) {
-        if (dst.width() <= 0 || dst.height() <= 0 || bitmap.width <= 0 || bitmap.height <= 0) return
-        val srcAspect = bitmap.width.toFloat() / bitmap.height.toFloat()
-        val dstAspect = dst.width().toFloat() / dst.height().toFloat()
-        if (srcAspect > dstAspect) {
-            val width = (bitmap.height * dstAspect).toInt().coerceIn(1, bitmap.width)
-            val left = (bitmap.width - width) / 2
-            src.set(left, 0, left + width, bitmap.height)
-        } else {
-            val height = (bitmap.width / dstAspect).toInt().coerceIn(1, bitmap.height)
-            val top = (bitmap.height - height) / 2
-            src.set(0, top, bitmap.width, top + height)
-        }
-        canvas.drawBitmap(bitmap, src, dst, null)
-    }
-
     private fun drawCssBorder(canvas: android.graphics.Canvas, rect: Rect, box: ReedenBoxStyle, state: NinePatchDrawState) {
         if (box.borderWidthPx <= 0f || box.borderColor == null || rect.width() <= 0 || rect.height() <= 0) return
         val inset = box.borderWidthPx / 2f
@@ -1393,12 +1455,9 @@ class ReaderDialogueHighlightHook(
         val values = cssProperties(css)
         val padding = cssBoxEdges(values, "padding", density).scale(REEDEN_BOX_EDGE_SCALE)
         val margin = cssBoxEdges(values, "margin", density).scale(REEDEN_BOX_EDGE_SCALE)
-        val border = values["border"].orEmpty()
-        val borderWidth = values["border-width"]?.let { cssSizePx(it, density) }
-            ?: Regex("""(\d+(?:\.\d+)?)px""").find(border)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { it * density }
-            ?: 0f
-        val borderColor = parseCssColor(values["border-color"].orEmpty())
-            ?: Regex("""rgba?\([^)]+\)|#[0-9a-fA-F]{6,8}""").find(border)?.value?.let(::parseCssColor)
+        val border = ReaderHighlightCss.border(values)
+        val borderWidth = border.first?.let { cssSizePx(it, density) } ?: 0f
+        val borderColor = border.second
         return ReedenBoxStyle(
             paddingLeftPx = padding.left,
             paddingTopPx = padding.top,
@@ -1411,61 +1470,10 @@ class ReaderDialogueHighlightHook(
             borderWidthPx = borderWidth,
             borderColor = borderColor,
             radiusPx = values["border-radius"]?.let { cssSizePx(it, density) } ?: 0f,
-            backgroundSize = values["background-size"].orEmpty(),
         )
     }
 
-    private fun cssProperties(css: String): Map<String, String> =
-        css.split(';')
-            .mapNotNull { part ->
-                val index = part.indexOf(':')
-                if (index <= 0) {
-                    null
-                } else {
-                    val key = part.substring(0, index).trim().lowercase()
-                    val value = part.substring(index + 1).trim()
-                    if (isSupportedReaderHighlightCssProperty(key, value)) key to value else null
-                }
-            }
-            .toMap()
-
-    private fun isSupportedReaderHighlightCssProperty(key: String, value: String): Boolean {
-        if (value.isBlank()) return false
-        if (value.contains("url(", ignoreCase = true)) return false
-        return when (key) {
-            "color", "background", "background-color", "border-color" ->
-                parseCssColor(value) != null
-            "background-size" ->
-                isSupportedReaderHighlightBackgroundSize(value)
-            "border" ->
-                readerHighlightCssSizeRegex.containsMatchIn(value) || readerHighlightCssColorRegex.containsMatchIn(value)
-            "border-width", "border-radius",
-            "padding-left", "padding-top", "padding-right", "padding-bottom",
-            "margin-left", "margin-top", "margin-right", "margin-bottom" ->
-                isReaderHighlightCssSizeValue(value)
-            "padding", "margin" ->
-                isReaderHighlightCssBoxValue(value)
-            "reeden-background-nine-slice", "--reeden-background-nine-slice" ->
-                Regex("""-?\d+(?:\.\d+)?""").findAll(value).count() >= 4
-            else -> false
-        }
-    }
-
-    private val readerHighlightCssSizeRegex = Regex("""\b\d+(?:\.\d+)?(?:px|dp|em|rem)?\b""", RegexOption.IGNORE_CASE)
-    private val readerHighlightCssColorRegex = Regex("""rgba?\([^)]+\)|#[0-9a-fA-F]{6,8}""")
-
-    private fun isReaderHighlightCssSizeValue(value: String): Boolean =
-        value.trim().matches(Regex("""\d+(?:\.\d+)?(?:px|dp|em|rem)?""", RegexOption.IGNORE_CASE))
-
-    private fun isReaderHighlightCssBoxValue(value: String): Boolean {
-        val parts = value.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        return parts.size in 1..4 && parts.all(::isReaderHighlightCssSizeValue)
-    }
-
-    private fun isSupportedReaderHighlightBackgroundSize(value: String): Boolean {
-        val normalized = value.trim().lowercase().replace(Regex("\\s+"), " ")
-        return normalized == "100% 100%" || normalized == "stretch"
-    }
+    private fun cssProperties(css: String): Map<String, String> = ReaderHighlightCss.properties(css)
 
     private fun cssBoxEdges(values: Map<String, String>, prefix: String, density: Float): BoxEdges {
         val shorthand = values[prefix].orEmpty()
@@ -1479,38 +1487,7 @@ class ReaderDialogueHighlightHook(
         return BoxEdges(left = left, top = top, right = right, bottom = bottom)
     }
 
-    private fun cssSizePx(value: String, density: Float): Float {
-        val trimmed = value.trim().lowercase()
-        val number = Regex("""-?\d+(?:\.\d+)?""").find(trimmed)?.value?.toFloatOrNull() ?: return 0f
-        return when {
-            trimmed.endsWith("px") -> number * density
-            trimmed.endsWith("dp") -> number * density
-            trimmed.endsWith("em") -> number * 16f * density
-            trimmed.endsWith("rem") -> number * 16f * density
-            else -> number * density
-        }.coerceAtLeast(0f)
-    }
-
-    private fun parseCssColor(value: String): Int? {
-        val trimmed = value.trim()
-        if (trimmed.isBlank()) return null
-        runCatching { Color.parseColor(trimmed) }.getOrNull()?.let { return it }
-        val groups = Regex("""rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)""")
-            .find(trimmed)
-            ?.groupValues
-            ?: return null
-        val alpha = groups.getOrNull(4)
-            ?.takeIf { it.isNotBlank() }
-            ?.toFloatOrNull()
-            ?.let { if (it <= 1f) (it * 255).toInt() else it.toInt() }
-            ?: 255
-        return Color.argb(
-            alpha.coerceIn(0, 255),
-            groups[1].toInt().coerceIn(0, 255),
-            groups[2].toInt().coerceIn(0, 255),
-            groups[3].toInt().coerceIn(0, 255),
-        )
-    }
+    private fun cssSizePx(value: String, density: Float): Float = ReaderHighlightCss.boxPixels(value, density)
 
     private fun reedenNineSlice(css: String): String =
         Regex("""(?:--)?reeden-background-nine-slice\s*:\s*([^;]+)""")
@@ -1665,12 +1642,6 @@ class ReaderDialogueHighlightHook(
         val placeholders: HashMap<Any, Any>,
     )
 
-    private data class CssStyle(
-        val color: String = "",
-        val backgroundColor: String = "",
-        val fontSize: String = "",
-    )
-
     private data class NinePatchAnnotation(
         val path: String,
         val slice: String,
@@ -1801,7 +1772,6 @@ class ReaderDialogueHighlightHook(
         val borderWidthPx: Float,
         val borderColor: Int?,
         val radiusPx: Float,
-        val backgroundSize: String,
     )
 
     private data class CachedImage(

@@ -13,15 +13,18 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.integration.WindowPopupScope
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import com.reamicro.fix.ui.liquid.rememberCombinedBackdrop
 
 internal val LocalModuleThemeConfig = compositionLocalOf { ModuleThemeConfig() }
 internal val LocalModuleSceneBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalModuleWindowClosing = staticCompositionLocalOf { false }
 
+/**
+ * Upstream `topAppBarStyle == 1`: the top bar, its back button and its action menus use glass.
+ * Dialogs, cards, fields and dropdowns are always glass and only need [LocalModuleSceneBackdrop].
+ */
 @Composable
-internal fun useModuleGlass(): Boolean {
-    return LocalModuleThemeConfig.current.glassComponents
+internal fun useModuleGlassTopBar(): Boolean {
+    return LocalModuleThemeConfig.current.glassTopBar
 }
 
 /**
@@ -36,7 +39,7 @@ internal fun ModuleWindowPopupHost(content: @Composable () -> Unit) {
         window?.let { DialogWindowStyle.apply(it) }
         onDispose { }
     }
-    val capture = LocalModuleThemeConfig.current.needsSceneBackdrop(isRuntimeShaderSupported())
+    val capture = LocalModuleThemeConfig.current.needsPageBackdrop(isRuntimeShaderSupported())
     val parentBackdrop = LocalModuleSceneBackdrop.current
     val bodyBackdrop = rememberLayerBackdrop()
     val windowBackdrop = if (!capture) null else if (parentBackdrop == null) bodyBackdrop

@@ -98,13 +98,11 @@ internal object HostManualEditQueries {
                 val action = top.paramTypes.indices.filter {
                     top.paramTypes[it].descriptor in setOf(ui.getValue("class:function3"), ui.getValue("class:lambda"))
                 }.last()
-                check(action < top.paramTypeNames.indexOf(composer.name))
+                val layout = AppTopBarArguments.forCount(top.paramCount)
+                check(action == layout.actions && top.paramTypeNames[layout.composer] == composer.name)
                 out["value:scaffold.toolbar"] = topBarSlot.toString()
                 out["value:scaffold.changed"] = (scaffold.paramTypeNames.indexOf(composer.name) + 1).toString()
                 out["value:scaffold.defaults"] = scaffold.paramTypeNames.lastIndex.toString()
-                out["value:topBar.actions"] = action.toString()
-                out["value:topBar.changed"] = (top.paramTypeNames.indexOf(composer.name) + 1).toString()
-                out["value:topBar.defaults"] = top.paramTypeNames.lastIndex.toString()
                 val cover = requireNotNull(bridge.getFieldData(association.getValue("field:candidate#cover")))
                 val image = cover.readers.filter {
                     Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&

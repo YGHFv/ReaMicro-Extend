@@ -3,18 +3,8 @@ package com.reamicro.fix.hook
 import com.reamicro.fix.core.typeMatches
 
 import android.app.Activity
-import android.content.Context
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.text.InputType
 import android.util.Xml
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 import com.reamicro.fix.online.OnlineReaderContextBridge
 import com.reamicro.fix.core.HostSymbols
 import com.reamicro.fix.xposed.HookRuntime
@@ -134,30 +124,6 @@ internal fun ReaderHook.sendReaderUiSheetStatus(receiver: Any, statusName: Strin
         HookRuntime.log("$LOG_PREFIX update reader sheet status failed: ${it.stackTraceToString()}")
     }.getOrDefault(false)
 
-internal fun ReaderHook.hostApplicationContext(): Context? =
-    activityProvider()?.applicationContext
-
-internal fun ReaderHook.createReaderStatisticsIntent(page: Any): Any? =
-    runCatching {
-        requireNotNull(com.reamicro.fix.core.HostReaderLifecycleBindings.current).constructor("Statistics").newInstance(page)
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX reader statistics intent failed: ${it.stackTraceToString()}")
-    }.getOrNull()
-
-internal fun ReaderHook.udp(value: Int): Float =
-    requireNotNull(com.reamicro.fix.core.HostUiBindings.current).call("dpInt", value) as Float
-
-internal fun ReaderHook.cachedUdp(value: Int): Float? {
-    synchronized(udpValueCache) {
-        udpValueCache[value]?.let { return it }
-    }
-    val resolved = runCatching { udp(value) }.getOrNull() ?: return null
-    synchronized(udpValueCache) {
-        udpValueCache[value] = resolved
-    }
-    return resolved
-}
-
 internal fun ReaderHook.functionProxy(name: String, functionClassName: String, block: (Array<Any?>?) -> Any?): Any =
     composeInterop.functionProxy(name, functionClassName, block)
 
@@ -228,16 +194,6 @@ internal fun ReaderHook.nativeFunction0(block: () -> Unit): Any {
         com.reamicro.fix.core.InjectedModuleContext.runUiAction(activityProvider(), block)
     }
 }
-internal fun ReaderHook.resultCardLayoutParams(activity: Activity): LinearLayout.LayoutParams =
-    LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-    ).apply {
-        leftMargin = dp(activity, 14)
-        rightMargin = dp(activity, 14)
-        bottomMargin = dp(activity, 2)
-    }
-
 internal fun ReaderHook.currentReadingTarget(): ReadingTarget? {
     currentViewModelRef?.get()?.let { vm ->
         searchScrollBridge?.readingTarget(vm)?.let { return it }
@@ -290,9 +246,6 @@ internal fun ReaderHook.forceRefreshReaderWindow(source: String): Boolean {
         true
     }.onFailure { HookRuntime.logError("$LOG_PREFIX reader window refresh failed", it) }.getOrDefault(false)
 }
-
-internal fun ReaderHook.idOrNull(mark: Any?): Long? =
-    mark?.let(::searchResultHighlightMarkId)
 
 internal fun ReaderHook.textRange(start: Int, end: Int): Long? {
     if (start < 0 || end < start) return null
@@ -459,83 +412,6 @@ internal fun ReaderHook.normalizeHref(value: String): String =
         .replace('\uFEFF', ' ')
         .trim()
 
-internal fun ReaderHook.coverUriFromBook(book: Any, root: File?): String? =
-    HostEpubRuntimeBindings.current?.text("book.cover", book)?.let { normalizeCoverCandidate(it, root) }
-
-internal fun ReaderHook.normalizeCoverCandidate(value: String, root: File?): String? {
-    val raw = value.trim().takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: return null
-    if (raw.startsWith("data:", ignoreCase = true) ||
-        raw.startsWith("content://", ignoreCase = true) ||
-        raw.startsWith("file://", ignoreCase = true) ||
-        raw.startsWith("http://", ignoreCase = true) ||
-        raw.startsWith("https://", ignoreCase = true)
-    ) {
-        return raw
-    }
-    val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-    File(decoded).takeIf { it.isFile && it.isCoverImageFile() }?.let { return it.absolutePath }
-    val normalized = normalizePath(decoded.substringBefore('#'))
-    if (root != null && normalized.isNotBlank()) {
-        coverFileForHref(root, root, normalized)?.let { return it.absolutePath }
-    }
-    return null
-}
-
-internal fun ReaderHook.findOpfCoverFile(root: File): File? {
-    for (opf in root.walkTopDown().filter { it.isFile && it.extension.equals("opf", ignoreCase = true) }) {
-        val href = opfCoverHref(opf) ?: continue
-        val base = opf.parentFile ?: root
-        coverFileForHref(base, root, href)?.let { return it }
-    }
-    return null
-}
-
-internal fun ReaderHook.opfCoverHref(opf: File): String? = runCatching {
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(opf.inputStream().bufferedReader(StandardCharsets.UTF_8))
-    val manifest = linkedMapOf<String, String>()
-    var coverId = ""
-    var coverImageHref = ""
-    while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-        if (parser.eventType == XmlPullParser.START_TAG) {
-            when (parser.name.lowercase(Locale.ROOT)) {
-                "meta" -> {
-                    val name = parser.getAttributeValue(null, "name").orEmpty()
-                    if (name.equals("cover", ignoreCase = true)) {
-                        coverId = parser.getAttributeValue(null, "content").orEmpty()
-                    }
-                }
-                "item" -> {
-                    val id = parser.getAttributeValue(null, "id").orEmpty()
-                    val href = parser.getAttributeValue(null, "href").orEmpty()
-                    val properties = parser.getAttributeValue(null, "properties").orEmpty()
-                    if (id.isNotBlank() && href.isNotBlank()) manifest[id] = href
-                    if (href.isNotBlank() && properties.split(Regex("\\s+")).any { it == "cover-image" }) {
-                        coverImageHref = href
-                    }
-                }
-            }
-        }
-        parser.next()
-    }
-    coverImageHref.ifBlank { manifest[coverId].orEmpty() }.takeIf { it.isNotBlank() }
-}.getOrNull()
-
-internal fun ReaderHook.coverFileForHref(base: File, root: File, href: String): File? {
-    val normalized = normalizePath(URLDecoder.decode(href.substringBefore('#'), "UTF-8"))
-    if (normalized.isBlank()) return null
-    val candidates = buildList {
-        add(File(base, normalized))
-        add(File(root, normalized))
-        if ('/' in normalized) add(File(root, normalized.substringAfter('/')))
-        if ('/' in normalized) add(File(root, normalized.substringAfterLast('/')))
-    }
-    return candidates.firstNotNullOfOrNull { candidate ->
-        candidate.canonicalFileSafe()?.takeIf { it.isFile && it.isCoverImageFile() }
-    }
-}
-
 internal fun ReaderHook.htmlAnchorTextStart(raw: String, anchor: String): Int? {
     val decoded = normalizeHref(anchor)
     val escaped = Regex.escape(decoded)
@@ -613,135 +489,6 @@ internal fun ReaderHook.isGenericBookTitle(value: String): Boolean =
     value == "\u672c\u4e66" || value == "\u56fe\u4e66"
 
 internal fun ReaderHook.bookKey(context: CatalogContext): String = bookKeyFromBook(context.book, bookTitle(context))
-
-internal fun ReaderHook.createThoughtStyleEditor(
-    activity: Activity,
-    text: String,
-    colors: DialogColors,
-    dp: (Int) -> Int,
-): EditText =
-    EditText(activity).apply {
-        setText(text)
-        setSelection(length())
-        setTextColor(colors.primaryText)
-        setHintTextColor(colors.secondaryText)
-        hint = "\u8bb0\u5f55\u6b64\u523b\u7684\u60f3\u6cd5"
-        textSize = 18f
-        gravity = Gravity.TOP or Gravity.START
-        minLines = 3
-        maxLines = 8
-        inputType = InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setPadding(0, 0, 0, dp(10))
-        background = null
-        EmbeddedHostUi.thoughtInput(this)
-    }
-
-internal fun ReaderHook.thoughtStyleSaveButton(
-    activity: Activity,
-    colors: DialogColors,
-    dp: (Int) -> Int,
-): TextView =
-    TextView(activity).apply {
-        text = "\u4fdd\u5b58"
-        textSize = 16f
-        typeface = Typeface.DEFAULT_BOLD
-        gravity = Gravity.CENTER
-        setTextColor(colors.actionText)
-        setPadding(dp(20), dp(4), dp(20), dp(4))
-        background = GradientDrawable().apply {
-            setColor(colors.actionBackground)
-            cornerRadius = dp(16).toFloat()
-        }
-        minWidth = dp(80)
-        minHeight = dp(32)
-    }
-
-internal fun ReaderHook.focusEditorAndShowKeyboard(activity: Activity, editor: EditText) {
-    editor.requestFocus()
-    readerUiHandler.postDelayed(
-        {
-            if (activity.isFinishing || activity.isDestroyed || !editor.isAttachedToWindow) return@postDelayed
-            editor.requestFocus()
-            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-                ?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
-        },
-        120L,
-    )
-}
-
-internal fun ReaderHook.hideKeyboard(view: View) {
-    runCatching {
-        (view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-            ?.hideSoftInputFromWindow(view.windowToken, 0)
-        view.clearFocus()
-    }
-}
-
-internal fun ReaderHook.candidateCurrentTextFiles(): List<File> {
-    val epub = currentEpubStrong ?: currentEpubRef?.get() ?: return emptyList()
-    val host = HostEpubRuntimeBindings.current ?: return emptyList()
-    val root = host.text("epub.directory", epub).takeIf { it.isNotBlank() }?.let(::File)
-        ?.takeIf { it.isDirectory } ?: return emptyList()
-    val itemRefs = host.list("epub.itemRefs", epub)
-    val currentFile = currentTextContentFile(root, itemRefs)
-    val allTextFiles by lazy {
-        root.walkTopDown()
-            .filter { it.isFile && it.isTextContentFile() }
-            .map { it.canonicalFileSafe() ?: it }
-            .toList()
-    }
-    return buildList {
-        if (currentFile != null) add(currentFile)
-        addAll(allTextFiles.filter { currentFile == null || it.absolutePath != currentFile.absolutePath })
-    }
-}
-
-internal fun ReaderHook.currentTextContentFile(root: File, itemRefs: Iterable<*>): File? {
-    val page = currentReaderPage() ?: return null
-    val href = pageHrefCandidates(page).firstOrNull() ?: run {
-        logCurrentPageProbe(root, itemRefs, "page-not-in-spine-table")
-        return null
-    }
-    return searchFileForHref(root, href).also { file ->
-        if (file == null) logCurrentPageProbe(root, itemRefs, "href-not-found:$href")
-    }
-}
-internal fun ReaderHook.pageHrefCandidates(page: Any): List<String> {
-    val epub = currentEpubStrong ?: currentEpubRef?.get() ?: return emptyList()
-    val host = HostEpubRuntimeBindings.current ?: return emptyList()
-    val position = epubPageSpine(page) ?: return emptyList()
-    val item = host.list("epub.itemRefs", epub).getOrNull(position) ?: return emptyList()
-    return listOfNotNull(host.text("item.href", item).takeIf { it.isNotBlank() })
-}
-internal fun ReaderHook.logCurrentPageProbe(root: File, itemRefs: Iterable<*>, reason: String) {
-    val page = currentReaderPage()
-    val host = HostEpubRuntimeBindings.current ?: return
-    val key = listOf(reason, root.absolutePath, host.anchor(page), host.text("page.summary", page).take(48)).joinToString("|")
-    if (key == currentPageProbeLogKey) return
-    currentPageProbeLogKey = key
-    val pageDump = listOf("anchor", "start", "end", "chapter").joinToString(";") { role ->
-        "$role=${host.text("page.$role", page).take(120)}"
-    }
-    val itemDump = itemRefs.take(8).joinToString(";") { item ->
-        "href=${host.text("item.href", item)},index=${host.int("item.index", item)},spine=${host.int("item.spineIndex", item)}"
-    }
-    HookRuntime.log("$LOG_PREFIX reader current file probe reason=$reason page=[$pageDump] itemRefs=[$itemDump]")
-}
-
-internal fun ReaderHook.replaceUniqueTextInFile(file: File, oldText: String, newText: String): Boolean {
-    val loaded = com.reamicro.fix.epub.editor.EpubTextFiles.load(file)
-    val updated = com.reamicro.fix.epub.editor.replaceUniqueSelectionText(loaded.text, oldText, newText)
-        ?: return false
-    com.reamicro.fix.epub.editor.EpubTextFiles.save(file, updated, loaded.snapshot)
-    return true
-}
-internal fun ReaderHook.escapeXmlText(value: String): String =
-    value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
 
 internal fun ReaderHook.emptyCoroutineContext(): Any =
     com.reamicro.fix.core.HostCoroutines.emptyContext(classLoader)

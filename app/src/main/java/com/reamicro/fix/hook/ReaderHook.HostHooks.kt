@@ -62,7 +62,7 @@ internal fun ReaderHook.hookReaderViewModel() {
                     currentSessionRef = null
                     currentScrollElement = null
                     clearScrollCrashPending("ReaderViewModel cleared")
-                    currentSelectionControllerRef = null
+                    currentSelectionSourceRef = null
                     currentEpubRef = null
                     currentPageRef = null
                     currentEpubStrong = null
@@ -403,18 +403,22 @@ internal fun ReaderHook.hookReaderFamilySheetHeight() {
 
 internal fun ReaderHook.hookNativeSelectionController() {
     HookInstallReport.install(FEATURE_ID, "hookNativeSelectionController") {
-        val symbols = requireNotNull(com.reamicro.fix.core.HostSelectionBindings.current) { "Selection contract unavailable" }
+        val symbols = requireNotNull(HostSelectionBindings.current) { "Selection contract unavailable" }
+        fun capture(controller: Any) {
+            val source = symbols.selectionSource(controller)
+            if (currentSelectionSourceRef?.get() !== source) currentSelectionSourceRef = WeakReference(source)
+        }
         val handles = mutableListOf<io.github.libxposed.api.XposedInterface.HookHandle>()
         try {
             handles += HookRuntime.hookMethod(symbols.constructor("controller"), object : HookCallback() {
                 override fun after(param: Call) {
-                    if (param.throwable == null) currentSelectionControllerRef = WeakReference(param.thisObject)
+                    if (param.throwable == null) capture(param.thisObject)
                 }
             })
             for (key in listOf("begin", "selection", "payload", "text", "clear")) {
                 handles += HookRuntime.hookMethod(symbols.method(key), object : HookCallback() {
                     override fun before(param: Call) {
-                        currentSelectionControllerRef = WeakReference(param.thisObject)
+                        capture(param.thisObject)
                     }
                 })
             }
@@ -429,6 +433,7 @@ internal fun ReaderHook.hookNativeSelectionController() {
 internal fun ReaderHook.hookNativeSelectionMenu() {
     HookInstallReport.install(FEATURE_ID, "hookNativeSelectionMenu") {
         val symbols = requireNotNull(com.reamicro.fix.core.HostSelectionBindings.current) { "Selection menu contract unavailable" }
+        val changedIndex = symbols.method("bubble").parameterCount - 1
         val handles = mutableListOf<io.github.libxposed.api.XposedInterface.HookHandle>()
         try {
             handles += HookRuntime.hookMethod(symbols.method("bubble"), object : HookCallback() {
@@ -454,11 +459,11 @@ internal fun ReaderHook.hookNativeSelectionMenu() {
                     if (actions.size != original.size || actions.indices.any { actions[it] !== original[it] }) param.args[0] = actions
                     if (settingsProvider().canUseCompactReaderSelectionMenu || selectionMenuMaxItemsPerRow(actions.size) != null) {
                         param.args[3] = true
-                        param.args[6] = (param.args[6] as Int) and 0x1C00.inv()
+                        param.args[changedIndex] = (param.args[changedIndex] as Int) and 0x1C00.inv()
                     }
                 }
             })
-            for (role in listOf("floating", "inline")) {
+            for (role in symbols.contentRoles) {
                 val method = symbols.method("$role.content")
                 handles += HookRuntime.hookMethod(method, object : HookCallback() {
                     override fun before(param: Call) {
@@ -470,8 +475,14 @@ internal fun ReaderHook.hookNativeSelectionMenu() {
                         val maxPerRow = selectionMenuMaxItemsPerRow(actions.size) ?: return
                         val composer = param.args[0] ?: return
                         val tint = symbols.field("$role.tint").getLong(closure)
-                        val arrow = if (role == "floating") symbols.field("floating.arrow").getBoolean(closure) else null
-                        renderSelectionMenuReplacement(param, actions, tint, composer, maxPerRow, arrow)
+                        val arrow = when {
+                            role == "floating" -> symbols.field("floating.arrow").getBoolean(closure)
+                            role == "shared" && !symbols.field("shared.inline").getBoolean(closure) ->
+                                symbols.field("shared.arrow").getBoolean(closure)
+                            else -> null
+                        }
+                        renderSelectionMenuReplacement(param, actions, tint, composer, maxPerRow, arrow,
+                            closure.takeIf { role == "shared" })
                     }
                 })
                 HookRuntime.deoptimize(method)
@@ -481,7 +492,7 @@ internal fun ReaderHook.hookNativeSelectionMenu() {
             handles.asReversed().forEach { runCatching { it.unhook() }.onFailure(error::addSuppressed) }
             throw error
         }
-        HookRuntime.log("$LOG_PREFIX native selection menu and both content closures installed")
+        HookRuntime.log("$LOG_PREFIX native selection menu and ${symbols.contentRoles.size} content closures installed")
     }
 }
 
@@ -492,9 +503,10 @@ private fun ReaderHook.renderSelectionMenuReplacement(
     composer: Any,
     maxPerRow: Int,
     bubbleArrowOnTop: Boolean? = null,
+    sharedContent: Any? = null,
 ) {
     runCatching {
-        renderWrappedSelectionMenu(actions, tint, composer, maxPerRow, bubbleArrowOnTop)
+        renderWrappedSelectionMenu(actions, tint, composer, maxPerRow, bubbleArrowOnTop, sharedContent)
     }.onSuccess {
         param.result = targetUnit()
     }.onFailure {

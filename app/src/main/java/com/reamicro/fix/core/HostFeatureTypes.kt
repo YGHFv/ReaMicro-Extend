@@ -26,6 +26,15 @@ internal object HostFeatureTypes {
             val button = content.invokes.filter { it.paramCount == 5 && it.paramTypeNames.take(2) == listOf("java.lang.String", "boolean") &&
                 it.paramTypeNames[3] == title.paramTypeNames[2] }.distinctBy { it.descriptor }.singleOrNull()
             type("kotlin.jvm.functions.Function0", button?.paramTypeNames?.get(2))
+            if (button != null) {
+                val top = anchor("更多设置")?.invokes.orEmpty().filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+                    AppTopBarArguments.matches(it.paramTypeNames, title.paramTypeNames[2], button.paramTypeNames[2])
+                }.distinctBy { it.descriptor }.singleOrNull()
+                if (top != null) {
+                    type("app.zhendong.reamicro.arch.components.AppTopBarKt", top.className)
+                    type("androidx.compose.foundation.layout.WindowInsets", top.paramTypeNames[AppTopBarArguments.forCount(top.paramCount).insets])
+                }
+            }
         }
         type("kotlin.jvm.functions.Function1", "kotlin.jvm.functions.Function1")
         existing("ReaMicroHost.ComposableLambda")?.interfaces?.forEach { iface ->

@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.DAILY_LORE_DETAIL_KEY
 import com.reamicro.fix.cloud.local.LocalTaskRecord
+import com.reamicro.fix.cloud.local.dailyLoreExperience
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -19,6 +20,7 @@ internal fun moduleDetailLabelResource(key: String): Int? = when (key) {
     "正文" -> R.string.detail_body
     "奖励" -> R.string.detail_reward
     "阅历" -> R.string.detail_experience
+    "铜钱" -> R.string.detail_coins
     "彩筹" -> R.string.detail_tokens
     "期物" -> R.string.detail_item
     "开始时间" -> R.string.detail_start_time
@@ -38,6 +40,7 @@ internal fun moduleDetailLabelResource(key: String): Int? = when (key) {
     "新行商运签" -> R.string.detail_new_merchant_blessing
     "新行商运签效果" -> R.string.detail_new_merchant_blessing_effect
     "时长" -> R.string.detail_duration
+    "随机时长" -> R.string.detail_random_duration
     "本次祈愿" -> R.string.detail_wishes
     "本金" -> R.string.field_principal
     "状态" -> R.string.about_status
@@ -49,6 +52,7 @@ internal fun moduleDetailLabelResource(key: String): Int? = when (key) {
     "运签" -> R.string.field_blessing
     "运签效果" -> R.string.detail_blessing_effect
     "领取奖励" -> R.string.detail_reward_claim
+    "养护结果" -> R.string.detail_courtyard_results
     else -> null
 }
 
@@ -91,7 +95,8 @@ internal fun formatModuleRecordDetails(
                 field.label == "类型" && lore?.optString("type") == "STORY" -> text(R.string.detail_story)
                 field.label == "奖励" && field.value == "已领取" -> text(R.string.detail_claimed)
                 field.label == "奖励" && field.value == "待领取" -> text(R.string.detail_unclaimed)
-                field.label == "阅历" && lore != null -> text(R.string.detail_experience_value, lore.optString("exp"))
+                field.label == "阅历" && lore != null -> text(R.string.detail_experience_value, dailyLoreExperience(lore).toString())
+                field.label == "铜钱" && lore != null -> text(R.string.detail_coins_value, lore.optString("coin"))
                 field.label == "彩筹" && lore != null -> text(R.string.detail_tokens_value, lore.optString("gem"))
 
                 field.label == "提示" && index == fields.lastIndex && lore == null &&

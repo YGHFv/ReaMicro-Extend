@@ -5,16 +5,14 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import org.luckypray.dexkit.result.MethodData
-import org.luckypray.dexkit.result.ClassData
 
 /** The optional native layout registry handles tables and nested scroll containers. */
 internal object HostScrollAnchorQueries {
     private fun List<MethodData>.one(role: String) = distinctBy { it.descriptor }.singleOrNull()
         ?: error("Scroll anchor $role is missing or ambiguous")
-    private fun ClassData.isMap(): Boolean = name == "java.util.Map" || interfaces.any { it.isMap() } || superClass?.isMap() == true
 
     fun query(bridge: DexKitBridge, apk: String, base: Map<String, String>, render: MethodData,
-        structured: Boolean): Map<String, String> = buildMap {
+        structured: Boolean, mapType: String): Map<String, String> = buildMap {
         if (!structured) return@buildMap
         val flow = HostDexCalls(apk)
         val recordText = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
@@ -47,8 +45,7 @@ internal object HostScrollAnchorQueries {
         val owner = requireNotNull(registration.declaredClass)
         put("class:scroll.anchor.registration", owner.descriptor)
         val element = base.getValue("class:org.epub.element.model.EpubElement")
-        val nodes = controller.fields.single { !Modifier.isStatic(it.modifiers) && it.type.isMap() }.type
-        for ((role, type) in listOf("element" to element, "map" to nodes.descriptor)) {
+        for ((role, type) in listOf("element" to element, "map" to mapType)) {
             val captured = flow.casts(registration.descriptor).filter { it.type == type }
                 .mapNotNull { (it.value as? HostDexCalls.Field)?.descriptor }.distinct().single()
             check(requireNotNull(bridge.getFieldData(captured)).declaredClassName == owner.name)

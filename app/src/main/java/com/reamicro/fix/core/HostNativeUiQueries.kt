@@ -117,6 +117,33 @@ internal object HostNativeUiQueries {
                 m.returnType?.methods?.any { it.isConstructor && it.paramTypeNames == listOf("int", "boolean", "java.lang.Object") } == true
         }.one("composable lambda factory")
         type("lambda", lambdaFactory.returnTypeName)
+        val applicationTheme = themeOwner.methods.filter { Modifier.isStatic(it.modifiers) &&
+            it.returnTypeName == "void" && it.paramCount == 3 &&
+                it.paramTypeNames[0] in listOf(function2, lambdaFactory.returnTypeName) &&
+                it.paramTypeNames.drop(1) == listOf(composer, "int")
+        }.one("application theme wrapper")
+        // The setter is in this wrapper (2.3.3) or a palette helper in the same owner.
+        // Never decode external/library invocation references as local DEX bodies.
+        val darkUpdates = (listOf(applicationTheme) + applicationTheme.invokes.filter {
+            it.className == themeOwner.name
+        }).distinctBy { it.descriptor }.flatMap { method ->
+            flow.calls(method.descriptor).mapNotNull { call ->
+                val update = bridge.getMethodData(call.descriptor) ?: return@mapNotNull null
+                val receiver = (call.arguments.firstOrNull() as? HostDexCalls.Field)?.descriptor
+                    ?.let(bridge::getFieldData) ?: return@mapNotNull null
+                if (Modifier.isStatic(update.modifiers) || update.paramTypeNames != List(2) { "java.lang.Object" } ||
+                    update.returnTypeName != "boolean" || !Modifier.isStatic(receiver.modifiers) ||
+                    receiver.typeName != update.className) return@mapNotNull null
+                receiver to update
+            }
+        }.distinctBy { it.first.descriptor to it.second.descriptor }
+        val (darkState, darkUpdate) = darkUpdates.singleOrNull()
+            ?: error("Native application theme dark state update is missing or ambiguous: $darkUpdates")
+        out["field:themeDarkState"] = darkState.descriptor
+        save("themeDarkGet", darkState.type.methods.filter { !Modifier.isStatic(it.modifiers) &&
+            it.isMethod && it.paramCount == 0 && it.returnTypeName == "java.lang.Object"
+        }.one("shared theme dark value"))
+        save("themeDarkUpdate", darkUpdate)
         type("function3", rd("content").declaredClass!!.interfaces.single { i ->
             i.methods.any { it.paramTypeNames == List(3) { "java.lang.Object" } && it.returnTypeName == "java.lang.Object" }
         }.name)

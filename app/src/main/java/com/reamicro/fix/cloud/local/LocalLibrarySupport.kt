@@ -7,17 +7,6 @@ import com.reamicro.fix.hook.webdav.*
 import com.reamicro.fix.reload.TaskCancellation
 import com.reamicro.fix.reload.cancellableQuery
 
-internal fun syntheticLocalLibraryBookEntry(path: String): LocalLibraryEntry =
-    LocalLibraryEntry(
-        name = path.substringAfterLast(':').decodeLocalPathPart().substringAfterLast('/').ifBlank { LOCAL_LIBRARY_TITLE },
-        path = path,
-        treeUri = "",
-        documentId = "",
-        isDirectory = false,
-        size = 0L,
-        updatedAt = System.currentTimeMillis(),
-    )
-
 internal fun localLibraryBookUrl(path: String): String =
     LOCAL_LIBRARY_SOURCE_PREFIX + path
 

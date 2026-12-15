@@ -47,7 +47,3 @@ internal data class SelectionSourceEdit(
         return (oldOffset + shifts[low]).coerceIn(0, text.length)
     }
 }
-
-internal fun holdSelectionPagerTransition(
-    sameSession: Boolean, samePage: Boolean, now: Long, deadline: Long,
-): Boolean = sameSession && !samePage && now < deadline

@@ -174,6 +174,33 @@ internal object HostDialogQueries {
         val parentType = requireNotNull(setParent.paramTypes.single())
         val root = type(composition.getValue("class:root"))
         check(generateSequence(root) { it.superClass }.any { it.name == setParent.className })
+        val windowRecomposer = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+            .usingEqStrings("ViewTreeLifecycleOwner not found from ")
+            .paramTypes("android.view.View"))).filter {
+            Modifier.isStatic(it.modifiers) && generateSequence(it.returnType) { owner -> owner.superClass }
+                .any { owner -> owner.descriptor == parentType.descriptor }
+        }.one("window recomposer")
+        // R8 inlines the setters. Follow each actual setTag(getOwner(source)) pair instead of resource names.
+        val ownerTags = flow.calls(windowConstructor.descriptor).filter {
+            it.descriptor == "Landroid/view/View;->setTag(ILjava/lang/Object;)V"
+        }.mapNotNull { call ->
+            val tag = call.arguments.getOrNull(1) as? HostDexCalls.Literal ?: return@mapNotNull null
+            val getterCall = call.arguments.getOrNull(2) as? HostDexCalls.Call ?: return@mapNotNull null
+            val getter = bridge.getMethodData(getterCall.descriptor) ?: return@mapNotNull null
+            if (!Modifier.isStatic(getter.modifiers) || getter.paramTypeNames != listOf("android.view.View") ||
+                getterCall.arguments != listOf(HostDexCalls.Parameter(3)) ||
+                getter.returnType?.let { Modifier.isInterface(it.modifiers) } != true)
+                return@mapNotNull null
+            check(flow.calls(getter.descriptor).any { read ->
+                read.descriptor == "Landroid/view/View;->getTag(I)Ljava/lang/Object;" &&
+                    read.arguments.getOrNull(1) == tag
+            }) { "Native owner getter and setter tags differ" }
+            tag.value to getter
+        }.distinctBy { it.first }.sortedBy { it.first }
+        check(ownerTags.size == 3 && ownerTags.map { it.second.returnTypeName }.distinct().size == 3)
+        check(ownerTags.any { (_, getter) -> windowRecomposer.invokes.any { it.descriptor == getter.descriptor } }) {
+            "Native window recomposer no longer reads the copied lifecycle owner"
+        }
         val rememberContext = nativeDialog.invokes.filter {
             Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf(composer) &&
                 generateSequence(it.returnType) { owner -> owner.superClass }.any { owner ->
@@ -196,9 +223,21 @@ internal object HostDialogQueries {
                 it.paramTypeNames[2] == method(ui.getValue("method:typography")).returnTypeName &&
                 it.paramTypeNames.drop(3) == listOf(function2.name, composer, "int", "int")
         }.one("material theme content")
-        val themeCallers = theme.callers.filter { it.isMethod }.distinctBy { it.descriptor }
+        // The application wrapper may already be inlined into the host's root content.
+        val themeCallers = (theme.callers + themeEntry.callers).filter { it.isMethod }.distinctBy { it.descriptor }
             .sortedBy { it.descriptor }
         check(themeCallers.size in 1..64 && themeCallers.any { it.descriptor == themeEntry.descriptor })
+        val darkUpdate = ui.getValue("method:themeDarkUpdate")
+        val darkState = ui.getValue("field:themeDarkState")
+        val themeWriters = (listOf(themeEntry) + themeEntry.invokes.filter { it.className == themeOwner.name })
+            .filter { writer -> Modifier.isStatic(writer.modifiers) &&
+                writer.paramTypeNames.count { it == composer } == 1 &&
+                writer.invokes.any { it.descriptor == darkUpdate } &&
+                writer.usingFields.any { it.field.descriptor == darkState }
+            }.distinctBy { it.descriptor }.sortedBy { it.descriptor }
+        check(themeWriters.isNotEmpty()) { "Application theme dark writers unavailable" }
+        val themeWriterCallers = themeWriters.flatMap { it.callers }.distinctBy { it.descriptor }
+            .sortedBy { it.descriptor }
         return linkedMapOf(
             "class:activity" to composition.getValue("class:activity"),
             "class:root" to root.descriptor,
@@ -231,6 +270,7 @@ internal object HostDialogQueries {
             "value:themeContent" to "3",
             "value:themeComposer" to "4",
             "method:setParent" to setParent.descriptor,
+            "method:windowRecomposer" to windowRecomposer.descriptor,
             "method:setContent" to composition.getValue("method:setContent"),
             "method:dispose" to composition.getValue("method:dispose"),
             "method:dpInt" to dpInt.descriptor,
@@ -240,8 +280,17 @@ internal object HostDialogQueries {
             "value:promptMask" to promptMask.toString(),
             "value:propertiesArgument" to propertiesArgument.toString(),
         ).apply {
+            ownerTags.forEachIndexed { index, (tag, getter) ->
+                put("method:viewOwner.$index", getter.descriptor)
+                put("value:viewOwner.$index.tag", tag.toString())
+            }
             renderCallers.forEachIndexed { index, caller -> put("method:renderCaller.$index", caller.descriptor) }
             themeCallers.forEachIndexed { index, caller -> put("method:themeCaller.$index", caller.descriptor) }
+            themeWriters.forEachIndexed { index, writer ->
+                put("method:themeWriter.$index", writer.descriptor)
+                put("value:themeWriter.$index.composer", writer.paramTypeNames.indexOf(composer).toString())
+            }
+            themeWriterCallers.forEachIndexed { index, caller -> put("method:themeWriterCaller.$index", caller.descriptor) }
             putAll(HostSentenceDialogQueries.query(bridge, apk, ui, nativeDialog, propertiesConstructor))
         }
     }

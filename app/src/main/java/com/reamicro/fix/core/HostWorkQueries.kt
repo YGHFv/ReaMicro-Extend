@@ -43,8 +43,11 @@ internal object HostWorkQueries {
         result["class:snapshot"] = snapshot.descriptor
         val records = HostRecordQueries.query(apk, mapOf("class:state" to state.descriptor,
             "class:handle" to handle.descriptor, "class:snapshot" to snapshot.descriptor))
-        for ((role, names) in mapOf("state" to HostWorkBindings.STATE_FIELDS,
-            "handle" to listOf("id", "state"), "snapshot" to HostWorkBindings.SNAPSHOT_FIELDS)) {
+        fun recordFields(role: String, required: List<String>) = required +
+            listOf("isCompacting").filter { "field:$role#$it" in records }
+        val stateFields = recordFields("state", HostWorkBindings.STATE_FIELDS)
+        for ((role, names) in mapOf("state" to stateFields,
+            "handle" to listOf("id", "state"), "snapshot" to recordFields("snapshot", HostWorkBindings.SNAPSHOT_FIELDS))) {
             for (name in names) field("$role.$name", records.getValue("field:$role#$name"))
         }
         val flowType = requireNotNull(bridge.getFieldData(result.getValue("field:handle.state"))).type
@@ -68,7 +71,7 @@ internal object HostWorkQueries {
             }
             check(slots.toSet().size == names.size)
         }
-        recordConstructor("state", state, HostWorkBindings.STATE_FIELDS)
+        recordConstructor("state", state, stateFields)
         recordConstructor("handle", handle, listOf("id", "state"))
         val create = method("create", tracker.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
             it.paramTypeNames == listOf("java.lang.String", "java.lang.String", "java.lang.String", state.name) &&

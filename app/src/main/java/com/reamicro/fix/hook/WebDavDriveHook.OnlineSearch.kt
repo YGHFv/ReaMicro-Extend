@@ -650,28 +650,6 @@ internal fun WebDavDriveHook.buildOnlineSearchRequest(source: OnlineSourceEntry,
     return OnlineSearchRequest(url, method, body, charset, headers)
 }
 
-internal fun WebDavDriveHook.buildOnlineSearchUrl(source: OnlineSourceEntry, query: String): String {
-    val text = source.searchUrl.trim()
-    val raw = if (text.startsWith("@js:", ignoreCase = true) || text.startsWith("<js>", ignoreCase = true)) {
-        text
-    } else {
-        text.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
-    }
-    if (raw.startsWith("@js:", ignoreCase = true) || raw.startsWith("<js>", ignoreCase = true)) {
-        return buildOnlineSearchUrlFromJs(source, raw, query)
-    }
-    val urlPart = raw.substringBefore(",{").substringBefore(", {").trim()
-    val resolved = applyOnlineTemplate(
-        urlPart,
-        null,
-        sourceBaseUrl(source),
-        query,
-        encodeQuery = true,
-        source = source,
-    )
-    return resolveOnlineUrl(sourceBaseUrl(source), resolved)
-}
-
 internal fun WebDavDriveHook.buildOnlineSearchUrlFromJs(source: OnlineSourceEntry, raw: String, query: String): String {
     val context = currentApplicationContext() ?: currentContext()
     OnlineSourceTrxsCompat.searchUrl(source, query, page = 1)
@@ -1126,7 +1104,6 @@ internal fun WebDavDriveHook.normalizeOnlineCoverUrl(source: OnlineSourceEntry, 
         }
     }
     if (!resolved.startsWith("http://", ignoreCase = true)) {
-
         val misrouted = runCatching { URI(resolved) }.getOrNull()
         val apiHost = runCatching { URI(sourceBaseUrl(source).ifBlank { baseUrl }) }.getOrNull()?.host
         if (misrouted != null && !apiHost.isNullOrBlank() &&

@@ -116,6 +116,70 @@ internal object HostReaderMenuQueries {
         // 新版通过函数接口调用合并回调，直接调用者可能为空；创建菜单的入口同样需要去优化。
         (body.callers + body.declaredClass!!.methods.filter { it.isConstructor }.flatMap { it.callers })
             .filter { it.isMethod }.distinctBy { it.descriptor }.forEachIndexed { i, m -> method("caller.$i", m) }
+        queryReaderTheme(bridge, base, ui, out)
         return out
+    }
+
+    private fun queryReaderTheme(bridge: DexKitBridge, base: Map<String, String>,
+        ui: Map<String, String>, out: MutableMap<String, String>) {
+        val composer = requireNotNull(bridge.getMethodData(ui.getValue("method:title"))).paramTypeNames[2]
+        val function = requireNotNull(bridge.getClassData(ui.getValue("class:function2")))
+        val session = requireNotNull(bridge.getClassData(out.getValue("class:session")))
+        val theme = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings("__none__")))
+            .filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+                it.paramTypeNames == listOf(function.name, composer, "int") }.one("reader theme")
+        val dark = theme.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "boolean" &&
+            it.paramTypeNames == listOf(composer) }.one("reader dark mode")
+        val mode = dark.usingFields.map { it.field }.filter { !Modifier.isStatic(it.modifiers) &&
+            it.declaredClassName == session.name }.distinctBy { it.descriptor }.single()
+        val value = mode.type.methods.filter { !Modifier.isStatic(it.modifiers) && it.isMethod &&
+            it.paramCount == 0 && it.returnTypeName == "java.lang.Object" }.one("reader mode StateFlow value")
+        val background = requireNotNull(bridge.getMethodData(base.getValue(
+            "method:app.zhendong.reamicro.ui.reader.components.EpubContainerKt#EpubBackground")))
+        val controller = background.declaredClass!!.methods.filter { Modifier.isStatic(it.modifiers) &&
+            it.returnTypeName == background.paramTypeNames[0] &&
+            it.paramTypeNames == listOf("long", background.paramTypeNames[0], composer, "int") }
+            .one("reader background state")
+        out["method:readerTheme"] = theme.descriptor
+        out["method:readerDark"] = dark.descriptor
+        out["field:readerDark"] = mode.descriptor
+        out["method:readerFlowValue"] = value.descriptor
+        out["method:readerBackground"] = background.descriptor
+        out["method:readerBackgroundState"] = controller.descriptor
+        out["class:readerFlow"] = mode.type.descriptor
+        out["class:readerBackground"] = background.paramTypes[0].descriptor
+        dark.callers.distinctBy { it.descriptor }.forEachIndexed { index, caller ->
+            out["method:readerDarkCaller.$index"] = caller.descriptor
+        }
+        val darkUpdate = requireNotNull(bridge.getMethodData(ui.getValue("method:themeDarkUpdate")))
+        val darkState = ui.getValue("field:themeDarkState")
+        val themeWriters = darkUpdate.callers.filter { writer ->
+            Modifier.isStatic(writer.modifiers) && writer.paramTypeNames.count { it == composer } == 1 &&
+                writer.usingFields.any { it.field.descriptor == darkState }
+        }.distinctBy { it.descriptor }
+        check(themeWriters.isNotEmpty()) { "Native shared theme dark writers unavailable" }
+        themeWriters.forEachIndexed { index, writer ->
+            out["method:previewThemeWriter.$index"] = writer.descriptor
+            out["value:previewThemeWriter.$index.composer"] = writer.paramTypeNames.indexOf(composer).toString()
+        }
+        themeWriters.flatMap { it.callers }.distinctBy { it.descriptor }.forEachIndexed { index, caller ->
+            out["method:previewThemeCaller.$index"] = caller.descriptor
+        }
+        // Keep image/texture loading effects, but prevent this read-only preview from
+        // launching the native background editor's preference-maintenance callbacks.
+        val callbacks = controller.invokes.filter { it.isConstructor && session.name in it.paramTypeNames &&
+            it.declaredClass!!.interfaces.any { type -> type.name == function.name } }
+            .map { requireNotNull(it.declaredClass) }.distinctBy { it.descriptor }
+        check(callbacks.isNotEmpty()) { "Native background maintenance callbacks unavailable" }
+        callbacks.forEachIndexed { index, callback -> out["class:previewMaintenance.$index"] = callback.descriptor }
+        val effects = controller.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+            it.paramTypeNames.count { type -> type == function.name } == 1 &&
+            it.paramTypeNames.count { type -> type == composer } == 1 }.distinctBy { it.descriptor }
+        check(effects.isNotEmpty()) { "Native background effects unavailable" }
+        effects.forEachIndexed { index, effect ->
+            out["method:previewEffect.$index"] = effect.descriptor
+            out["value:previewEffect.$index.callback"] = effect.paramTypeNames.indexOf(function.name).toString()
+            out["value:previewEffect.$index.composer"] = effect.paramTypeNames.indexOf(composer).toString()
+        }
     }
 }

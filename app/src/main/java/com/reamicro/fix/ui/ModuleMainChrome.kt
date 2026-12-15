@@ -1,25 +1,14 @@
 package com.reamicro.fix.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.captionBar
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,16 +17,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.basic.FloatingToolbarDefaults
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurDefaults
@@ -47,13 +33,13 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.EdgeStrokes
+import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
-import top.yukonga.miuix.kmp.theme.LocalContentColor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.runtime.remember
 
 @Composable
 internal fun ModuleTopBar(
@@ -70,7 +56,7 @@ internal fun ModuleTopBar(
     val blurred = settings.blurEnabled && supported
     val surface = MiuixTheme.colorScheme.surface
     val dark = surface.luminance() < 0.5f
-    val glassTopBar = config.glassComponents
+    val glassTopBar = config.glassTopBar
     val progressive = settings.topBarBlur == ModuleTopBarBlur.Progressive
     val gaussianColors = BlurDefaults.blurColors(
         blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.87f))),
@@ -78,7 +64,13 @@ internal fun ModuleTopBar(
     val progressiveColors = BlurDefaults.blurColors(
         blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.3f))),
     )
-    Box {
+    val miuixNavigationIcon: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalModuleToolbarUsesCoui provides false, content = navigationIcon)
+    }
+    val miuixActions: @Composable RowScope.() -> Unit = {
+        CompositionLocalProvider(LocalModuleToolbarUsesCoui provides false) { actions() }
+    }
+    Box(Modifier.background(surface)) {
         // GlassTopAppBar owns its progressive band. A separate Gaussian surface keeps the
         // "Gaussian" option a real uniform blur rather than its non-progressive gradient mask.
         if (blurred && (!glassTopBar || !progressive)) {
@@ -112,8 +104,8 @@ internal fun ModuleTopBar(
                 title = title,
                 isContentScrolled = isContentScrolled,
                 largeTitle = title,
-                navigationIcon = navigationIcon,
-                actions = actions,
+                navigationIcon = miuixNavigationIcon,
+                actions = miuixActions,
                 scrollBehavior = scrollBehavior,
                 backdrop = if (blurred) backdrop else null,
                 progressiveBlur = blurred && progressive,
@@ -126,8 +118,8 @@ internal fun ModuleTopBar(
             TopAppBar(
                 title = title,
                 largeTitle = title,
-                navigationIcon = navigationIcon,
-                actions = actions,
+                navigationIcon = miuixNavigationIcon,
+                actions = miuixActions,
                 scrollBehavior = scrollBehavior,
                 color = if (blurred) Color.Transparent else surface,
             )
@@ -147,16 +139,15 @@ internal fun ModuleBottomBar(
     val settings = config.active
     if (!settings.showNavigation) return
     val supported = isRuntimeShaderSupported()
-    val blurred = settings.glassEnabled && settings.blurEnabled && supported
+    val blurred = settings.blurEnabled && supported
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     if (settings.bottomBarStyle == ModuleBottomBarStyle.Off) {
         val surface = MiuixTheme.colorScheme.surface
-        val barBlurred = settings.blurEnabled && supported
         val barColors = BlurDefaults.blurColors(
             blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.8f))),
         )
         NavigationBar(
-            modifier = if (barBlurred) {
+            modifier = if (blurred) {
                 Modifier.textureBlur(
                     backdrop = backdrop,
                     shape = RectangleShape,
@@ -166,7 +157,7 @@ internal fun ModuleBottomBar(
             } else {
                 Modifier
             },
-            color = if (barBlurred) Color.Transparent else surface,
+            color = if (blurred) Color.Transparent else surface,
             mode = settings.navigationMode,
         ) {
             icons.forEachIndexed { index, icon ->
@@ -201,51 +192,31 @@ internal fun ModuleBottomBar(
         )
         return
     }
-    val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val captionInset by animateDpAsState(
-        targetValue = WindowInsets.captionBar.asPaddingValues().calculateBottomPadding(),
-        animationSpec = tween(durationMillis = 300),
-        label = "moduleFloatingCaptionInset",
-    )
-    val bottomInset = maxOf(navigationInset, captionInset)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(
-                WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
-            )
-            .padding(horizontal = 24.dp)
-            .padding(bottom = if (bottomInset > 0.dp) bottomInset + 8.dp else 28.dp),
-        contentAlignment = Alignment.Center,
+    val surface = MiuixTheme.colorScheme.surfaceContainer
+    val shape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
+    FloatingNavigationBar(
+        horizontalAlignment = when (settings.bottomBarPosition) {
+            ModuleBottomBarPosition.Center -> Alignment.CenterHorizontally
+            ModuleBottomBarPosition.Start -> Alignment.Start
+            ModuleBottomBarPosition.End -> Alignment.End
+        },
+        color = if (blurred) Color.Transparent else surface,
+        modifier = if (blurred) {
+            Modifier.textureBlur(
+                backdrop = backdrop,
+                shape = shape,
+                blurRadius = 25f,
+                colors = BlurDefaults.blurColors(blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.6f)))),
+            ).edgeStroke(shape, if (dark) EdgeStrokes.MiddleDark else EdgeStrokes.MiddleLight)
+        } else Modifier,
     ) {
-        val height = maxOf(64.dp, (33f + 28f * LocalDensity.current.fontScale).dp)
-        FloatingBottomBar(
-            modifier = Modifier.widthIn(max = 600.dp),
-            selectedIndex = selectedIndex,
-            onSelected = onSelect,
-            backdrop = backdrop,
-            tabsCount = titles.size,
-            isBlurEnabled = blurred,
-            height = height,
-        ) { activate ->
-            icons.forEachIndexed { index, icon ->
-                FloatingBottomBarItem(
-                    selected = selectedIndex == index,
-                    onClick = { activate(index) },
-                    modifier = Modifier.defaultMinSize(minWidth = 76.dp),
-                ) {
-                    Icon(icon, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(24.dp))
-                    Text(
-                        text = titles[index],
-                        color = LocalContentColor.current,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+        icons.forEachIndexed { index, icon ->
+            FloatingNavigationBarItem(
+                selected = selectedIndex == index,
+                onClick = { onSelect(index) },
+                icon = icon,
+                label = titles[index],
+            )
         }
     }
 }

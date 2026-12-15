@@ -26,6 +26,8 @@ internal object HostReaderWindowBindings {
         fun constructor(role: String) = members.constructor(role)
         fun index(role: String) = values.getValue("value:$role").toInt()
         fun pages(vm: Any) = field("vm.pages").get(vm) as Map<*, *>
+        fun textConversion(vm: Any): Boolean? =
+            if ("field:vm.textConversion" in values) field("vm.textConversion").getBoolean(vm) else null
         fun forward(vm: Any) = field("vm.forward").get(vm) as Map<*, *>
         fun pair(value: Any): Pair<Int, Int> {
             require(type("pair").isInstance(value))
@@ -58,8 +60,12 @@ internal object HostReaderWindowBindings {
         })
         val recenter = s.method("recenter")
         check(!Modifier.isStatic(recenter.modifiers) && recenter.declaringClass == s.type("vm") && recenter.returnType == any &&
-            recenter.parameterCount == 4 && recenter.parameterTypes.take(3) == listOf(int, s.type("epub"), s.type("cfi")) &&
+            recenter.parameterCount in 4..5 && recenter.parameterTypes.take(3) == listOf(int, s.type("epub"), s.type("cfi")) &&
             s.type("continuation").isAssignableFrom(recenter.parameterTypes.last()))
+        if (recenter.parameterCount == 5) {
+            check(recenter.parameterTypes[3] == java.lang.Boolean.TYPE)
+            field("vm.textConversion", "vm", java.lang.Boolean.TYPE)
+        }
         instance("getPage", "vm", s.type("page"), listOf(int)); instance("publish", "publisher", any, listOf(any))
         val ctor = s.constructor("publisher"); check(ctor.declaringClass == s.type("publisher"))
         for (role in listOf("pages", "forward", "reverse")) {

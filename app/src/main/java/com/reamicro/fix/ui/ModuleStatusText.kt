@@ -10,6 +10,11 @@ internal data class ModulePawnOption(
     val hint: String,
 )
 
+internal fun selectAllPawnOptions(options: List<ModulePawnOption>, picked: MutableList<String>) {
+    // A backup can protect IDs absent from the current catalog.
+    for (option in options) if (option.value !in picked) picked.add(option.value)
+}
+
 internal fun modulePawnSelectionSummary(context: Context, options: List<ModulePawnOption>, picked: Set<String>): String {
     val locked = options.count { it.value in picked }
     return when {
@@ -19,9 +24,8 @@ internal fun modulePawnSelectionSummary(context: Context, options: List<ModulePa
     }
 }
 
-internal fun modulePawnOptionLabel(context: Context, option: ModulePawnOption): String {
-    if (option.hint.isBlank()) return option.label
-
+internal fun modulePawnOptionHint(context: Context, option: ModulePawnOption): String? {
+    if (option.hint.isBlank()) return null
     val hintRes = when (option.value) {
         "11", "13", "18" -> R.string.pawn_hint_inheritance
         "12", "14", "15" -> R.string.pawn_hint_blessing
@@ -30,6 +34,5 @@ internal fun modulePawnOptionLabel(context: Context, option: ModulePawnOption): 
         "name:青圭" -> R.string.pawn_hint_recruitment
         else -> null
     }
-    val hint = hintRes?.let { context.getString(it) } ?: option.hint
-    return context.getString(R.string.pawn_item_with_hint, option.label, hint)
+    return hintRes?.let { context.getString(it) } ?: option.hint
 }

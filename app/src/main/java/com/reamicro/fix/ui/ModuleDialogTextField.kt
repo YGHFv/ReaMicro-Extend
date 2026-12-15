@@ -1,15 +1,18 @@
 package com.reamicro.fix.ui
 
-import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import top.yukonga.miuix.kmp.basic.TextField
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.textfield.UnderlinedTextField as CouiUnderlinedTextField
 import top.yukonga.miuix.kmp.glass.GlassTextField
 
-/** Match the input material to the dialog surface selected by the application theme. */
+/** Upstream dialogs always use [GlassTextField]; it stays opaque when no backdrop is sampled. */
 @Composable
 internal fun ModuleDialogTextField(
     state: TextFieldState,
@@ -19,26 +22,44 @@ internal fun ModuleDialogTextField(
     lineLimits: TextFieldLineLimits = TextFieldLineLimits.Default,
     inputTransformation: InputTransformation? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    onKeyboardAction: KeyboardActionHandler? = null,
+    useLabelAsPlaceholder: Boolean = false,
+    couiTitle: String? = if (useLabelAsPlaceholder) null else label,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
-    if (useModuleGlass()) {
-        GlassTextField(
+    if (isModuleCouiStyle()) {
+        val (minLines, maxLines) = when (lineLimits) {
+            TextFieldLineLimits.SingleLine -> 1 to 1
+            is TextFieldLineLimits.MultiLine -> lineLimits.minHeightInLines to lineLimits.maxHeightInLines
+            else -> 1 to 4
+        }
+        CouiUnderlinedTextField(
+            modifier = modifier.defaultMinSize(minHeight = CouiPageDefaults.rowMinHeight),
+            contentPadding = CouiDialogRowPadding,
             state = state,
-            label = label,
-            modifier = modifier,
             enabled = enabled,
-            lineLimits = lineLimits,
-            inputTransformation = inputTransformation,
+            clearable = trailingIcon == null,
+            minLines = minLines,
+            maxLines = maxLines,
             keyboardOptions = keyboardOptions,
-        )
-    } else {
-        TextField(
-            state = state,
-            label = label,
-            modifier = modifier,
-            enabled = enabled,
-            lineLimits = lineLimits,
+            onKeyboardAction = onKeyboardAction,
             inputTransformation = inputTransformation,
-            keyboardOptions = keyboardOptions,
+            title = couiTitle,
+            placeholder = label,
+            trailing = trailingIcon,
         )
+        return
     }
+    GlassTextField(
+        state = state,
+        label = label,
+        useLabelAsPlaceholder = useLabelAsPlaceholder,
+        modifier = modifier,
+        enabled = enabled,
+        lineLimits = lineLimits,
+        inputTransformation = inputTransformation,
+        keyboardOptions = keyboardOptions,
+        onKeyboardAction = onKeyboardAction,
+        trailingIcon = trailingIcon,
+    )
 }

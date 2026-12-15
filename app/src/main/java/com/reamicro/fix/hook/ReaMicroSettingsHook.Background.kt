@@ -3,31 +3,18 @@ package com.reamicro.fix.hook
 import com.reamicro.fix.reload.runOnModuleUiThread
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Rect
 import android.net.Uri
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
-import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.Toast
 import com.reamicro.fix.settings.ModuleSettings
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
-import java.util.Locale
 import com.reamicro.fix.hook.settings.*
 import com.reamicro.fix.hook.ReaMicroSettingsHook.SettingsDialogColors
-
-internal fun ReaMicroSettingsHook.profileBackgroundColorSummary(value: String): String =
-    profileBackgroundArgbHex(profileBackgroundColorValue(value))
 
 internal fun ReaMicroSettingsHook.profileBackgroundCropPositionSummary(value: String): String =
     PROFILE_BACKGROUND_CROP_POSITION_OPTIONS.firstOrNull { it.value == value }?.title
@@ -199,91 +186,6 @@ internal fun ReaMicroSettingsHook.openProfileBackgroundPercentDialog(
     }
 }
 
-internal fun ReaMicroSettingsHook.openProfileBackgroundColorDialog() {
-    val current = profileBackgroundArgbHex(profileBackgroundColorValue(settings.snapshot().profileBackgroundColor))
-    openProfileBackgroundCustomColorDialog(current)
-}
-
-internal fun ReaMicroSettingsHook.openProfileBackgroundCustomColorDialog(initialHex: String) {
-    val activity = activityProvider() ?: return
-    activity.runOnModuleUiThread {
-        runCatching {
-            val colors = SettingsDialogColors(activity)
-            val dialog = settingsDialog(activity)
-            val card = settingsDialogCard(activity, colors)
-            card.addView(settingsDialogTitle(activity, "\u80cc\u666f\u989c\u8272", colors))
-            var pendingHex = profileBackgroundNormalizeArgbHexOrNull(initialHex)
-                ?: ModuleSettings.DEFAULT_PROFILE_BACKGROUND_COLOR
-            val previewRow = profileBackgroundColorPreviewRow(activity, pendingHex, colors)
-            val input = settingsDialogInput(activity, "#AARRGGBB", singleLine = true, colors = colors).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                setText(pendingHex)
-                selectAll()
-            }
-            val status = settingsDialogStatus(activity, pendingHex, colors)
-
-            fun updatePreview(raw: String) {
-                val normalized = profileBackgroundNormalizeArgbHexOrNull(raw)
-                if (normalized == null) {
-                    status.text = "\u989c\u8272\u503c\u683c\u5f0f\u4e0d\u6b63\u786e"
-                    status.setTextColor(colors.destructiveText)
-                    return
-                }
-                pendingHex = normalized
-                status.text = normalized
-                status.setTextColor(colors.body)
-                previewRow.background = settingsRoundedRect(
-                    profileBackgroundColorValue(normalized),
-                    settingsDp(activity, 8),
-                    colors.border,
-                )
-            }
-
-            input.addTextChangedListener(
-                object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                        updatePreview(s?.toString().orEmpty())
-                    }
-
-                    override fun afterTextChanged(s: Editable?) = Unit
-                },
-            )
-            card.addView(previewRow)
-            card.addView(input)
-            card.addView(status)
-
-            val actions = settingsDialogActions(activity)
-            actions.addView(
-                settingsDialogButton(activity, "\u53d6\u6d88", colors, SettingsDialogButtonRole.Neutral).apply {
-                    setOnClickListener { dialog.dismiss() }
-                },
-                settingsDialogButtonParams(activity),
-            )
-            actions.addView(
-                settingsDialogButton(activity, "\u5b8c\u6210", colors).apply {
-                    setOnClickListener {
-                        val normalized = profileBackgroundNormalizeArgbHexOrNull(input.text?.toString().orEmpty())
-                        if (normalized == null) {
-                            Toast.makeText(activity, "\u989c\u8272\u503c\u683c\u5f0f\u4e0d\u6b63\u786e", Toast.LENGTH_SHORT).show()
-                            return@setOnClickListener
-                        }
-                        settings.setProfileBackgroundColor(normalized)
-                        dialog.dismiss()
-                        bumpProfileBackgroundVersion()
-                    }
-                },
-                settingsDialogButtonParams(activity),
-            )
-            card.addView(actions)
-            showSettingsDialog(dialog, card, activity)
-        }.onFailure {
-            HookRuntime.log("ReaMicro LSP profile custom color dialog failed: ${it.stackTraceToString()}")
-        }
-    }
-}
-
 internal fun ReaMicroSettingsHook.openProfileBackgroundDisplayModeDialog() {
     openProfileBackgroundOptionDialog(
         title = "\u663e\u793a\u65b9\u5f0f",
@@ -345,63 +247,6 @@ internal fun ReaMicroSettingsHook.openProfileBackgroundOptionDialog(
             HookRuntime.log("$LOG_PREFIX profile background $logName dialog failed: ${it.stackTraceToString()}")
         }
     }
-}
-
-internal fun ReaMicroSettingsHook.profileBackgroundColorPreviewRow(
-    context: Context,
-    hex: String,
-    colors: SettingsDialogColors,
-): View =
-    View(context).apply {
-        background = settingsRoundedRect(profileBackgroundColorValue(hex), settingsDp(context, 8), colors.border)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            settingsDp(context, 52),
-        ).apply { bottomMargin = settingsDp(context, 10) }
-    }
-
-internal fun ReaMicroSettingsHook.profileBackgroundNormalizeArgbHexOrNull(value: String): String? {
-    val normalized = value.trim().removePrefix("#")
-    if (!normalized.matches(Regex("^[0-9a-fA-F]{6}$")) &&
-        !normalized.matches(Regex("^[0-9a-fA-F]{8}$"))
-    ) {
-        return null
-    }
-    val argb = when (normalized.length) {
-        6 -> "FF$normalized"
-        8 -> normalized
-        else -> return null
-    }
-    return "#${argb.uppercase(Locale.US)}"
-}
-
-internal fun ReaMicroSettingsHook.profileBackgroundColorValue(hex: String): Int {
-    val normalized = hex.trim().removePrefix("#")
-    return runCatching {
-        when (normalized.length) {
-            8 -> normalized.toLong(16).toInt()
-            6 -> (0xFF shl 24) or normalized.toInt(16)
-            else -> 0x80000000.toInt()
-        }
-    }.getOrDefault(0x80000000.toInt())
-}
-
-internal fun ReaMicroSettingsHook.profileBackgroundArgbHex(argb: Int): String =
-    String.format(Locale.US, "#%08X", argb)
-
-internal fun ReaMicroSettingsHook.drawPreviewBitmapByBackgroundSize(
-    canvas: Canvas,
-    bitmap: Bitmap,
-    dst: Rect,
-    backgroundSize: String,
-) {
-    if (backgroundSize.contains("100% 100%", ignoreCase = true) ||
-        backgroundSize.contains("stretch", ignoreCase = true)
-    ) {
-        canvas.drawBitmap(bitmap, null, dst, null)
-        return
-    }
-    drawPreviewCoverBitmap(canvas, bitmap, dst)
 }
 
 internal fun ReaMicroSettingsHook.openProfileBackgroundImagePicker() {
@@ -475,7 +320,6 @@ internal fun ReaMicroSettingsHook.removeProfileBackgroundImage() {
         return
     }
     runCatching {
-
         File(activity.filesDir, "profile_background").listFiles()?.forEach { it.delete() }
         settings.setProfileBackgroundImage("")
         settings.setProfileBackgroundImageUrl("")

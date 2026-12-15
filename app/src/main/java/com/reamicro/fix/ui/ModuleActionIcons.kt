@@ -1,102 +1,59 @@
 package com.reamicro.fix.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathNode
-import androidx.compose.ui.unit.dp
+import com.itos.coui.icons.CouiIcons
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Delete
-import top.yukonga.miuix.kmp.icon.glass.Info
-import top.yukonga.miuix.kmp.icon.glass.Play
-import top.yukonga.miuix.kmp.icon.glass.SettingsOutline
-import top.yukonga.miuix.kmp.icon.glass.Sort
-import top.yukonga.miuix.kmp.icon.glass.SelectAll
-import top.yukonga.miuix.kmp.icon.glass.Contacts
-import top.yukonga.miuix.kmp.icon.glass.Close
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Contacts
+import top.yukonga.miuix.kmp.icon.symbol.Copy
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.icon.symbol.SelectAll
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Sort1
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.VariableSymbol
 
-internal enum class ModuleActionIcon { Play, Settings, Info, Delete, Sort, SelectAll, Close, Accounts, Export, Copy }
+/**
+ * Measured optical calibration for Miuix variable symbols so top-bar left & right icons share
+ * a consistent visual cap height (~69% of nominal box) and dead-centered horizontal/vertical axis.
+ */
+internal data class SymbolOpticalSpec(
+    val scale: Float = 1f,
+    val offsetXFraction: Float = 0f,
+    val offsetYFraction: Float = 0f,
+    val weight: Float = SymbolWeights.Regular,
+)
+
+internal object ToolbarBackOpticalSpecs {
+    val GlassBack = SymbolOpticalSpec(scale = 0.91f, offsetXFraction = 0.032f, weight = 350f)
+    val StandardBack = SymbolOpticalSpec(scale = 1.04f, weight = 340f)
+}
+
+internal enum class ModuleActionIcon(
+    val symbol: VariableSymbol,
+    val opticalSpec: SymbolOpticalSpec,
+) {
+    Play(MiuixIcons.Symbol.Play, SymbolOpticalSpec(scale = 0.96f, offsetXFraction = -0.025f, weight = 340f)),
+    Settings(MiuixIcons.Symbol.Settings, SymbolOpticalSpec(scale = 0.91f, weight = 330f)),
+    Delete(MiuixIcons.Symbol.Delete, SymbolOpticalSpec(scale = 0.87f, weight = 330f)),
+    Sort(MiuixIcons.Symbol.Sort1, SymbolOpticalSpec(scale = 1.07f, offsetYFraction = -0.016f, weight = 335f)),
+    SelectAll(MiuixIcons.Symbol.SelectAll, SymbolOpticalSpec(scale = 0.99f, weight = 330f)),
+    Close(MiuixIcons.Symbol.Close1, SymbolOpticalSpec(scale = 1.12f, weight = 340f)),
+    Accounts(MiuixIcons.Symbol.Contacts, SymbolOpticalSpec(scale = 0.95f, offsetYFraction = -0.010f, weight = 330f)),
+    Export(MiuixIcons.Symbol.Download, SymbolOpticalSpec(scale = 0.87f, weight = 330f)),
+    Copy(MiuixIcons.Symbol.Copy, SymbolOpticalSpec(scale = 0.88f, weight = 330f)),
+}
 
 @Composable
-internal fun moduleActionIcon(icon: ModuleActionIcon): ImageVector = when (icon) {
-    ModuleActionIcon.Play -> MiuixIcons.Glass.Play
-    ModuleActionIcon.Settings -> MiuixIcons.Glass.SettingsOutline
-    ModuleActionIcon.Info -> MiuixIcons.Glass.Info
-    ModuleActionIcon.Delete -> MiuixIcons.Glass.Delete
-    ModuleActionIcon.Sort -> MiuixIcons.Glass.Sort
-    ModuleActionIcon.SelectAll -> MiuixIcons.Glass.SelectAll
-    ModuleActionIcon.Close -> MiuixIcons.Glass.Close
-    ModuleActionIcon.Accounts -> MiuixIcons.Glass.Contacts
-    ModuleActionIcon.Export -> ModuleExportIcon
-    ModuleActionIcon.Copy -> ModuleCopyIcon
-}
-
-private val ModuleExportIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "ModuleExport",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        addPath(
-            pathData = listOf(
-                PathNode.MoveTo(12f, 3.5f),
-                PathNode.LineTo(12f, 14.5f),
-                PathNode.MoveTo(7.75f, 10.5f),
-                PathNode.LineTo(12f, 14.75f),
-                PathNode.LineTo(16.25f, 10.5f),
-                PathNode.MoveTo(4.5f, 15.5f),
-                PathNode.LineTo(4.5f, 18.25f),
-                PathNode.QuadTo(4.5f, 20f, 6.25f, 20f),
-                PathNode.LineTo(17.75f, 20f),
-                PathNode.QuadTo(19.5f, 20f, 19.5f, 18.25f),
-                PathNode.LineTo(19.5f, 15.5f),
-            ),
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.8f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        )
-    }.build()
-}
-
-private val ModuleCopyIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "ModuleCopy",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        addPath(
-            pathData = listOf(
-                PathNode.MoveTo(9.5f, 8.5f),
-                PathNode.LineTo(17.5f, 8.5f),
-                PathNode.QuadTo(19.2f, 8.5f, 19.2f, 10.2f),
-                PathNode.LineTo(19.2f, 18.2f),
-                PathNode.QuadTo(19.2f, 19.9f, 17.5f, 19.9f),
-                PathNode.LineTo(9.5f, 19.9f),
-                PathNode.QuadTo(7.8f, 19.9f, 7.8f, 18.2f),
-                PathNode.LineTo(7.8f, 10.2f),
-                PathNode.QuadTo(7.8f, 8.5f, 9.5f, 8.5f),
-                PathNode.Close,
-                PathNode.MoveTo(15.2f, 8.5f),
-                PathNode.LineTo(15.2f, 6.0f),
-                PathNode.QuadTo(15.2f, 4.3f, 13.5f, 4.3f),
-                PathNode.LineTo(6.5f, 4.3f),
-                PathNode.QuadTo(4.8f, 4.3f, 4.8f, 6.0f),
-                PathNode.LineTo(4.8f, 14.0f),
-                PathNode.QuadTo(4.8f, 15.7f, 6.5f, 15.7f),
-                PathNode.LineTo(7.8f, 15.7f),
-            ),
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.7f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        )
-    }.build()
+internal fun ModuleActionIcon.couiImageVectorOrNull(): ImageVector? = when (this) {
+    ModuleActionIcon.Settings -> CouiIcons.Outlined.Setting
+    ModuleActionIcon.Delete -> CouiIcons.Outlined.Delete
+    ModuleActionIcon.Sort -> CouiIcons.Outlined.ListFilter
+    ModuleActionIcon.Close -> CouiIcons.Outlined.Close
+    ModuleActionIcon.Accounts -> CouiIcons.Filled.UserCircle
+    ModuleActionIcon.Export -> CouiIcons.Outlined.Share
+    else -> null
 }

@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,11 +31,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.reamicro.fix.ui.LocalModuleThemeConfig
+import com.reamicro.fix.ui.isModuleCouiStyle
+import com.reamicro.fix.ui.modulePageBackgroundColor
 import com.reamicro.fix.ui.modulePageScroll
-import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 
 @Stable
 internal class AboutBrandMotion(
@@ -90,9 +95,8 @@ internal fun AboutScrollLayout(
     playing: Boolean,
     bottomPadding: Dp,
     listState: LazyListState = rememberLazyListState(),
-    prepareEffect: Boolean = true,
     motion: AboutBrandMotion = rememberAboutBrandMotion(listState),
-    effectState: BgEffectState = remember { BgEffectState() },
+    effectState: BgEffectState,
     header: @Composable (AboutBrandMotion) -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -102,24 +106,20 @@ internal fun AboutScrollLayout(
     val contentTop = statusTop + 52.dp
     val brandingTop = contentTop + 40.dp + 52.dp
     val spacerHeight = with(density) { motion.headerHeightPx.toDp() } + 92.dp + 126.dp
+    val coui = isModuleCouiStyle()
+    val pageSurface = modulePageBackgroundColor()
     val supported = remember { isRuntimeShaderSupported() }
-    val backdrop = rememberLayerBackdrop()
+    val blurEnabled = !coui && LocalModuleThemeConfig.current.needsPageBackdrop(supported)
+    val miuixBackdrop = if (blurEnabled) {
+        rememberLayerBackdrop(backgroundColor = pageSurface)
+    } else null
+    val couiPageBackdrop = if (coui) rememberCouiBackdrop() else null
     val effectVisible by remember(motion) {
         computedStateOf { motion.progress.backgroundFade < 1f }
     }
-    BgEffectBackground(
-        dynamicBackground = playing && effectVisible,
-        effectBackground = supported,
-        prepareEffect = prepareEffect,
-        state = effectState,
-        modifier = Modifier.fillMaxSize()
-            .background(MiuixTheme.colorScheme.surface)
-            .graphicsLayer(),
-        bgModifier = if (prepareEffect) Modifier.layerBackdrop(backdrop) else Modifier,
-        isFullSize = true,
-        alpha = { 1f - motion.progress.backgroundFade },
-    ) {
-        CompositionLocalProvider(LocalAboutBackdrop provides if (supported) backdrop else null) {
+    val overscrollEffect = if (coui) rememberCouiOverscrollEffect() else null
+    val body: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalAboutBackdrop provides miuixBackdrop) {
             Column(
                 modifier = Modifier.fillMaxWidth()
                     .padding(top = brandingTop)
@@ -129,9 +129,9 @@ internal fun AboutScrollLayout(
 
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().modulePageScroll(),
+                modifier = if (coui) Modifier.fillMaxSize() else Modifier.fillMaxSize().modulePageScroll(),
                 contentPadding = PaddingValues(top = contentTop),
-                overscrollEffect = null,
+                overscrollEffect = overscrollEffect,
             ) {
                 item(key = "reamicrofix_about_brand_spacer") {
                     Box(
@@ -140,7 +140,6 @@ internal fun AboutScrollLayout(
                     )
                 }
                 item(key = "reamicrofix_about_details") {
-
                     Column(
                         Modifier.fillParentMaxHeight()
                             .padding(bottom = bottomPadding + 8.dp),
@@ -149,6 +148,25 @@ internal fun AboutScrollLayout(
                 }
             }
         }
+    }
+    if (coui) {
+        // COUI style: the page itself is the backdrop source, matching COUI Scaffold.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (couiPageBackdrop != null) Modifier.couiBackdrop(couiPageBackdrop) else Modifier)
+                .background(pageSurface),
+        ) { body() }
+    } else {
+        BgEffectBackground(
+            dynamicBackground = playing && effectVisible,
+            effectBackground = blurEnabled,
+            state = effectState,
+            modifier = Modifier.fillMaxSize().background(pageSurface),
+            bgModifier = if (miuixBackdrop != null) Modifier.layerBackdrop(miuixBackdrop) else Modifier,
+            isFullSize = true,
+            alpha = { 1f - motion.progress.backgroundFade },
+        ) { body() }
     }
 }
 

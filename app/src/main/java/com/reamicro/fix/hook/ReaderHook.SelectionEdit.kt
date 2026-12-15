@@ -50,8 +50,8 @@ internal fun ReaderHook.openAnchoredSelectionEditor() {
         return
     }
     val captured = runCatching {
-        val controller = currentSelectionControllerRef?.get() ?: error("当前选区已关闭")
         val selection = requireNotNull(HostSelectionBindings.current)
+        val controller = selection.activeController(currentSelectionSourceRef?.get()) ?: error("当前选区已关闭")
         val host = requireNotNull(HostEpubRuntimeBindings.current)
         val window = requireNotNull(HostReaderWindowBindings.current)
         val payload = selection.method("payload").invoke(controller) ?: error("没有可编辑的选区")
@@ -145,7 +145,7 @@ internal fun ReaderHook.openAnchoredSelectionEditor() {
                                 val updated = edit.text
                                 val updatedMap = captured.mapper.map(updated, captured.file.path)
                                 checkSelectionEditSession(captured.viewModel, captured.epub)
-                                sourceMap.verifyEditedText(plan, edited, updatedMap)
+                                sourceMap.verifyEditedText(plan, captured.mapper.displayedEditText(edited), updatedMap)
                                 val restoredAnchor = viewportSourceOffset?.let { oldOffset ->
                                     updatedMap.pointAtSourceOffset(
                                         edit.translateOffset(oldOffset), captured.start.spine, captured.start.itemRef,
@@ -253,9 +253,9 @@ internal fun ReaderHook.openAnchoredSelectionEditor() {
 
 private fun ReaderHook.isSelectionEditCurrent(context: ReaderSelectionEditContext): Boolean {
     if (currentViewModelRef?.get() !== context.viewModel ||
-        (currentEpubStrong ?: currentEpubRef?.get()) !== context.epub ||
-        currentSelectionControllerRef?.get() !== context.controller) return false
+        (currentEpubStrong ?: currentEpubRef?.get()) !== context.epub) return false
     val selection = HostSelectionBindings.current ?: return false
+    if (selection.activeController(currentSelectionSourceRef?.get()) !== context.controller) return false
     if (selection.method("selection").invoke(context.controller) !== context.selectionState) return false
     val payload = selection.method("payload").invoke(context.controller) ?: return false
     return (selection.field("payload.startCfi").get(payload) as String) == context.startRaw &&

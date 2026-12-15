@@ -14,6 +14,7 @@ class XposedModuleSettings(
 ) {
     @Volatile var onModuleEnabledChanged: ((Boolean) -> Unit)? = null
     @Volatile var onModuleExecutionInvalidated: (() -> Unit)? = null
+    @Volatile var onFontSettingsChanged: (() -> Unit)? = null
     private var lastModuleEnabled: Boolean? = null
     @Volatile private var attachedContext: Context? = null
     private val snapshotCache = PreferenceSnapshotCache<ModuleSettingsSnapshot>()
@@ -35,6 +36,12 @@ class XposedModuleSettings(
     private fun preferenceChanged(prefs: SharedPreferences, key: String?) {
         snapshotCache.clear()
         fontSettingsCache.clear()
+        if (key == null || key in FONT_SETTING_KEYS) {
+            preferenceHandler.post {
+                runCatching { onFontSettingsChanged?.invoke() }
+                    .onFailure { HookRuntime.logError("ReaMicro font preview refresh failed", it) }
+            }
+        }
         if (key == null || key == ModuleSettings.KEY_MODULE_ENABLED) {
             publishModuleEnabled(synchronized(prefs) {
                 prefs.getBoolean(ModuleSettings.KEY_MODULE_ENABLED, ModuleSettings.DEFAULT_MODULE_ENABLED)
@@ -57,6 +64,7 @@ class XposedModuleSettings(
         fontSettingsCache.clear()
         onModuleEnabledChanged = null
         onModuleExecutionInvalidated = null
+        onFontSettingsChanged = null
         synchronized(this) { lastModuleEnabled = null }
     }
 
@@ -112,10 +120,6 @@ class XposedModuleSettings(
         putBoolean(ModuleSettings.KEY_API_DEBUG_UNLOCKED, unlocked)
     }
 
-    fun setAssociationEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_ASSOCIATION_ENABLED, enabled)
-    }
-
     fun setAssociationManualEditEnabled(enabled: Boolean) {
         putBoolean(ModuleSettings.KEY_ASSOCIATION_MANUAL_EDIT_ENABLED, enabled)
     }
@@ -134,14 +138,6 @@ class XposedModuleSettings(
 
     fun setAssociationCoverFixEnabled(enabled: Boolean) {
         putBoolean(ModuleSettings.KEY_ASSOCIATION_COVER_FIX_ENABLED, enabled)
-    }
-
-    fun setReaderEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_READER_ENABLED, enabled)
-    }
-
-    fun setReaderLongPressEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_READER_LONG_PRESS_ENABLED, enabled)
     }
 
     fun setReaderAutoPageEnabled(enabled: Boolean) {
@@ -192,16 +188,8 @@ class XposedModuleSettings(
         putBoolean(ModuleSettings.KEY_INLINE_SEARCH_ICON_ENABLED, enabled)
     }
 
-    fun setFontEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_FONT_ENABLED, enabled)
-    }
-
     fun setFontSettingsEnabled(enabled: Boolean) {
         putBoolean(ModuleSettings.KEY_FONT_SETTINGS_ENABLED, enabled)
-    }
-
-    fun setAccountEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_ACCOUNT_ENABLED, enabled)
     }
 
     fun setAccountExportEnabled(enabled: Boolean) {
@@ -212,16 +200,8 @@ class XposedModuleSettings(
         putBoolean(ModuleSettings.KEY_ACCOUNT_CACHE_CLEANUP_ENABLED, enabled)
     }
 
-    fun setEditEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_EDIT_ENABLED, enabled)
-    }
-
     fun setEditFileEnabled(enabled: Boolean) {
         putBoolean(ModuleSettings.KEY_EDIT_FILE_ENABLED, enabled)
-    }
-
-    fun setCloudEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_CLOUD_ENABLED, enabled)
     }
 
     fun setCloudWebDavEnabled(enabled: Boolean) {
@@ -261,10 +241,6 @@ class XposedModuleSettings(
         putBoolean(ModuleSettings.KEY_CLOUD_DOWNLOAD_CANCEL_ENABLED, enabled)
     }
 
-    fun setRotationEnabled(enabled: Boolean) {
-        putBoolean(ModuleSettings.KEY_ROTATION_ENABLED, enabled)
-    }
-
     fun setRotationAutoEnabled(enabled: Boolean) {
         putExclusiveRotationBase(ModuleSettings.KEY_ROTATION_AUTO_ENABLED, enabled)
     }
@@ -286,10 +262,6 @@ class XposedModuleSettings(
         else putBoolean(ModuleSettings.KEY_PROFILE_BACKGROUND_ENABLED, false)
     }
 
-    fun setProfileBackgroundColor(color: String) {
-        putString(ModuleSettings.KEY_PROFILE_BACKGROUND_COLOR, normalizeProfileBackgroundColor(color))
-    }
-
     fun setProfileBackgroundUseImage(useImage: Boolean) {
         putBoolean(ModuleSettings.KEY_PROFILE_BACKGROUND_USE_IMAGE, useImage)
     }
@@ -302,34 +274,12 @@ class XposedModuleSettings(
         putString(ModuleSettings.KEY_PROFILE_BACKGROUND_IMAGE_URL, url.trim())
     }
 
-    fun setReaderBgImages(dark: Boolean, images: List<String>) {
-        val key = if (dark) ModuleSettings.KEY_READER_BG_DARK_IMAGES else ModuleSettings.KEY_READER_BG_LIGHT_IMAGES
-        putString(key, writeStringList(images.distinct()))
-    }
-
-    fun setReaderBgCurrent(dark: Boolean, path: String) {
-        val key = if (dark) ModuleSettings.KEY_READER_BG_DARK_CURRENT else ModuleSettings.KEY_READER_BG_LIGHT_CURRENT
-        putString(key, path.trim())
-    }
-
     fun setProfileBackgroundCropPosition(position: String) {
         putString(ModuleSettings.KEY_PROFILE_BACKGROUND_CROP_POSITION, normalizeProfileBackgroundCropPosition(position))
     }
 
     fun setProfileBackgroundDisplayMode(mode: String) {
         putString(ModuleSettings.KEY_PROFILE_BACKGROUND_DISPLAY_MODE, normalizeProfileBackgroundDisplayMode(mode))
-    }
-
-    fun setProfileBackgroundBlur(value: Int) {
-        putInt(ModuleSettings.KEY_PROFILE_BACKGROUND_BLUR, normalizePercent(value))
-    }
-
-    fun setProfileBackgroundTransparency(value: Int) {
-        putInt(ModuleSettings.KEY_PROFILE_BACKGROUND_TRANSPARENCY, normalizePercent(value))
-    }
-
-    fun setProfileBackgroundCardBlur(value: Int) {
-        putInt(ModuleSettings.KEY_PROFILE_BACKGROUND_CARD_BLUR, normalizePercent(value))
     }
 
     fun setProfileBackgroundCardTransparency(value: Int) {
@@ -358,16 +308,24 @@ class XposedModuleSettings(
         } ?: FontSettingsSnapshot()
     }
 
+    fun refreshFontSettings(): FontSettingsSnapshot {
+        fontSettingsCache.clear()
+        return fontSettings()
+    }
+
     fun setFontGlobalFamily(family: String) {
-        putString(ModuleSettings.KEY_FONT_GLOBAL_FAMILY, family)
+        commitSettings(ModuleSettings.KEY_FONT_GLOBAL_FAMILY to family)
+        fontSettingsCache.clear()
     }
 
     fun setFontSongMapping(family: String) {
-        putString(ModuleSettings.KEY_FONT_MAPPING_SONG, family)
+        commitSettings(ModuleSettings.KEY_FONT_MAPPING_SONG to family)
+        fontSettingsCache.clear()
     }
 
     fun setFontKaiMapping(family: String) {
-        putString(ModuleSettings.KEY_FONT_MAPPING_KAI, family)
+        commitSettings(ModuleSettings.KEY_FONT_MAPPING_KAI to family)
+        fontSettingsCache.clear()
     }
 
     fun dialogueHighlightSettings(): ReaderDialogueHighlightSettingsSnapshot {
@@ -432,14 +390,18 @@ class XposedModuleSettings(
         updateDefaultHighlightStyle { style -> style.copy(fontFamily = family) }
     }
 
-    fun setReaderHighlightStyle(style: ReaderHighlightStyle) {
-        val current = highlightSettings()
-        val sanitized = normalizeSavedHighlightStyle(style)
-        val isExisting = current.styles.any { it.id == sanitized.id }
-        val remaining = current.styles.filterNot { it.id == sanitized.id }
+    fun setReaderHighlightStyle(style: ReaderHighlightStyle) =
+        setReaderHighlightStyle(style, asLightDefault = false, asDarkDefault = false)
 
-        val next = if (isExisting) listOf(sanitized) + remaining else remaining + sanitized
-        putString(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES, encodeHighlightStyles(next))
+    fun setReaderHighlightStyle(style: ReaderHighlightStyle, asLightDefault: Boolean, asDarkDefault: Boolean) {
+        val next = highlightSettings().withSavedStyle(normalizeSavedHighlightStyle(style), asLightDefault, asDarkDefault)
+        // 新样式与默认引用一起落盘，避免默认引用指向尚未保存的样式。
+        val changes = buildList<Pair<String, Any>> {
+            add(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES to encodeHighlightStyles(next.styles))
+            if (asLightDefault) add(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID to next.defaultLightStyleId)
+            if (asDarkDefault) add(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID to next.defaultDarkStyleId)
+        }
+        commitSettings(*changes.toTypedArray())
         notifyReaderHighlightChanged("highlight-style")
     }
 
@@ -489,15 +451,15 @@ class XposedModuleSettings(
 
     fun setReaderHighlightDefaultLightStyle(styleId: String) {
         val normalizedStyleId = normalizeHighlightStyleId(styleId)
-        if (highlightSettings().styles.none { it.id == normalizedStyleId }) return
-        putString(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID, normalizedStyleId)
+        check(highlightSettings().styles.any { it.id == normalizedStyleId }) { "样式尚未保存或已删除" }
+        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID to normalizedStyleId)
         notifyReaderHighlightChanged("highlight-default-light")
     }
 
     fun setReaderHighlightDefaultDarkStyle(styleId: String) {
         val normalizedStyleId = normalizeHighlightStyleId(styleId)
-        if (highlightSettings().styles.none { it.id == normalizedStyleId }) return
-        putString(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID, normalizedStyleId)
+        check(highlightSettings().styles.any { it.id == normalizedStyleId }) { "样式尚未保存或已删除" }
+        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID to normalizedStyleId)
         notifyReaderHighlightChanged("highlight-default-dark")
     }
 
@@ -510,15 +472,6 @@ class XposedModuleSettings(
         val nextSet = if (enabled) currentSet + ruleId else currentSet - ruleId
         commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES to encodeBookGlobalRules(current.bookGlobalRules + (bookKey to nextSet)))
         notifyReaderHighlightChanged("highlight-book-global-rule")
-    }
-
-    fun setReaderHighlightBookGlobalRulesEnabled(bookKey: String, enabled: Boolean) {
-        if (bookKey.isBlank()) return
-        val current = highlightSettings()
-        val globalRuleIds = current.globalRules().map { it.id }.toSet()
-        val nextSet = if (enabled) globalRuleIds else emptySet()
-        putString(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES, encodeBookGlobalRules(current.bookGlobalRules + (bookKey to nextSet)))
-        notifyReaderHighlightChanged("highlight-book-global-rules")
     }
 
     fun setReaderHighlightBookFollowsGlobalRules(bookKey: String, follows: Boolean) {
@@ -659,20 +612,13 @@ class XposedModuleSettings(
         defaultLightStyleId: String? = null,
         defaultDarkStyleId: String? = null,
     ) {
-        prefs()?.edit()
-            ?.putString(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES, encodeHighlightStyles(styles))
-            ?.putString(ModuleSettings.KEY_READER_HIGHLIGHT_RULES, encodeHighlightRules(rules))
-            ?.apply {
-                defaultLightStyleId?.let { putString(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID, it) }
-                defaultDarkStyleId?.let { putString(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID, it) }
-            }
-            ?.commit()
-        snapshotCache.clear()
-        cachedDialogueHighlightSettings = null
-        cachedDialogueHighlightSettingsAtMs = 0L
-        cachedHighlightSettings = null
-        cachedHighlightSettingsAtMs = 0L
-        snapshot()
+        val changes = buildList<Pair<String, Any>> {
+            add(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES to encodeHighlightStyles(styles))
+            add(ModuleSettings.KEY_READER_HIGHLIGHT_RULES to encodeHighlightRules(rules))
+            defaultLightStyleId?.let { add(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID to it) }
+            defaultDarkStyleId?.let { add(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID to it) }
+        }
+        commitSettings(*changes.toTypedArray())
     }
 
     private fun notifyReaderHighlightChanged(source: String) {
@@ -982,9 +928,6 @@ class XposedModuleSettings(
             }
         }.getOrDefault(emptyList())
 
-    private fun writeStringList(list: List<String>): String =
-        JSONArray().apply { list.forEach { put(it) } }.toString()
-
     private fun readAssociationSearchSources(prefs: SharedPreferences): Map<String, Boolean> {
         val values = ModuleSettings.defaultAssociationSearchSources().toMutableMap()
         prefs.all.keys
@@ -1033,34 +976,6 @@ class XposedModuleSettings(
         HookRuntime.log("ReaMicro LSP legacy parent switches forced on: ${disabledKeys.joinToString()}")
     }
 
-    private fun normalizeHighlightColor(value: String): String {
-        val trimmed = value.trim()
-        val hex = when {
-            trimmed.matches(Regex("^#[0-9a-fA-F]{6}$")) -> trimmed
-            trimmed.matches(Regex("^#[0-9a-fA-F]{8}$")) -> "#${trimmed.takeLast(6)}"
-            trimmed.matches(Regex("^[0-9a-fA-F]{6}$")) -> "#$trimmed"
-            trimmed.matches(Regex("^[0-9a-fA-F]{8}$")) -> "#${trimmed.takeLast(6)}"
-            else -> ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_COLOR
-        }
-        return hex.uppercase()
-    }
-
-    private fun normalizeSavedHighlightStyle(style: ReaderHighlightStyle): ReaderHighlightStyle {
-        val normalizedId = normalizeHighlightStyleId(style.id)
-        val builtInFallback = ReaderHighlightStyle.builtIns().firstOrNull { it.id == normalizedId }
-        return style.copy(
-            id = normalizedId,
-            name = style.name.ifBlank { builtInFallback?.name ?: normalizedId },
-            color = normalizeHighlightColor(style.color),
-            fontFamily = style.fontFamily,
-            css = sanitizeHighlightCss(style.css).ifBlank { builtInFallback?.css.orEmpty() },
-            ninePatchPath = style.ninePatchPath.ifBlank { builtInFallback?.ninePatchPath.orEmpty() },
-            ninePatchSlice = style.ninePatchSlice.ifBlank { builtInFallback?.ninePatchSlice.orEmpty() },
-            darkColor = style.darkColor.takeIf { it.isNotBlank() }?.let(::normalizeHighlightColor).orEmpty(),
-            darkCss = sanitizeHighlightCss(style.darkCss),
-        )
-    }
-
     private fun normalizeProfileBackgroundColor(value: String): String {
         val trimmed = value.trim()
         val hex = when {
@@ -1104,6 +1019,11 @@ class XposedModuleSettings(
         defaultFontFamily: String,
     ): List<ReaderHighlightStyle> {
         val raw = prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES, "").orEmpty()
+        val builtIns = ReaderHighlightStyle.builtIns().map { builtIn ->
+            if (builtIn.id == ModuleSettings.DEFAULT_READER_HIGHLIGHT_STYLE_ID) {
+                builtIn.copy(color = defaultColor, fontFamily = defaultFontFamily)
+            } else builtIn
+        }
         val decoded = runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -1111,57 +1031,16 @@ class XposedModuleSettings(
                     val item = array.optJSONObject(index) ?: continue
                     val id = normalizeHighlightStyleId(item.optString("id"))
                     if (id.isBlank()) continue
-                    add(
-                        ReaderHighlightStyle(
-                            id = id,
-                            name = item.optString("name").ifBlank { id },
-                            color = normalizeHighlightColor(item.optString("color")),
-                            fontFamily = item.optString("fontFamily"),
-                            css = sanitizeHighlightCss(item.optString("css")),
-                            ninePatchPath = item.optString("ninePatchPath"),
-                            ninePatchSlice = item.optString("ninePatchSlice"),
-                            darkUsesLight = item.optBoolean("darkUsesLight", true),
-                            darkColor = item.optString("darkColor"),
-                            darkFontFamily = item.optString("darkFontFamily"),
-                            darkCss = sanitizeHighlightCss(item.optString("darkCss")),
-                            darkNinePatchPath = item.optString("darkNinePatchPath"),
-                            darkNinePatchSlice = item.optString("darkNinePatchSlice"),
-                        ),
-                    )
+                    val builtIn = builtIns.firstOrNull { it.id == id }
+                    add(readSavedReaderHighlightStyle(item, builtIn))
                 }
             }
         }.getOrDefault(emptyList())
         val referencedStyleIds = readerHighlightReferencedStyleIds(prefs)
-        val builtIns = ReaderHighlightStyle.builtIns().map { builtIn ->
-            when (builtIn.id) {
-                ModuleSettings.DEFAULT_READER_HIGHLIGHT_STYLE_ID -> builtIn.copy(color = defaultColor, fontFamily = defaultFontFamily)
-                else -> builtIn
-            }
-        }
-        val decodedById = decoded.associateBy { it.id }
-        val mergedBuiltIns = builtIns.map { builtIn ->
-            decodedById[builtIn.id]?.let { saved ->
-                when (builtIn.id) {
-                    ModuleSettings.DEFAULT_READER_HIGHLIGHT_STYLE_ID -> normalizeSavedHighlightStyle(
-                        saved.copy(
-                            color = saved.color.ifBlank { defaultColor },
-                            fontFamily = saved.fontFamily.ifBlank { defaultFontFamily },
-                        ),
-                    )
-                    else -> normalizeSavedHighlightStyle(saved).copy(
-                        color = saved.color.ifBlank { builtIn.color },
-                        fontFamily = saved.fontFamily.ifBlank { builtIn.fontFamily },
-                        css = saved.css.ifBlank { builtIn.css },
-                        ninePatchPath = saved.ninePatchPath.ifBlank { builtIn.ninePatchPath },
-                        ninePatchSlice = saved.ninePatchSlice.ifBlank { builtIn.ninePatchSlice },
-                    )
-                }
-            } ?: builtIn
-        }
-        val custom = decoded.filterNot { style ->
-            mergedBuiltIns.any { it.id == style.id }
-        }
-        val finalStyles = dedupeReaderHighlightStyles(mergedBuiltIns + custom, referencedStyleIds.map(::normalizeHighlightStyleId).toSet())
+        val finalStyles = dedupeReaderHighlightStyles(
+            mergeReaderHighlightBuiltIns(builtIns, decoded),
+            referencedStyleIds.map(::normalizeHighlightStyleId).toSet(),
+        )
         val encoded = encodeHighlightStyles(finalStyles)
         if (raw.isNotBlank() && encoded != raw) {
             prefs.edit()
@@ -1216,13 +1095,6 @@ class XposedModuleSettings(
         }.getOrDefault(emptySet())
     }
 
-    private fun normalizeHighlightStyleId(id: String): String =
-        when (id) {
-            ModuleSettings.LEGACY_READER_HIGHLIGHT_LIGHT_STYLE_ID -> ModuleSettings.BUILTIN_READER_HIGHLIGHT_RAINBOW_GLASS_STYLE_ID
-            ModuleSettings.LEGACY_READER_HIGHLIGHT_DARK_STYLE_ID -> ModuleSettings.DEFAULT_READER_HIGHLIGHT_STYLE_ID
-            else -> id
-        }
-
     private fun normalizeHighlightRuleStyleId(
         id: String,
         defaultReferenceId: String,
@@ -1247,6 +1119,8 @@ class XposedModuleSettings(
     }
 
     private fun readerHighlightStyleImportKey(style: ReaderHighlightStyle): String? {
+        if (!style.darkUsesLight || listOf(style.darkColor, style.darkFontFamily, style.darkCss,
+                style.darkNinePatchPath, style.darkNinePatchSlice).any(String::isNotBlank)) return null
         val css = sanitizeHighlightCss(style.css)
         val path = style.ninePatchPath.trim()
         if (css.isBlank() || path.isBlank() || path.startsWith("asset://")) return null
@@ -1257,65 +1131,7 @@ class XposedModuleSettings(
     }
 
     private fun sanitizeHighlightCss(css: String): String =
-        css.split(';')
-            .mapNotNull { part ->
-                val index = part.indexOf(':')
-                if (index <= 0) return@mapNotNull null
-                val key = part.substring(0, index).trim().lowercase()
-                val value = part.substring(index + 1).trim()
-                if (key.isBlank() || value.isBlank() || !isSupportedHighlightCssProperty(key, value)) {
-                    null
-                } else {
-                    "$key: $value"
-                }
-            }
-            .joinToString("; ")
-
-    private fun isSupportedHighlightCssProperty(key: String, value: String): Boolean {
-        if (value.isBlank()) return false
-        if (value.contains("url(", ignoreCase = true)) return false
-        return when (key) {
-            "color", "background", "background-color", "border-color" ->
-                isHighlightCssColorValue(value)
-            "background-size" ->
-                isSupportedHighlightBackgroundSize(value)
-            "border" ->
-                highlightCssSizeRegex.containsMatchIn(value) || highlightCssColorRegex.containsMatchIn(value)
-            "font-size" ->
-                isHighlightFontSizeValue(value)
-            "border-width", "border-radius",
-            "padding-left", "padding-top", "padding-right", "padding-bottom",
-            "margin-left", "margin-top", "margin-right", "margin-bottom" ->
-                isHighlightCssSizeValue(value)
-            "padding", "margin" ->
-                isHighlightCssBoxValue(value)
-            "reeden-background-nine-slice", "--reeden-background-nine-slice" ->
-                Regex("""-?\d+(?:\.\d+)?""").findAll(value).count() >= 4
-            else -> false
-        }
-    }
-
-    private val highlightCssSizeRegex = Regex("""\b\d+(?:\.\d+)?(?:px|dp|em|rem)?\b""", RegexOption.IGNORE_CASE)
-    private val highlightCssColorRegex = Regex("""rgba?\([^)]+\)|#[0-9a-fA-F]{6,8}""")
-
-    private fun isHighlightCssColorValue(value: String): Boolean =
-        value.trim().matches(highlightCssColorRegex)
-
-    private fun isHighlightCssSizeValue(value: String): Boolean =
-        value.trim().matches(Regex("""\d+(?:\.\d+)?(?:px|dp|em|rem)?""", RegexOption.IGNORE_CASE))
-
-    private fun isHighlightFontSizeValue(value: String): Boolean =
-        value.trim().matches(Regex("""\d+(?:\.\d+)?\s*(?:px|sp|em|rem|pt)?""", RegexOption.IGNORE_CASE))
-
-    private fun isHighlightCssBoxValue(value: String): Boolean {
-        val parts = value.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-        return parts.size in 1..4 && parts.all(::isHighlightCssSizeValue)
-    }
-
-    private fun isSupportedHighlightBackgroundSize(value: String): Boolean {
-        val normalized = value.trim().lowercase().replace(Regex("\\s+"), " ")
-        return normalized == "100% 100%" || normalized == "stretch"
-    }
+        com.reamicro.fix.reader.ReaderHighlightCss.sanitize(css)
 
     private fun md5Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("MD5")
@@ -1393,26 +1209,7 @@ class XposedModuleSettings(
         }.toString()
 
     private fun encodeHighlightStyles(styles: List<ReaderHighlightStyle>): String =
-        JSONArray().apply {
-            styles.forEach { style ->
-                put(
-                    JSONObject()
-                        .put("id", style.id)
-                        .put("name", style.name)
-                        .put("color", normalizeHighlightColor(style.color))
-                        .put("fontFamily", style.fontFamily)
-                        .put("css", sanitizeHighlightCss(style.css))
-                        .put("ninePatchPath", style.ninePatchPath)
-                        .put("ninePatchSlice", style.ninePatchSlice)
-                        .put("darkUsesLight", style.darkUsesLight)
-                        .put("darkColor", normalizeHighlightColor(style.darkColor))
-                        .put("darkFontFamily", style.darkFontFamily)
-                        .put("darkCss", sanitizeHighlightCss(style.darkCss))
-                        .put("darkNinePatchPath", style.darkNinePatchPath)
-                        .put("darkNinePatchSlice", style.darkNinePatchSlice),
-                )
-            }
-        }.toString()
+        JSONArray().apply { styles.forEach { put(savedReaderHighlightStyleJson(it)) } }.toString()
 
     private fun encodeHighlightRules(rules: List<ReaderHighlightRule>): String =
         JSONArray().apply {
@@ -1540,6 +1337,11 @@ class XposedModuleSettings(
     private companion object {
         const val CACHE_WINDOW_MS = 200L
         const val ASSOCIATION_SOURCE_KEY_PREFIX = "association_source_"
+        val FONT_SETTING_KEYS = setOf(
+            ModuleSettings.KEY_FONT_GLOBAL_FAMILY,
+            ModuleSettings.KEY_FONT_MAPPING_SONG,
+            ModuleSettings.KEY_FONT_MAPPING_KAI,
+        )
         val LEGACY_PARENT_SWITCH_KEYS = listOf(
             ModuleSettings.KEY_ASSOCIATION_ENABLED,
             ModuleSettings.KEY_READER_ENABLED,

@@ -21,7 +21,7 @@ data class CloudTask(
     val blessingType: String = "",
     val merchantCityCode: String = "",
     val merchantPrincipal: Long = 0L,
-    val merchantTransportId: Long = 0L,
+    val merchantTransportId: Long? = null,
 )
 
 data class CloudTaskBook(
@@ -46,20 +46,6 @@ class CloudTaskManager(client: ApiServerClient) {
             .put("executionMode", cloudTaskExecutionMode(taskType))
             .put("schedule", JSONObject().put("intervalSeconds", scheduleSeconds.coerceAtLeast(60)))
             .put("request", request)
-        return parseCloudTask(client.createTask(body))
-    }
-
-    fun createAutomation(
-        taskType: String,
-        credentialId: String,
-        timeOfDay: String,
-        request: JSONObject = JSONObject(),
-    ): CloudTask {
-        val body = JSONObject()
-            .put("taskType", taskType)
-            .put("executionMode", cloudTaskExecutionMode(taskType))
-            .put("schedule", cloudAutomationSchedule(taskType, timeOfDay))
-            .put("request", request.put("credentialId", credentialId))
         return parseCloudTask(client.createTask(body))
     }
 
@@ -130,20 +116,7 @@ class CloudTaskManager(client: ApiServerClient) {
             lastVerifyMessage = item.optString("lastVerifyMessage"),
         )
     }
-
-    fun deleteCredential(id: String) {
-        client.deleteReaMicroCredential(id)
-    }
-
 }
-
-internal val REAMICRO_AUTOMATION_TASK_TYPES = setOf(
-    "yeshe_checkin",
-    "yeshe_draw_card",
-    "cloud_auto_read",
-    "traveling_merchant",
-    "pawn",
-)
 
 internal fun cloudTaskExecutionMode(@Suppress("UNUSED_PARAMETER") taskType: String): String = "server"
 
@@ -190,6 +163,9 @@ internal fun parseCloudTask(root: JSONObject): CloudTask {
         blessingType = configuration.optString("blessingType").trim().uppercase(),
         merchantCityCode = configuration.optString("merchantCityCode"),
         merchantPrincipal = configuration.optLong("merchantPrincipal", 0L).coerceAtLeast(0L),
-        merchantTransportId = configuration.optLong("merchantTransportId", 0L).coerceAtLeast(0L),
+        // Older servers returned 0 for both an omitted preference and an explicit zero.
+        merchantTransportId = configuration.opt("merchantTransportId")?.toString()?.toLongOrNull()?.takeIf {
+            it > 0L || it == 0L && configuration.optBoolean("merchantTransportSpecified")
+        },
     )
 }

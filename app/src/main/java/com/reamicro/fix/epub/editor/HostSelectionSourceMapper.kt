@@ -33,6 +33,13 @@ internal class HostSelectionSourceMapper {
         reading = readingContext(document, slices)
     }
     fun bindSearchDocument(document: Any) { reading = readingContext(document, emptyList()) }
+    fun displayedEditText(text: String): String {
+        checkReadingContext()
+        val converter = bindings.textConverter("document", reading!!.document)
+        return requireNotNull(bindings.textAtSourceOffsets(text, converter)) {
+            "文字转换改变了字符位置，无法核对编辑内容；未写入"
+        }
+    }
     fun checkReadingContext(document: Any? = null) {
         val context = reading ?: error("缺少真实阅读页渲染上下文，未写入")
         require((document == null || document === context.document) &&

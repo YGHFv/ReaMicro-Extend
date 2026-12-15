@@ -31,7 +31,15 @@ project(":scripta-editor").projectDir = file("third_party/scripta/editor")
 project(":scripta-editor").buildFileName = "reamicro.android.gradle"
 
 // Android adapters compile the pinned upstream common and Android sources.
-listOf("core", "material", "squircle", "ui", "preference", "icons", "blur", "glass", "glass-icons", "nav").forEach { module ->
+listOf("core", "material", "squircle", "icons-symbol", "ui", "preference", "blur", "glass", "nav").forEach { module ->
     include(":miuix-$module")
     project(":miuix-$module").projectDir = file("third_party/miuix/android/miuix-$module")
 }
+
+include(":coui")
+project(":coui").projectDir = file("third_party/coui/coui")
+project(":coui").buildFileName = "reamicro.android.gradle"
+
+include(":coui-icons")
+project(":coui-icons").projectDir = file("third_party/coui/coui-icons")
+project(":coui-icons").buildFileName = "reamicro.android.gradle"

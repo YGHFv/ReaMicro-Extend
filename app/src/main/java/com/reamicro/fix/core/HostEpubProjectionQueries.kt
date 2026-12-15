@@ -69,7 +69,6 @@ internal object HostEpubProjectionQueries {
         val begin = known("selection.begin", "org.epub.ui.EpubSelectionController", "beginSelection-k-4lQ0M")
         val controller = requireNotNull(begin.declaredClass)
         put("class:controller", controller.descriptor)
-        put("field:selection.nodes", controller.fields.single { !Modifier.isStatic(it.modifiers) && it.type.isA("java.util.Map") }.descriptor)
         for ((role, logical, names) in listOf(
             Triple("snapshot", "org.epub.ui.SelectionSnapshot", listOf("anchor", "focus")),
             Triple("endpoint", "org.epub.ui.SelectionPosition", listOf("nodeId", "offset")),

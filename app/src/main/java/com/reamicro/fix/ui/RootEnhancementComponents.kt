@@ -17,16 +17,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider as CouiDivider
 import com.reamicro.fix.BuildConfig
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.root.RootModuleStatus
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal enum class RootEnhancementAction { ENABLE, DISABLE, UNINSTALL }
 
@@ -62,25 +58,26 @@ internal fun RootEnhancementCard(
         status != null && status.checkedAt > 0L -> stringResource(R.string.root_checked_at, formatRootTime(status.checkedAt))
         else -> stringResource(R.string.root_sync_hint)
     }
+    val coui = isModuleCouiStyle()
     val indicatorColor = when {
-        checking || syncing -> MiuixTheme.colorScheme.primary
-        syncError.isNotBlank() -> MiuixTheme.colorScheme.error
-        status != null && !status.rootAvailable -> MiuixTheme.colorScheme.error
-        enabled && status?.moduleResource() == R.string.root_module_ready -> MiuixTheme.colorScheme.primary
-        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
+        checking || syncing -> moduleAccentColor()
+        syncError.isNotBlank() -> moduleDangerColor()
+        status != null && !status.rootAvailable -> moduleDangerColor()
+        enabled && status?.moduleResource() == R.string.root_module_ready -> moduleAccentColor()
+        else -> moduleSecondaryTextColor().copy(alpha = 0.5f)
     }
-    Card(
+    ModuleCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .padding(bottom = 12.dp),
+            .padding(horizontal = if (coui) CouiPageDefaults.horizontalMargin else 12.dp)
+            .padding(bottom = if (coui) CouiPageDefaults.groupSpacing else 12.dp),
         insideMargin = PaddingValues(0.dp),
     ) {
-        BasicComponent(
+        ModuleBasicRow(
             title = stringResource(R.string.root_enable_switch),
             summary = stringResource(if (enabled) R.string.root_enhancement_on_summary else R.string.root_enhancement_off_summary),
             endActions = {
-                Switch(
+                ModuleSwitch(
                     checked = enabled,
                     modifier = Modifier.semantics { contentDescription = switchLabel },
                     enabled = !busy,
@@ -88,7 +85,8 @@ internal fun RootEnhancementCard(
                 )
             },
         )
-        ArrowPreference(
+        if (coui) CouiDivider()
+        ModuleArrowPreference(
             title = stringResource(R.string.root_inspect),
             summary = accessLine,
             enabled = !busy,
@@ -106,14 +104,11 @@ internal fun RootEnhancementCard(
             },
             onClick = onInspect,
         )
-        ArrowPreference(
+        if (coui) CouiDivider()
+        ModuleArrowPreference(
             title = stringResource(R.string.root_sync),
             summary = if (enabled) "$daemonLine\n$syncLine" else syncLine,
-            summaryColor = if (syncError.isNotBlank()) {
-                BasicComponentDefaults.summaryColor(color = MiuixTheme.colorScheme.error)
-            } else {
-                BasicComponentDefaults.summaryColor()
-            },
+            summaryDanger = syncError.isNotBlank(),
             enabled = enabled && !busy,
             endActions = {
                 if (syncing) {
@@ -122,7 +117,8 @@ internal fun RootEnhancementCard(
             },
             onClick = onSync,
         )
-        ArrowPreference(
+        if (coui) CouiDivider()
+        ModuleArrowPreference(
             title = stringResource(R.string.root_module_title),
             summary = if (busy && !checking && !syncing) stringResource(R.string.root_module_busy)
             else moduleSummary(status),
@@ -137,50 +133,64 @@ internal fun RootModuleDialog(
     show: Boolean, busy: Boolean, status: RootModuleStatus?, lastError: String,
     onClose: () -> Unit, onInstall: () -> Unit, onSuPath: () -> Unit, onUninstall: () -> Unit,
 ) {
+    val coui = isModuleCouiStyle()
     RootEnhancementDialog(show, stringResource(R.string.root_module_title), onClose) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ModuleDialogCard {
-                ArrowPreference(
+                ModuleArrowPreference(
                     title = stringResource(R.string.execution_install_update),
                     summary = stringResource(R.string.root_install_hint), enabled = !busy, onClick = onInstall,
                 )
-                ArrowPreference(
+                if (coui) CouiDivider()
+                ModuleArrowPreference(
                     title = stringResource(R.string.execution_su_path),
                     summary = status?.access?.executable?.takeIf { it.isNotBlank() }
                         ?: stringResource(R.string.execution_su_path_hint),
                     enabled = !busy, onClick = onSuPath,
                 )
-                ArrowPreference(
+                if (coui) CouiDivider()
+                ModuleArrowPreference(
                     title = stringResource(R.string.root_uninstall),
-                    titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
+                    titleDanger = true,
                     summary = stringResource(R.string.root_uninstall_hint), enabled = !busy, onClick = onUninstall,
                 )
             }
             ModuleDialogCard {
-                BasicComponent(
+                ModuleBasicRow(
                     title = stringResource(R.string.root_versions),
                     summary = if (status != null && status.rootAvailable && status.inspectionComplete)
                         stringResource(R.string.root_version_details,
                             status.installedVersion, status.stagedVersion, BuildConfig.ROOT_MODULE_VERSION_CODE)
                     else stringResource(R.string.root_module_bundled_version, BuildConfig.ROOT_MODULE_VERSION_CODE),
                 )
-                if (status?.legacyWakeInstalled == true) BasicComponent(
-                    title = stringResource(R.string.root_legacy_title),
-                    summary = stringResource(R.string.execution_legacy_cleanup),
-                )
-                if (!status?.error.isNullOrBlank()) BasicComponent(
-                    title = stringResource(R.string.root_inspection_detail), summary = status.error,
-                )
-                if (lastError.isNotBlank() && lastError != status?.error) BasicComponent(
-                    title = stringResource(R.string.root_last_error), summary = lastError,
-                )
+                if (status?.legacyWakeInstalled == true) {
+                    if (coui) CouiDivider()
+                    ModuleBasicRow(
+                        title = stringResource(R.string.root_legacy_title),
+                        summary = stringResource(R.string.execution_legacy_cleanup),
+                    )
+                }
+                if (!status?.error.isNullOrBlank()) {
+                    if (coui) CouiDivider()
+                    ModuleBasicRow(
+                        title = stringResource(R.string.root_inspection_detail), summary = status.error,
+                    )
+                }
+                if (lastError.isNotBlank() && lastError != status?.error) {
+                    if (coui) CouiDivider()
+                    ModuleBasicRow(
+                        title = stringResource(R.string.root_last_error), summary = lastError,
+                    )
+                }
             }
             ModuleDialogCard {
-                BasicComponent(title = stringResource(R.string.root_permission_help_title),
+                ModuleBasicRow(title = stringResource(R.string.root_permission_help_title),
                     summary = stringResource(R.string.root_permission_help))
-                BasicComponent(title = stringResource(R.string.root_module_help_title),
+                if (coui) CouiDivider()
+                ModuleBasicRow(title = stringResource(R.string.root_module_help_title),
                     summary = stringResource(R.string.root_module_help))
-                BasicComponent(title = stringResource(R.string.root_scheduler_help_title),
+                if (coui) CouiDivider()
+                ModuleBasicRow(title = stringResource(R.string.root_scheduler_help_title),
                     summary = stringResource(R.string.root_scheduler_help))
             }
         }

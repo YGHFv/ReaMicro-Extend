@@ -15,20 +15,25 @@ internal fun dailyLoreSnapshot(data: JSONObject, claimed: Boolean): JSONObject {
 
 internal fun dailyLoreRewardItems(data: JSONObject): JSONArray {
     val rewards = JSONArray()
-    val exp = data.optInt("exp", 0)
-    if (exp > 0) rewards.put(rewardItem("阅历", "", exp))
-    val gem = data.optInt("gem", 0)
+    val experience = dailyLoreExperience(data)
+    if (experience > 0L) rewards.put(rewardItem("阅历", "", experience))
+    val coin = data.optLong("coin", 0L)
+    if (coin > 0L) rewards.put(rewardItem("铜钱", "", coin))
+    val gem = data.optLong("gem", 0L)
     if (gem > 0) rewards.put(rewardItem("彩筹", "", gem))
     val propName = data.optString("propName").trim()
-    if (propName.isNotEmpty()) rewards.put(rewardItem(propName, data.optString("propQuality").trim(), 1))
+    if (propName.isNotEmpty()) rewards.put(rewardItem(propName, data.optString("propQuality").trim(), 1L))
     return rewards
 }
 
-private fun rewardItem(name: String, quality: String, count: Int): JSONObject =
+internal fun dailyLoreExperience(data: JSONObject): Long =
+    if (data.has("yueli") && !data.isNull("yueli")) data.optLong("yueli", 0L) else data.optLong("exp", 0L)
+
+private fun rewardItem(name: String, quality: String, count: Long): JSONObject =
     JSONObject().put("name", name).put("quality", quality).put("count", count)
 
 private val DAILY_LORE_FIELDS = listOf(
     "id", "loreId", "title", "content", "category", "type", "quality", "level",
-    "exp", "gem", "propId", "propName", "propQuality",
-    "startTime", "endTime", "completeTime", "isFinish",
+    "exp", "yueli", "coin", "gem", "propId", "propName", "propQuality",
+    "startTime", "endTime", "endTimeString", "completeTime", "isFinish",
 )

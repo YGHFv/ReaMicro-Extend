@@ -232,7 +232,7 @@ internal object HostSyncBindings {
             !Modifier.isStatic(it.modifiers) && it.parameterTypes.toList() == listOf(any) && it.returnType == any
         } == 1)
         check(m.method("configurationTopBar").let { Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
-            it.parameterCount == 11 && it.parameterTypes[0] == string && it.parameterTypes[8] == composer &&
+            it.parameterCount in 10..11 && it.parameterTypes[0] == string && it.parameterTypes[it.parameterCount - 3] == composer &&
             it.parameterTypes.takeLast(2) == listOf(int, int) })
         check(m.method("configurationHeader").parameterTypes.toList() == listOf(m.type("configurationPreset"), m.type("configurationModifier"), composer, int))
         check(m.method("configurationCard").let { it.parameterCount == 4 && it.parameterTypes[0] == m.type("configurationPreset") && it.parameterTypes[2] == composer })

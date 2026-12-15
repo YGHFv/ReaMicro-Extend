@@ -53,7 +53,9 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
         val flip = checkNotNull(reader.currentSearchPagerMode) { "翻页布局尚未就绪，请稍后定位" }
         val window = host
         val rootStyle = window.rootStyle()
-        val cacheKey = "$flip|$key"
+        val readerWindow = requireNotNull(HostReaderWindowBindings.current)
+        val conversion = readerWindow.textConversion(vm)
+        val cacheKey = "$flip|$conversion|$key"
         val targetKey = "$index|${result.startCfi}|${result.endCfi}"
         var chapter = cache.remove(cacheKey)?.takeIf { it.epub === epub && it.digest == result.sourceDigest && it.modified == modified && it.length == length && it.rootStyle === rootStyle &&
             runCatching { it.renderMapper?.checkReadingContext() }.isSuccess &&
@@ -76,7 +78,7 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
                             loaded.rootStyle, loaded.elements)
             }
             if (chapter == null) {
-                val mutex = requireNotNull(HostReaderWindowBindings.current).field("vm.mutex").get(vm) ?: error("章节加载锁不可用")
+                val mutex = readerWindow.field("vm.mutex").get(vm) ?: error("章节加载锁不可用")
                 val lease = HostMutex(mutex, Any())
                 var locked = false
                 try {
@@ -86,14 +88,16 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
                         if (!locked) Thread.sleep(20)
                     }
                     check(locked && current()) { "章节正在加载，请稍后重试" }
+                    check(readerWindow.textConversion(vm) == conversion) { "文字转换设置已更新，请重新定位" }
+                    val conversionArg = listOfNotNull(conversion).toTypedArray()
                     if (flip == 3) {
                         val read = host.method("readElements")
-                        val elements = (HostCoroutines.invoke(reader.classLoader, read, epub, spine) as? List<*>)
+                        val elements = (HostCoroutines.invoke(reader.classLoader, read, epub, spine, *conversionArg) as? List<*>)
                             .orEmpty().filterNotNull()
                         chapter = Chapter(modified, length, epub, digest, sourceMapper, source, null, null,
                             window.rootStyle(), elements)
                     } else {
-                    val pages = requireNotNull(HostReaderWindowBindings.current).pages(vm).values
+                    val pages = readerWindow.pages(vm).values
                     var document = pages.firstNotNullOfOrNull { page ->
                         val cfi = host.value("page.start", page)
                         if (cfi != null && sourceMapper.anchorPoint(cfi).itemRef == point.itemRef)
@@ -103,7 +107,7 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
                         val loader = reader.classLoader
                         val dispatcher = host.io
                         val read = host.method("read")
-                        val loaded = HostCoroutines.invoke(loader, read, epub, spine, dispatcher) as? List<*>
+                        val loaded = HostCoroutines.invoke(loader, read, epub, spine, dispatcher, *conversionArg) as? List<*>
                         document = loaded?.firstNotNullOfOrNull { it?.let { page -> host.value("page.document", page) } }
                     }
                     check(reader.currentViewModelRef?.get() === vm &&
@@ -121,6 +125,7 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
             }
         }
         val c = requireNotNull(chapter)
+        check(readerWindow.textConversion(vm) == conversion) { "文字转换设置已更新，请重新定位" }
         cache[cacheKey] = c
         while (cache.size > 2) cache.remove(cache.keys.first())
         check(current()) { "搜索请求已更新" }
@@ -149,7 +154,7 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
         val begin = rendered.pointAtSourceOffset(a, sourceStart.spine, sourceStart.itemRef) ?: error("命中内容未被宿主显示")
         val finish = rendered.pointAtSourceEndOffset(b, sourceStart.spine, sourceStart.itemRef) ?: error("命中内容包含特殊排版")
         require(rendered.sourceOffset(begin) == a && rendered.sourceEndOffset(finish) == b) { "命中内容被隐藏或替换，不能猜测位置" }
-        val plan = rendered.plan(begin, finish, result.matchText)
+        val plan = rendered.plan(begin, finish)
         val template = c.sourceMapper.hostCfi(requireNotNull(result.startCfi))
         fun host(point: SelectionCfiPoint) = renderMapper.cfiForPoint(template, point)
         val start = host(begin)
@@ -165,6 +170,7 @@ internal class ReaderSearchResolver(private val reader: ReaderHook) {
         }
         require(ranges.isNotEmpty()) { "没有可绘制的命中范围" }
         check(current() && result.file.lastModified() == modified && result.file.length() == length) { "章节或搜索会话已变化，请重新搜索" }
-        return remember(ResolvedSearchTarget(result.copy(cfi = start.toString(), startCfi = start.toString(), endCfi = end.toString()), start, end, ranges, flip))
+        return remember(ResolvedSearchTarget(result.copy(cfi = start.toString(), startCfi = start.toString(), endCfi = end.toString(),
+            matchText = plan.quote), start, end, ranges, flip))
     }
 }

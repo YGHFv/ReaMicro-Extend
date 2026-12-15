@@ -12,7 +12,6 @@ import org.json.JSONObject
 import com.reamicro.fix.hook.webdav.*
 
 internal fun indexOfOptionsBlock(raw: String): Int {
-
     val candidates = listOf(",{", ", {")
     for (sep in candidates) {
         val idx = raw.indexOf(sep)
@@ -228,14 +227,6 @@ internal fun formatOnlineUpdateTime(raw: String): String {
 
 internal fun onlineJsonString(node: Any?, rule: String): String =
     onlineJsonValues(node, rule).firstOrNull()?.let(::onlineJsonPrimitive).orEmpty()
-
-internal fun onlineJsonInt(node: Any?, vararg rules: String): Int =
-    rules.asSequence()
-        .map { onlineJsonString(node, it).trim() }
-        .firstOrNull { it.isNotBlank() && it != "null" }
-        ?.toDoubleOrNull()
-        ?.toInt()
-        ?: 0
 
 internal fun onlineJsonRuleValues(node: Any?, rule: String): List<Any?> {
     if (node == null || rule.isBlank()) return emptyList()

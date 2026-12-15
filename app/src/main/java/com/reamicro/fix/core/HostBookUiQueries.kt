@@ -380,10 +380,10 @@ internal object HostBookUiQueries {
             // in a deferred Function2; it is not the standard Material3 IconButton.
             val top = known(P + "arch.components.AppTopBarKt", "AppTopBar-1YH7lEI")
             val function2 = type("kotlin.jvm.functions.Function2")
-            check(Modifier.isStatic(top.modifiers) && top.paramCount == 11 &&
-                top.paramTypeNames[3] == vector.name && top.paramTypeNames[4] == function.name &&
-                top.paramTypeNames[5] == "long" && top.paramTypeNames.takeLast(3) == listOf(composer.name, "int", "int"))
-            val extra = top.paramTypes[6]
+            val layout = AppTopBarArguments.forCount(top.paramCount)
+            check(Modifier.isStatic(top.modifiers) && AppTopBarArguments.matches(top.paramTypeNames, composer.name, function.name) &&
+                top.paramTypeNames[layout.icon] == vector.name)
+            val extra = top.paramTypes[layout.actions - 1]
             val buttonCtor = top.invokes.filter { it.isConstructor &&
                 it.paramTypeNames == listOf("byte", "long") + List(3) { "java.lang.Object" } &&
                 it.declaredClass?.interfaces.orEmpty().any { iface -> iface.descriptor == function2.descriptor }
@@ -392,7 +392,7 @@ internal object HostBookUiQueries {
             val buttonBody = button.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
                 it.paramTypeNames == List(2) { "java.lang.Object" } && it.returnTypeName == "java.lang.Object"
             }.one("native top-bar button body")
-            val defaults = flow.calls(top.descriptor, mapOf(9 to 0L, 10 to 32L))
+            val defaults = flow.calls(top.descriptor, mapOf(layout.changed to 0L, layout.defaults to 32L))
                 .filter { it.descriptor == buttonCtor.descriptor }.distinct().single()
             val tag = (defaults.arguments[1] as? HostDexCalls.Literal)?.value
                 ?: error("Native top-bar button branch is unproven")
@@ -510,31 +510,65 @@ internal object HostBookUiQueries {
                 require(Modifier.isStatic(entry.modifiers) && entry.paramTypeNames == listOf("boolean") +
                     List(callbackCount) { function.name } + listOf(composer.name, "int"))
                 require(callbackCount == if (role == "cover") 4 else 3)
-                val constructor = entry.invokes.filter { it.isConstructor && it.paramTypeNames.count { p -> p == function.name } == callbackCount &&
-                    sheet.name in it.paramTypeNames && "boolean" in it.paramTypeNames }.one("$role content constructor")
+                val typedConstructors = entry.invokes.filter { it.isConstructor &&
+                    it.paramTypeNames.count { p -> p == function.name } == callbackCount &&
+                    sheet.name in it.paramTypeNames && "boolean" in it.paramTypeNames }
+                val constructor = typedConstructors.ifEmpty { entry.invokes.filter { candidate -> candidate.isConstructor &&
+                    candidate.declaredClass?.methods.orEmpty().any { method ->
+                        !Modifier.isStatic(method.modifiers) && method.paramTypeNames == List(3) { "java.lang.Object" } &&
+                            method.usingStrings.containsAll(listOf("选取图片", if (role == "cover") "保存封面" else "删除横幅"))
+                    } } }.one("$role content constructor")
                 val owner = requireNotNull(constructor.declaredClass)
                 val content = owner.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
                     Modifier.isPublic(it.modifiers) && it.paramTypeNames == List(3) { "java.lang.Object" } &&
                     it.returnTypeName == "java.lang.Object" }.one("$role sheet content")
                 val call = flow.calls(entry.descriptor).filter { it.descriptor == constructor.descriptor }.distinct().single()
-                val pickSlot = call.arguments.withIndex().filter { it.value == HostDexCalls.Parameter(1) }.single().index
-                val stateSlot = constructor.paramTypeNames.indexOf(sheet.name) + 1
-                val scopeType = constructor.paramTypes.filter { it.name !in setOf(function.name, sheet.name, "boolean") }.single()
-                val scopeSlot = constructor.paramTypeNames.indexOf(scopeType.name) + 1
+                val captures = flow.capturedFields(bridge, call)
+                // R8 may erase constructor captures to Object and merge unrelated content lambdas.
+                val casts = flow.castsWithFields(content.descriptor, captures.capturedNumbers())
+                val scopeType = (constructor.paramTypes + casts.mapNotNull { bridge.getClassData(it.type) })
+                    .distinctBy { it.descriptor }.single { cls -> Modifier.isInterface(cls.modifiers) &&
+                        cls.methods.any { it.isMethod && !Modifier.isStatic(it.modifiers) &&
+                            it.paramCount == 0 && it.returnTypeName == context.name } }
                 val scopeContext = scopeType.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
                     it.paramCount == 0 && it.returnTypeName == context.name }.one("$role coroutine context")
-                fun captured(slot: Int): String = flow.writes(constructor.descriptor).filter {
-                    it.receiver == HostDexCalls.Parameter(0) && it.value == HostDexCalls.Parameter(slot)
-                }.map { it.field }.distinct().single()
+                fun capturedType(cls: ClassData): String = captures.keys.filter { field ->
+                    bridge.getFieldData(field)?.typeName == cls.name ||
+                        casts.any { it.type == cls.descriptor && it.value == HostDexCalls.Field(field) }
+                }.single()
+                val pick = captures.filterValues { it == HostDexCalls.Parameter(1) }.keys.single()
+                val state = capturedType(sheet)
+                val scope = capturedType(scopeType)
+                fun slot(field: String): Int = flow.writes(constructor.descriptor).filter {
+                    it.receiver == HostDexCalls.Parameter(0) && it.field == field
+                }.map { (it.value as HostDexCalls.Parameter).index }.distinct().single()
+                val callbacks = (1..callbackCount).map { parameter ->
+                    call.arguments.withIndex().single { it.value == HostDexCalls.Parameter(parameter) }.index
+                }
+                val visibleSlot = call.arguments.withIndex().single { it.value == HostDexCalls.Parameter(0) }.index
+                val slots = callbacks + listOf(slot(state), slot(scope), visibleSlot)
+                check(slots.distinct().size == callbackCount + 3 && constructor.paramTypeNames[visibleSlot - 1] == "boolean")
+                val extra = (1..constructor.paramCount).filterNot { it in slots }
+                check(extra.isEmpty() || extra.size == 1 && constructor.paramTypeNames[extra.single() - 1] in listOf("byte", "int"))
+                if (extra.isNotEmpty()) {
+                    val index = extra.single()
+                    val field = flow.writes(constructor.descriptor).filter {
+                        it.receiver == HostDexCalls.Parameter(0) && it.value == HostDexCalls.Parameter(index)
+                    }.map { it.field }.distinct().single()
+                    val tag = (captures.getValue(field) as HostDexCalls.Literal).value
+                    put("field:$role.tag", field)
+                    put("value:$role.tag", tag.toString())
+                    put("value:$role.tagSlot", (index - 1).toString())
+                }
                 put("class:$role", owner.descriptor)
                 put("class:$role.scope", scopeType.descriptor)
                 put("method:$role.entry", entry.descriptor)
                 put("method:$role.content", content.descriptor)
                 put("method:$role.context", scopeContext.descriptor)
                 put("constructor:$role", constructor.descriptor)
-                put("field:$role.pick", captured(pickSlot))
-                put("field:$role.state", captured(stateSlot))
-                put("field:$role.scope", captured(scopeSlot))
+                put("field:$role.pick", pick)
+                put("field:$role.state", state)
+                put("field:$role.scope", scope)
                 put("value:$role.callbacks", callbackCount.toString())
             }
             // These rows are inlined in the native image sheet. Keep that sheet intact and

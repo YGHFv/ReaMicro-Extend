@@ -105,7 +105,7 @@ internal object HostS3ConfigurationQueries {
         val bodyStrings = requireNotNull(bridge.getMethodData(out.getValue("method:configurationBody"))).usingStrings
         out["value:configurationDescription"] = bodyStrings.filter { it.startsWith("书架发生新增、修改或删除时") }.distinct().single()
         save("configurationTopBar", anchor("配置S3").flatMap { it.invokes }.filter { Modifier.isStatic(it.modifiers) &&
-            it.returnTypeName == "void" && it.paramCount == 11 && it.paramTypeNames.first() == "java.lang.String" && it.paramTypeNames[8] == composer
+            it.returnTypeName == "void" && AppTopBarArguments.matches(it.paramTypeNames, composer)
         }.one("top bar"))
         save("configurationIcon", header.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" && it.paramCount == 7 &&
             it.paramTypeNames[1] == "java.lang.String" && it.paramTypeNames[3] == "long" && it.paramTypeNames[4] == composer

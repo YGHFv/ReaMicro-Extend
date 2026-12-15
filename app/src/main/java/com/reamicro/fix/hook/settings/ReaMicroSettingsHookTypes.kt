@@ -45,7 +45,6 @@ internal data class PreviewBoxStyle(
     val borderWidthPx: Float,
     val borderColor: Int?,
     val radiusPx: Float,
-    val backgroundSize: String,
 )
 
 internal class ExportProgress {

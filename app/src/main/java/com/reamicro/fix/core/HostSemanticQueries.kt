@@ -15,7 +15,8 @@ internal object HostSemanticQueries {
         val static: Boolean, val strings: List<String>, val index: Int, val targetMethods: List<String> = emptyList())
     data class MemberRule(val id: String, val owner: String, val signatures: List<String>,
         val static: Boolean, val strings: List<String>, val types: List<String>,
-        val stableCalls: List<String>, val callsOnly: Boolean = false)
+        val stableCalls: List<String>, val callsOnly: Boolean = false, val calledBy: String? = null,
+        val distinctFrom: String? = null)
 
     val groups = setOf("runtime", "data", "reader", "library", "storage", "epub", "graphics")
     fun group(id: String): String = when {
@@ -81,18 +82,21 @@ internal object HostSemanticQueries {
             types[id] = name
             output["class:$id"] = "L${name.replace('.', '/')};"
         }
-        val methods = HostSemanticCatalog.methods().filter { group(it.id) == group }
+        val methods = (HostSemanticCatalog.methods() + HostSemanticCatalog.optionalMethods).filter { group(it.id) == group }
         val anchored = HashMap<String, List<MethodData>>()
         repeat(3) {
             methods.forEach { rule ->
                 if ("method:${rule.id}" in output) return@forEach
                 val owner = types[rule.owner]
-                val pool = if (rule.strings.isNotEmpty()) anchored.getOrPut(rule.id) {
+                val excluded = rule.distinctFrom?.let { output["method:${rule.owner}#$it"] ?: return@forEach }
+                val pool = if (rule.calledBy != null) {
+                    output["method:${rule.owner}#${rule.calledBy}"]?.let(bridge::getMethodData)?.invokes.orEmpty()
+                } else if (rule.strings.isNotEmpty()) anchored.getOrPut(rule.id) {
                     bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(rule.strings)))
                 }
                 else owner?.let { bridge.getClassData(it)?.methods }.orEmpty()
                 val candidates = pool.filter { candidate ->
-                    matches(candidate, rule.signatures, rule.static, rule.strings) &&
+                    candidate.descriptor != excluded && matches(candidate, rule.signatures, rule.static, rule.strings) &&
                         (rule.types.isEmpty() || (candidate.paramTypeNames + candidate.returnTypeName).let { actual ->
                             actual.size == rule.types.size && actual.indices.all { index ->
                                 val logical = rule.types[index]

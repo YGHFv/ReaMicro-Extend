@@ -10,7 +10,6 @@ import com.reamicro.fix.core.hostClass
 import com.reamicro.fix.settings.ModuleSettingsSnapshot
 import com.reamicro.fix.settings.ReaderHighlightBookContext
 import com.reamicro.fix.settings.XposedModuleSettings
-import java.lang.reflect.Method
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import com.reamicro.fix.hook.reader.*
@@ -22,7 +21,6 @@ class ReaderHook(
     internal val settings: XposedModuleSettings? = null,
     internal val isActivityResumedProvider: () -> Boolean = { true },
 ) {
-
     internal val composeInterop = ComposeInterop(
         classLoader = classLoader,
         resolveClass = classLoader::hostClass,
@@ -36,7 +34,7 @@ class ReaderHook(
     @Volatile internal var selectionWindow: ReaderSelectionWindow? = null
     @Volatile internal var selectionWindowHookInstalled = false
     internal var nativeSelectionHookInstalled: Boolean = false
-    internal var currentSelectionControllerRef: WeakReference<Any>? = null
+    internal var currentSelectionSourceRef: WeakReference<Any>? = null
     @Volatile internal var currentEpubRef: WeakReference<Any>? = null
     @Volatile internal var currentPageRef: WeakReference<Any>? = null
 
@@ -84,10 +82,6 @@ class ReaderHook(
     @Volatile internal var pendingReaderHighlightSheet: ReaderHighlightSheetRequest? = null
 
     @Volatile internal var readerHighlightScreenBackRef: WeakReference<Any>? = null
-    internal val composeMethodCache = HashMap<String, Method>()
-
-    internal val udpValueCache = HashMap<Int, Float>()
-
     internal val renderingHighlightScreenEntry = ThreadLocal.withInitial { false }
 
     internal val renderingEpubPage = ThreadLocal<Any?>()
@@ -238,7 +232,7 @@ class ReaderHook(
         releaseReaderMemory(reason, releaseEpub = true, removeOverlays = true)
         currentViewModelRef = null
         currentSessionRef = null
-        currentSelectionControllerRef = null
+        currentSelectionSourceRef = null
         currentReaderNavGraphScopeRef = null
         pendingReaderHighlightSheet = null
         readerHighlightScreenBackRef = null
@@ -255,7 +249,6 @@ class ReaderHook(
         val runningUnderPressure = level in
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW..ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
         if (runningUnderPressure || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-
             searchDocumentCache.clear()
             searchIndexState = null
             cachedThemeColors = null
@@ -282,5 +275,4 @@ class ReaderHook(
 
     private companion object {
     }
-
 }

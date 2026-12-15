@@ -2,8 +2,6 @@ package com.reamicro.fix.hook
 
 import com.reamicro.fix.reload.runOnModuleUiThread
 
-
-
 import android.app.Activity
 import android.app.Dialog
 import android.os.Build
@@ -48,6 +46,7 @@ internal fun ReaderHook.renderWrappedSelectionMenu(
     composer: Any,
     maxPerRow: Int,
     bubbleArrowOnTop: Boolean?,
+    sharedContent: Any? = null,
 ) {
     val nativeUi = HostNativeUi(classLoader)
     val cellWidth = selectionMenuCellWidthDp(actions)
@@ -59,18 +58,19 @@ internal fun ReaderHook.renderWrappedSelectionMenu(
     val contentModifier = nativeUi.padding(
         // 总宽已经包含两侧 8dp，先限宽再内缩，避免 padding 把右侧再撑大 16dp。
         nativeUi.width(nativeUi.modifier(), nativeUi.dp(contentWidth)),
-        // 宿主气泡形状的箭头占 10dp；保留原 ce0 内容的单侧避让，不能让第二行落进裁剪区。
+        // 宿主气泡形状的箭头占 10dp，保留单侧避让，不能让第二行落进裁剪区。
         8f, 6f + if (bubbleArrowOnTop == true) 10f else 0f,
         8f, 6f + if (bubbleArrowOnTop == false) 10f else 0f,
     )
     val content = nativeUi.lambda(
         actions.fold(0x524d4234) { key, action -> key * 31 + selectionSymbols().title(action).hashCode() },
-        functionProxy("ReaderSelectionB4Column", "kotlin.jvm.functions.Function3") { args ->
+        functionProxy("ReaderSelectionColumn", "kotlin.jvm.functions.Function3") { args ->
             val columnComposer = args?.getOrNull(1) ?: return@functionProxy targetUnit()
+            sharedContent?.let { renderSelectionPreview(nativeUi, it, tint, columnComposer) }
             rows.forEachIndexed { rowIndex, rowActions ->
                 val rowContent = nativeUi.lambda(
                     0x524d5200 + rowIndex,
-                    functionProxy("ReaderSelectionB4Row$rowIndex", KOTLIN_FUNCTION3_CLASS) { rowArgs ->
+                    functionProxy("ReaderSelectionRow$rowIndex", KOTLIN_FUNCTION3_CLASS) { rowArgs ->
                         val rowComposer = rowArgs?.getOrNull(1) ?: return@functionProxy targetUnit()
                         rowActions.forEach { action ->
                             renderSelectionGridItem(nativeUi, action, tint, cellWidth, rowComposer)
@@ -99,6 +99,22 @@ internal fun ReaderHook.renderWrappedSelectionMenu(
         content,
         composer,
     )
+}
+
+private fun ReaderHook.renderSelectionPreview(nativeUi: HostNativeUi, closure: Any, tint: Long, composer: Any) {
+    val symbols = selectionSymbols()
+    val preview = symbols.field("shared.preview").get(closure) as? String ?: return
+    val padded = nativeUi.padding(nativeUi.fillWidth(nativeUi.modifier()), 8f, 8f, 8f, 8f)
+    val height = symbols.method("preview.height").invoke(null, padded, 0f,
+        Float.fromBits(symbols.index("preview.maxHeightBits")), symbols.index("preview.heightMask"))
+    val state = symbols.method("preview.state").invoke(null, composer)
+    val scroll = symbols.method("preview.scroll").invoke(null, height, state, symbols.index("preview.scrollMask"))
+    val style = symbols.field("shared.previewStyle").get(nativeUi.theme(composer, "getTypography"))
+    nativeUi.text(preview, composer, tint, style, symbols.index("preview.textMask"), modifier = scroll)
+    val divider = nativeUi.height(nativeUi.fillWidth(nativeUi.modifier()),
+        if (symbols.field("shared.inline").getBoolean(closure)) 1f else 0.6f)
+    nativeUi.spacer(nativeUi.background(divider, symbols.field("shared.dividerTint").getLong(closure)), composer)
+    nativeUi.spacer(nativeUi.height(nativeUi.modifier(), 6f), composer)
 }
 
 private fun ReaderHook.renderSelectionGridItem(
@@ -227,35 +243,12 @@ internal fun ReaderHook.requestDictionaryPreset(
 }
 
 internal fun ReaderHook.currentNativeSelectionPayload(): NativeSelectionPayload {
-    val controller = currentSelectionControllerRef?.get()
     val symbols = selectionSymbols()
-    val payload = controller?.takeIf { symbols.type("controller").isInstance(it) }?.let { symbols.method("payload").invoke(it) }
+    val controller = symbols.activeController(currentSelectionSourceRef?.get())
+    val payload = controller?.let { symbols.method("payload").invoke(it) }
     fun text(property: String): String = payload?.let { symbols.field("payload.$property").get(it) as? String }.orEmpty()
     val quote = text("quote").ifBlank { controller?.let { symbols.method("text").invoke(it) as? String }.orEmpty() }
     return NativeSelectionPayload(controller = controller, quote = quote.trim(), startCfi = text("startCfi"), endCfi = text("endCfi"))
-}
-
-internal fun ReaderHook.contentDomPlainText(contentDom: Any?): String =
-    runCatching {
-        contentDom ?: return@runCatching ""
-        requireNotNull(com.reamicro.fix.core.HostReaderRecordBindings.current).text(contentDom)
-    }.getOrDefault("")
-
-internal fun ReaderHook.selectionOffsetInDocument(text: String, quote: String): Int {
-    val exact = text.indexOf(quote)
-    if (exact >= 0) return exact
-    val compactQuote = quote.replace(Regex("\\s+"), " ").trim()
-    if (compactQuote.length >= 12) {
-        val prefix = compactQuote.take(32)
-        val prefixOffset = text.indexOf(prefix)
-        if (prefixOffset >= 0) return prefixOffset
-    }
-    val shortPrefix = quote.take(16).trim()
-    if (shortPrefix.length >= 6) {
-        val shortOffset = text.indexOf(shortPrefix)
-        if (shortOffset >= 0) return shortOffset
-    }
-    return -1
 }
 
 internal fun ReaderHook.showSelectionEditDialog(

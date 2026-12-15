@@ -614,21 +614,6 @@ internal fun writeOnlineCompletionFailedChapters(
     )
 }
 
-internal fun mergeOnlineCompletionFailedChapters(
-    bookDir: File,
-    target: OnlineDownloadTarget,
-    failures: List<OnlineFailedChapter>,
-    commit: (() -> Unit) -> Unit = { it() },
-    checkCurrent: () -> Unit = {},
-) {
-    checkCurrent()
-    val merged = (readOnlineCompletionFailedChapters(bookDir) + failures)
-        .associateBy { it.index }
-        .values
-        .sortedBy { it.index }
-    writeOnlineCompletionFailedChapters(bookDir, target, merged, commit = commit, checkCurrent = checkCurrent)
-}
-
 internal fun onlineCompletionFailedChaptersJson(
     target: OnlineDownloadTarget,
     failures: List<OnlineFailedChapter>,

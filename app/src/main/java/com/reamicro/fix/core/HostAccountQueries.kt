@@ -53,6 +53,9 @@ internal object HostAccountQueries {
             val state = type(P + "ui.setting.SettingsUIState")
             val composer = type("androidx.compose.runtime.Composer")
             val function = type("kotlin.jvm.functions.Function1")
+            val invoke = function.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
+                it.paramTypeNames == listOf("java.lang.Object") && it.returnTypeName == "java.lang.Object" }
+                .one("account list callback interface")
             val deleting = base.getValue("field:${P}ui.setting.SettingsUIState#deletingAccount")
             val infoMethod = requireNotNull(bridge.getMethodData(base.getValue("method:${P}data.db.entity.User#info")))
             val content = infoMethod.callers.filter { m -> !Modifier.isStatic(m.modifiers) &&
@@ -73,7 +76,7 @@ internal object HostAccountQueries {
             } == true }
                 .one("account list allocation").declaredClass)
             val builder = builderClass.methods.filter { !Modifier.isStatic(it.modifiers) && it.isMethod &&
-                it.paramTypeNames == listOf("java.lang.Object") && it.returnTypeName == "java.lang.Object" }.one("account list builder")
+                it.methodName == invoke.methodName && it.methodSign == invoke.methodSign }.one("account list builder")
             // Identify the captured values by their use in the builder, not by a merged-lambda
             // branch number or the order of Object parameters in its constructor.
             for ((role, cls) in listOf("info" to info, "viewModel" to viewModel)) {

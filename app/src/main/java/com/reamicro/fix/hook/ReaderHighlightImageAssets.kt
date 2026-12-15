@@ -3,7 +3,6 @@ package com.reamicro.fix.hook
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import com.reamicro.fix.R
 import com.reamicro.fix.reader.HighlightImageLimits
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
@@ -12,7 +11,6 @@ import java.util.zip.ZipFile
 
 internal object ReaderHighlightImageAssets {
     private const val MODULE_PACKAGE_NAME = "com.reamicro.fix"
-    private const val RAINBOW_GLASS_ASSET = "reader_highlight/rainbow_glass.png"
     private val loggedFailures = LinkedHashSet<String>()
     @Volatile private var moduleApkPath: String? = null
 
@@ -40,22 +38,11 @@ internal object ReaderHighlightImageAssets {
             logFailure("asset-context|$assetName", "$logPrefix highlight image context unavailable: asset://$assetName")
             return null
         }
-        val assetBitmap = runCatching {
+        return runCatching {
             decodeCheckedStream { moduleContext.assets.open(assetName) }
         }.onFailure {
             logFailure("asset-open|$assetName|${it.javaClass.name}|${it.message}", "$logPrefix highlight asset open failed: asset://$assetName ${it.message}")
         }.getOrNull()
-        if (assetBitmap != null) return assetBitmap
-        if (assetName != RAINBOW_GLASS_ASSET) return null
-        val fallbackBitmap = runCatching {
-            BitmapFactory.decodeResource(moduleContext.resources, R.drawable.reader_highlight_rainbow_glass)
-        }.onFailure {
-            logFailure("asset-res|$assetName|${it.javaClass.name}|${it.message}", "$logPrefix highlight drawable fallback failed: $assetName ${it.message}")
-        }.getOrNull()
-        if (fallbackBitmap == null) {
-            logFailure("asset-res-null|$assetName", "$logPrefix highlight drawable fallback decoded null: $assetName")
-        }
-        return fallbackBitmap
     }
 
     private fun decodeAssetBitmapFromModuleApk(assetName: String, logPrefix: String): Bitmap? {

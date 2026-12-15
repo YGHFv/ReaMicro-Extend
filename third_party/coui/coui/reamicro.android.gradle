@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace 'com.itos.coui'
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    defaultConfig {
+        minSdk = 31
+    }
+    buildFeatures {
+        compose true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    api libs.compose.foundation
+    implementation libs.androidx.activity
+    implementation libs.lifecycle.runtime.compose
+    implementation libs.androidx.dynamicanimation
+    implementation libs.androidx.core.ktx
+}

@@ -18,7 +18,6 @@ object HostNavigation {
         require(bound.scope.isInstance(scope))
         return requireNotNull(bound.controller.get(scope))
     }
-    fun scopeClass(loader: ClassLoader): Class<*> = host.scope
     fun navigateMethod(loader: ClassLoader): java.lang.reflect.Method = host.navigate
     fun controllerPopMethod(loader: ClassLoader): java.lang.reflect.Method = host.controllerPop
 }

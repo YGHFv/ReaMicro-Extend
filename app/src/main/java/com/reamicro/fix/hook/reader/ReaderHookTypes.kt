@@ -195,9 +195,6 @@ internal class DialogColors(context: Context) {
     val primaryText = palette.title
     val secondaryText = palette.body
     val stroke = palette.border
-    val searchChipBackground = palette.rowBackground
-    val inputStroke = palette.border
-    val actionBackground = palette.primary
     val actionText = palette.onPrimary
     val accent = palette.primary
 }

@@ -1,11 +1,9 @@
 package com.reamicro.fix.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -23,21 +21,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider as CouiDivider
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.theme.CouiTheme
 import com.reamicro.fix.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.nav.transition.NavTransitionCorners
-import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Immutable
@@ -60,12 +52,28 @@ internal val OpenSourceCredits = listOf(
         url = "https://github.com/tiann/KernelSU",
     ),
     OpenSourceCredit(
+        id = "libxposed",
+        title = "libxposed API",
+        summaryRes = R.string.about_libxposed_credit,
+        licenseName = "Apache-2.0",
+        assetPath = "licenses/libxposed-API-LICENSE.txt",
+        url = "https://github.com/libxposed/api",
+    ),
+    OpenSourceCredit(
         id = "miuix",
         title = "Miuix",
         summaryRes = R.string.about_miuix_credit,
         licenseName = "Apache-2.0",
         assetPath = "licenses/Miuix-LICENSE.txt",
         url = "https://github.com/compose-miuix-ui/miuix",
+    ),
+    OpenSourceCredit(
+        id = "coui",
+        title = "COUI-Kit",
+        summaryRes = R.string.about_coui_credit,
+        licenseName = "MPL-2.0",
+        assetPath = "licenses/COUI-Kit-LICENSE.txt",
+        url = "https://github.com/ItosEO/COUI-Kit",
     ),
     OpenSourceCredit(
         id = "scripta",
@@ -108,66 +116,32 @@ internal fun AcknowledgementsScreen(
     onOpenLicense: (OpenSourceCredit) -> Unit,
     onBack: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
-    val pageBackdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-    val supported = isRuntimeShaderSupported()
-    val recordBackdrop = config.needsPageBackdrop(supported)
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        popupHost = {},
-        topBar = {
-            ModuleTopBar(
-                title = stringResource(R.string.about_acknowledgements),
-                scrollBehavior = scrollBehavior,
-                config = config,
-                backdrop = pageBackdrop,
-                isContentScrolled = listState.canScrollBackward,
-                navigationIcon = { SubpageBackButton(onClick = onBack) },
-            )
-        },
-    ) { innerPadding ->
-        val listPadding = rememberModulePagePadding(innerPadding, bottomPadding)
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (recordBackdrop) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+    ModulePageScaffold(
+        title = stringResource(R.string.about_acknowledgements),
+        config = config,
+        bottomPadding = bottomPadding,
+        listState = listState,
+        navigationIcon = { SubpageBackButton(onClick = onBack) },
+    ) { listPadding, listModifier, overscrollEffect ->
+        LazyColumn(
+            state = listState,
+            modifier = listModifier,
+            overscrollEffect = overscrollEffect,
+            contentPadding = listPadding,
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().modulePageScroll(scrollBehavior),
-                overscrollEffect = null,
-                contentPadding = listPadding,
-            ) {
-                item(key = "licenses-title") {
-                    SmallTitle(text = stringResource(R.string.about_acknowledgements))
-                }
-                item(key = "licenses-card") {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
-                        insideMargin = PaddingValues(0.dp),
-                    ) {
-                        OpenSourceCredits.forEachIndexed { index, credit ->
-                            val top = if (index == 0) CardDefaults.CornerRadius else 0.dp
-                            val bottom = if (index == OpenSourceCredits.lastIndex) CardDefaults.CornerRadius else 0.dp
-                            ArrowPreference(
-                                title = credit.title,
-                                summary = "${stringResource(credit.summaryRes)} · ${credit.licenseName}",
-                                modifier = Modifier.navTransitionSource(
-                                    ModuleRoute.LicenseDocument(credit),
-                                    containerColor = MiuixTheme.colorScheme.surfaceContainer,
-                                    corners = NavTransitionCorners(top, top, bottom, bottom),
-                                    sourceKey = "license.${credit.id}",
-                                ),
-                                onClick = { onOpenLicense(credit) },
-                            )
-                        }
-                    }
-                }
+            modulePreferenceGroup(
+                groupKey = "license",
+                rows = OpenSourceCredits,
+                rowKey = { it.id },
+                destination = { ModuleRoute.LicenseDocument(it) },
+            ) { credit ->
+                ModuleArrowPreference(
+                    title = credit.title,
+                    summary = "${stringResource(credit.summaryRes)} · ${credit.licenseName}",
+                    onClick = { onOpenLicense(credit) },
+                )
             }
         }
     }
@@ -181,13 +155,12 @@ internal fun LicenseDocumentScreen(
     onOpenUrl: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
-    val pageBackdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-    val supported = isRuntimeShaderSupported()
-    val recordBackdrop = config.needsPageBackdrop(supported)
     val context = LocalContext.current
     val emptyLabel = stringResource(R.string.licenses_empty)
+    val coui = config.useCouiStyle
+    val horizontalPad = if (coui) CouiPageDefaults.horizontalMargin else 12.dp
+    val bottomGap = if (coui) CouiPageDefaults.groupSpacing else 12.dp
     val licenseText by produceState(initialValue = "", credit.assetPath) {
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -198,44 +171,43 @@ internal fun LicenseDocumentScreen(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        popupHost = {},
-        topBar = {
-            ModuleTopBar(
-                title = credit.title,
-                scrollBehavior = scrollBehavior,
-                config = config,
-                backdrop = pageBackdrop,
-                isContentScrolled = listState.canScrollBackward,
-                navigationIcon = { SubpageBackButton(onClick = onBack) },
-            )
-        },
-    ) { innerPadding ->
-        val listPadding = rememberModulePagePadding(innerPadding, bottomPadding)
-        Box(
-            Modifier
-                .fillMaxSize()
-                .then(if (recordBackdrop) Modifier.layerBackdrop(pageBackdrop) else Modifier),
+    ModulePageScaffold(
+        title = credit.title,
+        config = config,
+        bottomPadding = bottomPadding,
+        listState = listState,
+        navigationIcon = { SubpageBackButton(onClick = onBack) },
+    ) { listPadding, listModifier, overscrollEffect ->
+        LazyColumn(
+            state = listState,
+            modifier = listModifier,
+            overscrollEffect = overscrollEffect,
+            contentPadding = listPadding,
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().modulePageScroll(scrollBehavior),
-                overscrollEffect = null,
-                contentPadding = listPadding,
-            ) {
-                item(key = "header") {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
-                        insideMargin = PaddingValues(0.dp),
+            item(key = "header") {
+                ModuleCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPad)
+                        .padding(bottom = bottomGap),
+                    insideMargin = PaddingValues(0.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                        if (coui) {
+                            CouiText(
+                                text = "${credit.title} · ${credit.licenseName}",
+                                kind = CouiTextKind.ItemTitle,
+                                color = CouiTheme.colorScheme.onSurface,
+                            )
+                            CouiText(
+                                text = stringResource(credit.summaryRes),
+                                kind = CouiTextKind.ItemSummary,
+                                color = CouiTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
                             Text(
                                 text = "${credit.title} · ${credit.licenseName}",
                                 style = MiuixTheme.textStyles.headline2,
@@ -248,42 +220,46 @@ internal fun LicenseDocumentScreen(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
-                        ArrowPreference(
-                            title = stringResource(R.string.license_repo_action),
-                            summary = credit.url,
-                            onClick = { onOpenUrl(credit.url) },
-                        )
                     }
+                    if (coui) CouiDivider()
+                    ModuleArrowPreference(
+                        title = stringResource(R.string.license_repo_action),
+                        summary = credit.url,
+                        onClick = { onOpenUrl(credit.url) },
+                    )
                 }
-                item(key = "license-file-title") {
-                    SmallTitle(text = credit.assetPath.substringAfterLast('/'))
-                }
-                if (licenseText.isNotEmpty()) {
-                    item(key = "license-body") {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 12.dp),
-                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        ) {
-                            SelectionContainer {
-                                Text(
-                                    text = licenseText,
-                                    style = MiuixTheme.textStyles.footnote1.copy(
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp,
-                                    ),
-                                    color = MiuixTheme.colorScheme.onSurfaceContainer,
-                                )
-                            }
+            }
+            item(key = "license-file-title") {
+                GroupTitle(credit.assetPath.substringAfterLast('/'))
+            }
+            if (licenseText.isNotEmpty()) {
+                item(key = "license-body") {
+                    ModuleCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPad)
+                            .padding(bottom = bottomGap),
+                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = licenseText,
+                                style = if (coui) moduleBodyTextStyle().copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 19.sp,
+                                ) else MiuixTheme.textStyles.footnote1.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                ),
+                                color = moduleOnSurfaceColor(),
+                            )
                         }
                     }
                 }
-                item(key = "spacer") {
-                    Spacer(Modifier.height(12.dp))
-                }
+            }
+            item(key = "spacer") {
+                Spacer(Modifier.height(12.dp))
             }
         }
     }

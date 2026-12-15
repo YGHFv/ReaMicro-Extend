@@ -11,7 +11,10 @@ import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.unit.IntSize
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
@@ -85,14 +88,16 @@ private class PagerExclusionNode(
     libraryElement: ModifierNodeElement<Modifier.Node>,
     private var enabled: Boolean,
     var isExcluded: (Offset) -> Boolean,
-) : DelegatingNode(), PointerInputModifierNode, GlobalPositionAwareModifierNode {
+) : DelegatingNode(), PointerInputModifierNode, GlobalPositionAwareModifierNode, SemanticsModifierNode {
     val libraryNode = delegate(libraryElement.create())
     private val libraryPointer = libraryNode as PointerInputModifierNode
+    private val librarySemantics = libraryNode as? SemanticsModifierNode
     private var coordinates: LayoutCoordinates? = null
     private var inGesture = false
     private var excluded = false
 
     fun updateGate(enabled: Boolean, isExcluded: (Offset) -> Boolean) {
+        val semanticsChanged = this.enabled != enabled
         if (this.enabled && !enabled) {
             libraryPointer.onCancelPointerInput()
             // A re-enabled pager must not join the middle of the child's drag.
@@ -100,6 +105,14 @@ private class PagerExclusionNode(
         }
         this.enabled = enabled
         this.isExcluded = isExcluded
+        if (semanticsChanged && isAttached) invalidateSemantics()
+    }
+
+    /** Hide the delegated page actions while the pager is temporarily locked. */
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        if (!enabled) return
+        val semantics = librarySemantics ?: return
+        with(semantics) { this@applySemantics.applySemantics() }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {

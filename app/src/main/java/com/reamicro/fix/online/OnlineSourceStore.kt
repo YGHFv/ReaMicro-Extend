@@ -49,9 +49,6 @@ data class OnlineSourceEntry(
     val hasLoginConfig: Boolean
         get() = loginUrl.isNotBlank() || loginUi.isNotBlank() || loginCheckJs.isNotBlank()
 
-    val hasExplore: Boolean
-        get() = exploreUrl.isNotBlank()
-
     val webLoginUrl: String
         get() = loginUrl.takeIf {
             it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
@@ -372,10 +369,6 @@ object OnlineSourceStore {
             notifyChanged()
             true
         }.onFailure(TaskCancellation::rethrowIfCancelled).getOrDefault(false)
-    }
-
-    fun knownNames(context: Context?, sourceId: String): Set<String> {
-        return list(context).firstOrNull { it.id == sourceId }?.knownNames.orEmpty()
     }
 
     fun matchesIdentity(source: OnlineSourceEntry, candidate: String): Boolean =

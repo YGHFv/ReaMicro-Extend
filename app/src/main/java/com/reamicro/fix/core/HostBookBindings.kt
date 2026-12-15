@@ -122,8 +122,8 @@ internal object HostBookBindings {
                 s.field("topTag").type == java.lang.Byte.TYPE && !Modifier.isStatic(s.field("topTag").modifiers))
         }
         val topBar = s.method("topBar")
-        check(Modifier.isStatic(topBar.modifiers) && topBar.parameterCount == 11 && topBar.returnType == Void.TYPE &&
-            topBar.parameterTypes[8] == screen.parameterTypes[2])
+        val top = AppTopBarArguments.forCount(topBar.parameterCount)
+        check(Modifier.isStatic(topBar.modifiers) && topBar.returnType == Void.TYPE && topBar.parameterTypes[top.composer] == screen.parameterTypes[2])
         val vector = s.method("editVector")
         check(Modifier.isStatic(vector.modifiers) && vector.parameterCount == 0 && !vector.returnType.isPrimitive)
         val icon = s.method("editIcon")

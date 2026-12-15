@@ -6,7 +6,6 @@ internal object DiscoverShelfStyle {
     const val COVER_RATIO = 1f / 1.35f
     const val GRID_GAP = 18
     const val GROUP_HORIZONTAL_PADDING = 8
-    const val GROUP_VERTICAL_PADDING = 12
 }
 
 internal data class DiscoverTextSpec(val maxLines: Int, val minLines: Int, val softWrap: Boolean) {

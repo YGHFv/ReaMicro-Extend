@@ -7,22 +7,13 @@ internal const val FEATURE_ID = "ReaMicroSettingsHook"
 
 internal const val LOG_PREFIX = "ReaMicro LSP"
 
-
-
-internal const val WINDOW_INSETS_CLASS = HostClasses.Compose.WINDOW_INSETS
-internal const val IMAGE_VECTOR_CLASS = HostClasses.Compose.IMAGE_VECTOR
-
-
 internal const val DIVIDER_KT_CLASS = HostClasses.Host.DIVIDER_KT
-
-
 
 internal const val READER_RULE_SHEET_HEIGHT_DP = 355
 internal const val FUNCTION0_CLASS = HostClasses.Kotlin.FUNCTION0
 internal const val FUNCTION1_CLASS = HostClasses.Kotlin.FUNCTION1
 internal const val FUNCTION2_CLASS = HostClasses.Kotlin.FUNCTION2
 internal const val FUNCTION3_CLASS = HostClasses.Kotlin.FUNCTION3
-
 
 internal const val ACCOUNT_SWITCH_ITEM_KEY = 0x524D4659
 internal const val MODULE_SETTINGS_ITEM_KEY = 0x524D4658
@@ -98,7 +89,6 @@ internal const val ABOUT_COMPLETION_TITLE = "关于补全"
 internal const val FONT_LIBRARY_TITLE = "字体库"
 internal const val DISCOVER_TITLE = "发现"
 internal const val FONT_DOCUMENT_REQUEST_CODE = 0x524D46
-internal const val FONT_IMPORT_DEDUPE_WINDOW_MS = 2_500L
 internal const val ONLINE_SOURCE_IMPORT_DEDUPE_WINDOW_MS = 2_500L
 internal const val EXTRA_IMPORT_PAYLOAD = "com.reamicro.fix.import.PAYLOAD"
 internal const val EXTRA_IMPORT_NAME = "com.reamicro.fix.import.NAME"

@@ -29,6 +29,14 @@ internal object HostReaderWindowQueries {
         val continuation = type("continuation", "kotlin.coroutines.Continuation")
         val recenter = known("recenter", P + "ui.reader.ReaderViewModel", "recenterVirtualWindow")
         check(recenter.paramTypeNames.take(3) == listOf("int", epub.name, cfi.name) && recenter.paramTypes.last().isA(continuation))
+        if (recenter.paramCount == 5) {
+            check(recenter.paramTypeNames[3] == "boolean")
+            val conversion = recenter.callers.filter { it.declaredClassName == vm.name }
+                .flatMap { flow.calls(it.descriptor) }.filter { it.descriptor == recenter.descriptor }
+                .map { requireNotNull(field(it.arguments[4])) }.distinct().single()
+            check(vm.fields.any { it.descriptor == conversion && it.typeName == "boolean" && !Modifier.isStatic(it.modifiers) })
+            put("field:vm.textConversion", conversion)
+        }
         val getPage = known("getPage", P + "ui.reader.ReaderViewModel", "getVirtualPage")
         val pages = flow.casts(getPage.descriptor).filter { it.type == page.descriptor }.mapNotNull {
             val call = it.value as? HostDexCalls.Call ?: return@mapNotNull null

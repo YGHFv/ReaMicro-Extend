@@ -27,7 +27,8 @@ internal class HostReadingProjection(
         val builder = requireNotNull(bindings.method("builder.copy").invoke(context.builder))
         val bodyStep = bindings.method("node.step").invoke(null, body)
         bindings.field("builder.body").set(builder, bodyStep)
-        val rendered = bindings.parseBody(body, builder, sheets, context.directory, context.fullScreen, context.imageMode)
+        val converter = bindings.textConverter("document", context.document)
+        val rendered = bindings.parseBody(body, builder, sheets, context.directory, context.fullScreen, context.imageMode, converter)
         val entityCache = hashMapOf<String, String>()
         fun range(node: Any) = host.sourceRange(node)
         val text = StringBuilder()
@@ -66,7 +67,8 @@ internal class HostReadingProjection(
                 val value = projected.text.substring(start, end)
                 val mapped = runCatching {
                     val (a, b) = range(sourceNode)
-                    mapSelectionTextNode(source.substring(a, b), a, value) { candidate ->
+                    mapSelectionTextNode(source.substring(a, b), a, value,
+                        convertText = { bindings.textAtSourceOffsets(it, converter) }) { candidate ->
                         entityCache.getOrPut(candidate) { host.unescape(candidate) }
                     }
                 }.getOrNull() ?: continue

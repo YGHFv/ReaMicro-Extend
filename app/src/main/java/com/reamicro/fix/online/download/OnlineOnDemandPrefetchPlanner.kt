@@ -1,15 +1,8 @@
 package com.reamicro.fix.online.download
 
 internal object OnlineOnDemandPrefetchPlanner {
-
     val READING_OFFSETS = listOf(1)
     val CATALOG_NEIGHBOR_OFFSETS = emptyList<Int>()
-
-    fun readingTargets(currentIndex: Int, chapterCount: Int): List<Int> =
-        targets(currentIndex, chapterCount, READING_OFFSETS)
-
-    fun catalogNeighborTargets(targetIndex: Int, chapterCount: Int): List<Int> =
-        targets(targetIndex, chapterCount, CATALOG_NEIGHBOR_OFFSETS)
 
     fun itemRefIndexFromCfi(rawCfi: String): Int? {
         val step = Regex("""^epubcfi\(/\d+/(\d+)(?=[/\[),!])""")
@@ -32,9 +25,4 @@ internal object OnlineOnDemandPrefetchPlanner {
 
     fun hostSpinePositionFromCfi(rawCfi: String, positions: Map<Int, Int>): Int? =
         itemRefIndexFromCfi(rawCfi)?.let(positions::get)
-
-    private fun targets(anchorIndex: Int, chapterCount: Int, offsets: List<Int>): List<Int> {
-        if (anchorIndex < 0 || chapterCount <= 0 || anchorIndex >= chapterCount) return emptyList()
-        return offsets.map { anchorIndex + it }.filter { it in 0 until chapterCount }.distinct()
-    }
 }

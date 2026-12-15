@@ -257,7 +257,7 @@ internal object HostBookUiBindings {
                     "field:button.foreground", "field:button.empty", "value:button.tag") +
                     buttonRoles.flatMap { listOf("field:button.$it", "value:button.slot.$it") }
                 check(values.keys.containsAll(buttonKeys))
-                // The native extra slot is Function3 in stable and a concrete ComposableLambda in beta.
+                // The native extra slot may be Function3 or a concrete ComposableLambda.
                 check(s.type("button.function2").isInterface &&
                     s.type("button.function2").isAssignableFrom(s.type("button")))
                 signature("button.body", List(2) { any }, any, false)
@@ -358,11 +358,21 @@ internal object HostBookUiBindings {
                     check(s.method("$role.content").declaringClass == s.type(role) && s.type("$role.scope").isInterface &&
                         s.method("$role.context").declaringClass == s.type("$role.scope"))
                     val constructor = s.constructor(role)
-                    check(constructor.declaringClass == s.type(role) && constructor.parameterCount == count + 3 &&
-                        constructor.parameterTypes.count { it == s.type("function") } == count &&
-                        constructor.parameterTypes.count { it == s.type("sheet") } == 1 &&
-                        constructor.parameterTypes.count { it == s.type("$role.scope") } == 1 &&
-                        constructor.parameterTypes.count { it == java.lang.Boolean.TYPE } == 1)
+                    val tagged = "field:$role.tag" in values
+                    check(constructor.declaringClass == s.type(role) && constructor.parameterCount == count + 3 + (if (tagged) 1 else 0))
+                    val tagSlot = if (tagged) s.number("$role.tagSlot") else -1
+                    if (tagged) {
+                        val field = s.field("$role.tag")
+                        check(tagSlot in constructor.parameterTypes.indices && field.declaringClass == s.type(role) &&
+                            !Modifier.isStatic(field.modifiers) && Modifier.isFinal(field.modifiers) &&
+                            field.type in listOf(java.lang.Byte.TYPE, int) && field.type == constructor.parameterTypes[tagSlot])
+                        check(s.number("$role.tag").let { field.type != java.lang.Byte.TYPE || it in Byte.MIN_VALUE..Byte.MAX_VALUE })
+                    }
+                    val parameters = constructor.parameterTypes.filterIndexed { index, _ -> index != tagSlot }
+                    check(parameters.count { it == java.lang.Boolean.TYPE } == 1 &&
+                        parameters.filterNot { it == java.lang.Boolean.TYPE }.all { parameter ->
+                            listOf(s.type("function"), s.type("sheet"), s.type("$role.scope")).any(parameter::isAssignableFrom)
+                        })
                     for ((capture, type) in listOf("pick" to s.type("function"), "state" to s.type("sheet"), "scope" to s.type("$role.scope"))) {
                         val field = s.field("$role.$capture")
                         check(field.declaringClass == s.type(role) && !Modifier.isStatic(field.modifiers) && field.type.isAssignableFrom(type))

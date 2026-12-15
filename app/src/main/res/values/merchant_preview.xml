@@ -1,0 +1,5 @@
+<resources>
+    <string name="merchant_preview_transport">预览车马</string>
+    <string name="merchant_preview_horse">马</string>
+    <string name="merchant_preview_boat">船</string>
+</resources>

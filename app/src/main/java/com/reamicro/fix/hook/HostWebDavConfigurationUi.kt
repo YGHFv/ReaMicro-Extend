@@ -1,5 +1,7 @@
 package com.reamicro.fix.hook
 
+import com.reamicro.fix.core.AppTopBarArguments
+
 import com.reamicro.fix.core.HostCoroutines
 import com.reamicro.fix.core.HostSyncBindings
 import com.reamicro.fix.core.HostUiBindings
@@ -174,9 +176,11 @@ internal class HostWebDavConfigurationUi(private val loader: ClassLoader) {
     }
 
     fun render(page: WebDavSyncConfigurationPage, composer: Any) {
+        val topBar = host.method("configurationTopBar")
+        val layout = AppTopBarArguments.forCount(topBar.parameterCount)
         val top = ui.lambda(0x524d5754, ui.callback(ui.type("function2")) { args ->
-            host.method("configurationTopBar").invoke(null, "配置${page.providerName}", null, null, null, null, 0L,
-                null, null, requireNotNull(args?.getOrNull(0)), 6, 254)
+            val params = layout.plan("配置${page.providerName}", requireNotNull(args?.getOrNull(0)), null, null, null, null)
+            topBar.invoke(null, *params)
         })
         val click = ui.callback(ui.type("function0")) { page.submit() }
         val bottom = ui.lambda(0x524d5753, ui.function(ui.type("function2")) { args ->

@@ -16,10 +16,26 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 
+internal enum class StartupScanPresentation { Hidden, PreparingTheme, HostThemed }
+
+internal fun startupScanPresentation(
+    hasResumedActivity: Boolean,
+    hasSession: Boolean,
+    hostUiReady: Boolean,
+    applicationThemeReady: Boolean,
+    visiblePresentation: StartupScanPresentation = StartupScanPresentation.Hidden,
+): StartupScanPresentation = when {
+    !hasResumedActivity || !hasSession -> StartupScanPresentation.Hidden
+    visiblePresentation == StartupScanPresentation.HostThemed -> visiblePresentation
+    hostUiReady && applicationThemeReady -> StartupScanPresentation.HostThemed
+    hostUiReady -> StartupScanPresentation.PreparingTheme
+    else -> StartupScanPresentation.Hidden
+}
+
 /** 扫描独立于宿主路由与弹窗；在当前前台 Activity 展示，页面重建时接回同一次任务。 */
 internal object DexKitUpdateScan {
     private const val PREFS = "reamicro_fix_dexkit_updates"
-    private const val COMPLETED = "completed_update_v1"
+    private const val COMPLETED = DEXKIT_COMPLETED_UPDATE
     private const val PENDING = "pending_result_update_v1"
     private const val PENDING_REASON = "pending_result_reason_v1"
     private val main = com.reamicro.fix.reload.ModuleResources.handler(Looper.getMainLooper())
@@ -28,17 +44,20 @@ internal object DexKitUpdateScan {
     }
     private var resumed = WeakReference<Activity>(null)
     private var dialog: Dialog? = null
+    private var displayedActivity: Activity? = null
     private var displayedSession: Session? = null
     private var displayedFinished = false
-    private var displayedNative = false
+    private var displayedPresentation = StartupScanPresentation.Hidden
     private var displayedHook: ReaMicroSettingsHook? = null
-    private var uiReadyChecked = false
+    private var applicationTheme: AutoCloseable? = null
+    private var themeActivity: Activity? = null
     @Volatile private var session: Session? = null
-    private var attempted: HostScanUpdateStamp? = null
+    @Volatile private var attempted: HostScanUpdateStamp? = null
     private val readiness = HostScanReadiness()
     private val checking: Boolean get() = readiness.checking
     private val startupRunning: Boolean get() = readiness.startupRunning
     @Volatile private var startupInstallation: Installation? = null
+    @Volatile private var startupReason: String? = null
     private var automaticBlocked = true
     private val stateListeners = LinkedHashSet<() -> Unit>()
 
@@ -51,6 +70,7 @@ internal object DexKitUpdateScan {
             resumed.clear()
             session = null
             startupInstallation = null
+            startupReason = null
             readiness.observeInstallation(null, "模块运行时已退场")
             synchronized(stateListeners) { stateListeners.clear() }
         }
@@ -60,6 +80,7 @@ internal object DexKitUpdateScan {
         val stamp: HostScanUpdateStamp,
         val hostPath: String,
         val dataDir: String,
+        val hostVersionName: String,
     )
 
     private class Session(
@@ -75,13 +96,15 @@ internal object DexKitUpdateScan {
     fun beginStartup(context: Context) {
         readiness.beginStartup()
         startupInstallation = null
+        startupReason = null
         main.post { notifyBusyChanged(isBusy()) }
         worker.execute {
             val result = runCatching {
                 val installation = readInstallation(context)
                 startupInstallation = installation
-                val previous = HostScanUpdateStamp.decode(
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(COMPLETED, null))
+                val previous = recordAutomaticAttempt(context, installation.stamp)
+                startupReason = installation.stamp.takeIf { it.needsScan(previous, attempted) }
+                    ?.changeReason(previous)
                 installation to previous
             }
             main.post {
@@ -109,8 +132,14 @@ internal object DexKitUpdateScan {
 
     fun onUiReady() {
         main.post {
-            uiReadyChecked = true
             showSession()
+        }
+    }
+
+    /** 外层应用主题首次可用后，只唤醒已有扫描会话，不创建或重跑扫描。 */
+    fun onApplicationThemeReady() {
+        main.post {
+            if (session != null) showSession()
         }
     }
 
@@ -152,9 +181,7 @@ internal object DexKitUpdateScan {
         worker.execute {
             val result = runCatching {
                 val installation = readInstallation(context)
-                val previous = HostScanUpdateStamp.decode(
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(COMPLETED, null),
-                )
+                val previous = recordAutomaticAttempt(context, installation.stamp)
                 val pending = HostScanUpdateStamp.decode(
                     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PENDING, null),
                 )
@@ -241,18 +268,22 @@ internal object DexKitUpdateScan {
 
     fun isManualScanning(): Boolean = session?.let { it.manual && !it.finished } == true
 
+    private fun recordAutomaticAttempt(context: Context, current: HostScanUpdateStamp): HostScanUpdateStamp? =
+        recordAutomaticAttempt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), current) {
+            HookRuntime.logAlways("ReaMicro DexKit automatic attempt could not be persisted")
+        }
+
     /** 启动扫描必须验证开始和结束时的同一安装，才能给当前进程放行自动任务。 */
     private fun recordStartupValidation(context: Context): Installation {
         check(HostAutoScanner.snapshot()?.functionalityComplete == true) { "Startup query generation is incomplete" }
         val installation = readInstallation(context)
         check(installation == startupInstallation) { "启动扫描期间安装状态已变化，请重新打开阅微" }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val previous = HostScanUpdateStamp.decode(prefs.getString(COMPLETED, null))
         val pending = HostScanUpdateStamp.decode(prefs.getString(PENDING, null))
-        val announce = HostScanAnnouncement.pending(installation.stamp, previous, pending)
-        val reason = if (previous == installation.stamp && pending == installation.stamp)
+        val announce = HostScanAnnouncement.pending(installation.stamp, startupReason != null, pending)
+        val reason = if (pending == installation.stamp)
             prefs.getString(PENDING_REASON, null) ?: "后台扫描已完成"
-        else installation.stamp.changeReason(previous)
+        else startupReason ?: "后台扫描已完成"
         val edit = prefs.edit().putString(COMPLETED, installation.stamp.encode())
         if (announce) edit.putString(PENDING, installation.stamp.encode()).putString(PENDING_REASON, reason)
         check(edit.commit()) {
@@ -290,14 +321,17 @@ internal object DexKitUpdateScan {
         return reason
     }
 
-    /** 启动首帧门禁只允许独立扫描窗口先显示，手动扫描不影响宿主页绘制。 */
-    fun isStartupDialogShowing(): Boolean = dialog?.isShowing == true && session?.manual == false
+    /** 只由当前 Activity、当前自动会话的真实窗口接管开屏。 */
+    fun isStartupDialogShowing(activity: Activity): Boolean = dialog?.isShowing == true &&
+        resumed.get() === activity && displayedActivity === activity &&
+        displayedSession === session && session?.manual == false
 
     fun addStateListener(listener: () -> Unit) {
         synchronized(stateListeners) { stateListeners += listener }
     }
 
     private fun notifyBusyChanged(previous: Boolean) {
+        liveActivity()?.window?.decorView?.invalidate()
         val blocked = automaticUpdateBlockReason() != null
         if (previous == isBusy() && automaticBlocked == blocked) return
         automaticBlocked = blocked
@@ -320,7 +354,7 @@ internal object DexKitUpdateScan {
                     current.installation.hostPath, current.installation.dataDir, force = true,
                 )
                 check(report?.profile != null && report.cached == false && report.functionalityComplete) {
-                    report?.runtimeFailures?.firstOrNull() ?: "功能查询未完成，下次打开阅微将重试"
+                    report?.runtimeFailures?.firstOrNull() ?: "功能查询未完成，可在设置中手动重新扫描"
                 }
                 check(readInstallation(context) == current.installation) { "扫描期间检测到更新，请重新打开阅微" }
                 // 所有功能契约通过后记录本次更新；旧目录缺项仍完整保留在扫描报告中。
@@ -328,7 +362,7 @@ internal object DexKitUpdateScan {
                     .putString(COMPLETED, current.installation.stamp.encode())
                     .putString(PENDING, current.installation.stamp.encode())
                     .putString(PENDING_REASON, current.reason).commit()) {
-                    "扫描已完成，但更新时间未保存，下次打开阅微将重试"
+                    "扫描已完成，但验证记录未保存，可在设置中手动重新扫描"
                 }
             }
             main.post {
@@ -353,13 +387,36 @@ internal object DexKitUpdateScan {
     private fun showSession(): Boolean {
         val activity = liveActivity() ?: return false
         val current = session ?: return false
-        // 早期保留系统启动画面，UI 查询就绪后再展示宿主弹窗。
-        if (startupRunning && !uiReadyChecked) return false
-        val nativeReady = HostSettingsDialogs.ready
-        val hook = ReaMicroSettingsHook.activeInstanceOrNull()?.takeIf { nativeReady && current.finished }
-        if (dialog?.isShowing == true && displayedSession === current &&
-            displayedFinished == current.finished && displayedNative == nativeReady &&
-            displayedHook === hook) return true
+        if (themeActivity != null && themeActivity !== activity) dismissDialog()
+        val hostUiReady = HostSettingsDialogs.ready
+        val hasVisibleDialog = dialog?.isShowing == true && displayedActivity === activity &&
+            displayedSession === current
+        val applicationThemeReady = HostThemeColors.applicationSnapshot() != null
+        val presentation = startupScanPresentation(
+            hasResumedActivity = true,
+            hasSession = true,
+            hostUiReady = hostUiReady,
+            applicationThemeReady = applicationThemeReady,
+            visiblePresentation = if (hasVisibleDialog) displayedPresentation else StartupScanPresentation.Hidden,
+        )
+        if (presentation == StartupScanPresentation.Hidden) return false
+        if (presentation == StartupScanPresentation.PreparingTheme) {
+            if (applicationTheme == null) {
+                runCatching {
+                    applicationTheme = HostSettingsDialogs.prepareApplicationTheme(activity) {
+                        if (liveActivity() === activity && themeActivity === activity) showSession()
+                    }
+                    themeActivity = activity
+                    HookRuntime.logAlways("ReaMicro DexKit application theme started during scan=${!current.finished}")
+                }.onFailure { HookRuntime.logError("ReaMicro DexKit application theme unavailable", it) }
+            }
+            return false
+        }
+        val hook = ReaMicroSettingsHook.activeInstanceOrNull()?.takeIf { current.finished }
+        if (hasVisibleDialog && displayedFinished == current.finished &&
+            displayedHook === hook) {
+            return true
+        }
         val onClose = {
             if (session === current && current.finished) {
                 val prefs = activity.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -379,41 +436,98 @@ internal object DexKitUpdateScan {
                 main.post { com.reamicro.fix.reload.HostHotReload.request(activity) }
             }
         }
-        var actualNative = nativeReady
+        val existingHostDialog = (dialog as? HostDexKitScanDialog)
+            ?.takeIf { it.isShowing && it.hostActivity === activity }
+        if (existingHostDialog != null) {
+            val nextState = if (hook != null) {
+                hook.buildDexKitScanState(
+                    activity = activity,
+                    report = current.report,
+                    reason = current.reason,
+                    scanning = !current.finished,
+                    error = current.error,
+                    hostVersion = current.installation.hostVersionName,
+                    onClose = onClose,
+                )
+            } else {
+                buildStartupScanState(
+                    activity = activity,
+                    result = resultText,
+                    reload = reload,
+                    reason = current.reason,
+                    report = current.report,
+                    error = current.error,
+                    hostVersion = current.installation.hostVersionName,
+                    onClose = onClose,
+                )
+            }
+            existingHostDialog.update(nextState)
+            displayedActivity = activity
+            displayedSession = current
+            displayedFinished = current.finished
+            displayedPresentation = presentation
+            displayedHook = hook
+            activity.window.decorView.invalidate()
+            HookRuntime.logAlways("ReaMicro DexKit result dialog updated in place: finished=${current.finished}")
+            return true
+        }
         val replacement = runCatching {
-            if (hook == null) return@runCatching showStartupScanProgress(activity, resultText, reload)
-            hook.showDexKitUpdateDialog(
-                activity, current.reason, current.finished, current.report, current.error,
-                onClose,
-            )
-        }.recoverCatching {
-            HookRuntime.logError("ReaMicro DexKit update dialog failed", it)
-            actualNative = false
-            showFallbackStartupScanProgress(activity, resultText, reload)
+            if (hook == null) {
+                showStartupScanProgress(
+                    activity = activity,
+                    result = resultText,
+                    reload = reload,
+                    reason = current.reason,
+                    report = current.report,
+                    error = current.error,
+                    hostVersion = current.installation.hostVersionName,
+                    onClose = onClose,
+                )
+            } else {
+                hook.showDexKitUpdateDialog(
+                    activity = activity,
+                    reason = current.reason,
+                    finished = current.finished,
+                    report = current.report,
+                    error = current.error,
+                    hostVersion = current.installation.hostVersionName,
+                    onClose = onClose,
+                )
+            }
         }.getOrElse {
-            // 新窗口未能显示时保留旧窗口，不让扫描过程或结果无提示地消失。
-            HookRuntime.logError("ReaMicro DexKit fallback dialog failed", it)
+            HookRuntime.logError("ReaMicro DexKit update dialog failed", it)
             return false
         }
         val previous = dialog
         dialog = replacement
+        displayedActivity = activity
         displayedSession = current
         displayedFinished = current.finished
-        displayedNative = actualNative
+        displayedPresentation = presentation
         displayedHook = hook
         runCatching { previous?.dismiss() }
+        activity.window.decorView.invalidate()
         HookRuntime.logAlways("ReaMicro DexKit result dialog shown: finished=${current.finished}")
         return true
     }
 
     private fun dismissDialog() {
         val previous = dialog
+        val activity = displayedActivity
         dialog = null
+        displayedActivity = null
         displayedSession = null
         displayedFinished = false
-        displayedNative = false
+        displayedPresentation = StartupScanPresentation.Hidden
         displayedHook = null
         runCatching { previous?.dismiss() }
+        val theme = applicationTheme
+        applicationTheme = null
+        themeActivity = null
+        runCatching { theme?.close() }.onFailure {
+            HookRuntime.logError("ReaMicro DexKit application theme disposal failed", it)
+        }
+        activity?.window?.decorView?.invalidate()
     }
 
     private fun readInstallation(context: Context): Installation {
@@ -443,6 +557,7 @@ internal object DexKitUpdateScan {
             ),
             hostPath,
             context.applicationInfo.dataDir,
+            host.versionName.orEmpty().ifBlank { "未知" },
         )
     }
 

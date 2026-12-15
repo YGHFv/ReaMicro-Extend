@@ -192,25 +192,6 @@ internal object FanqieParagraphCommentApi {
             "api_key" to apiKey,
         )
 
-    fun commentsUrl(
-        bookId: String,
-        itemId: String,
-        paraIndex: Int,
-        offset: Int = 0,
-        count: Int = 20,
-        apiKey: String,
-    ): String =
-        url(
-            "api" to "idea_comments",
-            "book_id" to bookId,
-            "item_id" to itemId,
-            "count" to count.coerceAtLeast(1).toString(),
-            "offset" to offset.coerceAtLeast(0).toString(),
-            "para_index" to paraIndex.coerceAtLeast(0).toString(),
-            "sort" to "0",
-            "api_key" to apiKey,
-        )
-
     fun fullV2ContentUrl(bookId: String, itemId: String, apiKey: String): String =
         url(
             "api" to "content",

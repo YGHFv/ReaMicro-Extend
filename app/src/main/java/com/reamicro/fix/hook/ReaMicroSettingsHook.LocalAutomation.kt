@@ -46,7 +46,7 @@ internal fun ReaMicroSettingsHook.renderLocalAutomationSettingsContent(innerPadd
                 onClick = ::publishLocalAutomationChange,
             ),
         )
-        val taskRows = CLOUD_AUTOMATION_TASKS.map { spec ->
+        val taskRows = LOCAL_AUTOMATION_TASKS.map { spec ->
             val task = currentCredential?.let { localAutomationTask(spec.taskType) }
             ActionRow(
                 key = "local_automation_${spec.taskType}",
@@ -192,6 +192,7 @@ private fun localTaskTitleOf(taskType: String): String = when (taskType) {
     "cloud_auto_read" -> "自动阅读"
     "traveling_merchant" -> "自动行商"
     "pawn" -> "期物典当"
+    "courtyard_care" -> "庭院养护"
     else -> taskType
 }
 
@@ -219,13 +220,17 @@ private fun ReaMicroSettingsHook.localAutomationTaskSubtitle(
     task == null -> "未配置"
     spec.autoRead -> listOf(
         if (task.hostReadOncePerDay) "每日一次" else "每次打开",
-        "${task.durationMinutes} 分钟",
+        hostReadDurationSummary(task),
         if (task.books.isEmpty()) "最近阅读" else "${task.books.size} 本指定图书",
     ).joinToString(" · ")
     spec.merchant && !task.merchantAutoComplete -> "仅通知，不自动完成"
     spec.merchant -> "自动完成行商 · ${localAutomationBlessing(spec, task)}"
     spec.rewardTriggered -> if (task.dailyDrawLimit == 0) "抽完全部彩筹" else "每日最多 ${task.dailyDrawLimit} 次"
     spec.blessingOptions.isNotEmpty() -> localAutomationBlessing(spec, task)
+    spec.taskType == "courtyard_care" -> listOfNotNull(
+        "自动浇水".takeIf { task.courtyardWateringEnabled },
+        "自动喂食".takeIf { task.courtyardFeedingEnabled },
+    ).joinToString(" · ").ifEmpty { "未启用浇水或喂食" }
     spec.taskType != "pawn" -> "已配置"
     task.forbiddenPawnPropIds.isEmpty() -> "未锁定期物，全部可典当"
     else -> "已锁定 ${task.forbiddenPawnPropIds.size} 项期物"
@@ -234,8 +239,8 @@ private fun ReaMicroSettingsHook.localAutomationTaskSubtitle(
 private fun localAutomationBlessing(spec: CloudAutomationTaskSpec, task: LocalTask): String =
     when (spec.resolveBlessingChoice(task.blessingType)) {
         CloudTaskLocalRunner.BLESSING_LUCK -> "无签时求运"
-        CloudTaskLocalRunner.BLESSING_SAFETY -> "无签时求安"
-        CloudTaskLocalRunner.BLESSING_WEALTH -> "无签时求财"
+        CloudTaskLocalRunner.BLESSING_SAFETY -> "出发前求安"
+        CloudTaskLocalRunner.BLESSING_WEALTH -> "出发前求财"
         else -> "不自动祈签"
     }
 
@@ -387,10 +392,22 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
         val save: () -> Unit = save@{
             editor.form.clearError()
             val normalizedTime = task?.timeOfDay?.ifBlank { "00:05" } ?: "00:05"
-            val durationMinutes = if (spec.autoRead) {
-                editor.duration?.text.toString().toIntOrNull()?.takeIf { it in 1..720 }
-                    ?: run { editor.form.showError("阅读时长应为 1 到 720 分钟", editor.duration); return@save }
-            } else 30
+            val readingTask = if (spec.autoRead) {
+                val random = editor.randomReadDuration?.isChecked == true
+                applyHostReadDuration(
+                    task ?: LocalTask(spec.taskType), random,
+                    editor.duration?.text?.toString().orEmpty(),
+                    editor.minReadDuration?.text?.toString().orEmpty(),
+                    editor.maxReadDuration?.text?.toString().orEmpty(),
+                ) ?: run {
+                    if (random) {
+                        val min = editor.minReadDuration?.text?.toString()?.trim()?.toIntOrNull()
+                        editor.form.showError("最短、最长时长应为 1 到 720 的整数，且最短不能大于最长",
+                            if (min == null || min !in 1..720) editor.minReadDuration else editor.maxReadDuration)
+                    } else editor.form.showError("阅读时长应为 1 到 720 分钟", editor.duration)
+                    return@save
+                }
+            } else task ?: LocalTask(spec.taskType)
             val dailyDrawLimit = if (spec.rewardTriggered) {
                 editor.drawLimit?.text.toString().toIntOrNull()?.takeIf { it in 0..20 }
                     ?: run { editor.form.showError("每日祈愿上限应为 0 到 20", editor.drawLimit); return@save }
@@ -415,17 +432,24 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                 editor.form.showError("本金应为非负整数，留空沿用上次", editor.merchantPrincipal); return@save
             }
             val transport = nonnegative(editor.merchantTransport) ?: run {
-                editor.form.showError("车马 ID 应为非负整数，留空沿用上次", editor.merchantTransport); return@save
+                editor.form.showError("车马 ID 应为非负整数，留空或填 0 不派车马", editor.merchantTransport); return@save
             }
             val enabled = task?.enabled ?: false
             val localTask = LocalTask(
                 taskType = spec.taskType,
                 enabled = enabled,
                 timeOfDay = normalizedTime,
-                durationMinutes = durationMinutes,
+                durationMinutes = readingTask.durationMinutes,
+                randomReadDuration = readingTask.randomReadDuration,
+                minReadDurationMinutes = readingTask.minReadDurationMinutes,
+                maxReadDurationMinutes = readingTask.maxReadDurationMinutes,
                 dailyDrawLimit = dailyDrawLimit,
                 books = selectedBooks,
                 hostReadOncePerDay = if (spec.autoRead) editor.readOncePerDay?.isChecked != false else task?.hostReadOncePerDay ?: true,
+                courtyardWateringEnabled = if (spec.taskType == "courtyard_care") editor.courtyardWatering?.isChecked == true
+                    else task?.courtyardWateringEnabled ?: false,
+                courtyardFeedingEnabled = if (spec.taskType == "courtyard_care") editor.courtyardFeeding?.isChecked == true
+                    else task?.courtyardFeedingEnabled ?: false,
                 merchantAutoComplete = spec.merchant && editor.merchantAutoComplete?.isChecked == true,
                 merchantCityCode = if (spec.merchant) editor.merchantCity?.text?.toString()?.trim().orEmpty() else "",
                 merchantPrincipal = if (spec.merchant) principal else 0L,
@@ -491,6 +515,7 @@ internal fun ReaMicroSettingsHook.disableLocalAutomationTask(accountId: String, 
 }
 
 internal fun ReaMicroSettingsHook.disableCloudAutomationTask(accountId: String, taskType: String) {
+    if (CLOUD_AUTOMATION_TASKS.none { it.taskType == taskType }) return
     val activity = activityProvider() ?: return
     if (accountId.isBlank()) return
     val store = ApiServerSettingsStore { activity.applicationContext }

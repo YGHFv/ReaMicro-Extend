@@ -74,11 +74,24 @@ internal object HostGeneration : Application.ActivityLifecycleCallbacks {
                     if (requireForeground) check(activity?.hasWindowFocus() == true) { "阅微不在前台，暂不重载" }
                     resumed = activity != null && activity in resumedActivities
                     composition = activity?.let(HostCompositionReload::capture)
-                    // Validate the neutral state before any irreversible cleanup.
-                    saveState(arrayOf(app, loader, app.packageName, composition ?: emptyArray<Any>(), resumed))
+                }
+                // Main keeps drawing while PixelCopy reads the last submitted hardware
+                // buffer. A failed/timed-out copy leaves this generation fully intact.
+                if (composition?.let { HostCompositionReload.prepareFrame(it) } == false) return false
+                onMain {
+                    composition?.let {
+                        val activity = it[0] as Activity
+                        check(!activity.isDestroyed && !activity.isFinishing) { "宿主页面已退出" }
+                        if (requireForeground) check(activity.hasWindowFocus()) { "阅微不在前台，暂不重载" }
+                        resumed = activity in resumedActivities
+                    }
+                    // Hand off only a completed framework bitmap, before any mutation.
+                    saveState(arrayOf(app, loader, app.packageName, composition ?: emptyArray<Any>(), resumed,
+                        com.reamicro.fix.hook.HostThemeColors.exportReloadState()))
                     // Sealing and detaching remain one main-thread transaction.
                     refusal = ModuleResources.begin()
                     if (refusal == null) composition?.let { HostCompositionReload.detach(it) { detached = true } }
+                    else composition?.let(HostCompositionReload::discardFrame)
                 }
                 if (refusal == null) break
                 if (!waitingLogged) {
@@ -123,6 +136,7 @@ internal object HostGeneration : Application.ActivityLifecycleCallbacks {
             }
             return false
         } finally {
+            if (!detached) onMain { composition?.let(HostCompositionReload::discardFrame) }
             // 安全拒绝后旧代际继续使用，允许维护任务在后续前台事件中重新执行。
             if (ModuleResources.gate.state == ReloadGate.State.ACTIVE) {
                 try { ModuleResources.finishHookRelease() } finally { ModuleResources.resumeMaintenance() }

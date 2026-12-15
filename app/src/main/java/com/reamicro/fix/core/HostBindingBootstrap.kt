@@ -10,7 +10,6 @@ internal object HostBindingBootstrap {
             HostCrashBindings.initialize(loader, apk, dataDir)
             afterCrash?.run()
             HostReaderFeatures.initialize(loader, apk, dataDir)
-            HostReaderGuardBindings.initialize(loader, apk, dataDir)
             HostRuntimeBindings.initialize(loader, apk, dataDir)
             HostIntegrationBindings.initialize(loader, apk, dataDir)
             HostSettingsFeatures.initialize(loader, apk, dataDir)
@@ -20,6 +19,7 @@ internal object HostBindingBootstrap {
             HostTypographyBindings.initialize(loader, apk, dataDir)
             HostUiBindings.current?.let { HostSymbols.installFeatureDescriptors(it.logicalDescriptors()) }
             afterUi?.run()
+            HostReaderGuardBindings.initialize(loader, apk, dataDir)
             HostBrowserBindings.initialize(loader, apk, dataDir)
             HostBookBindings.initialize(loader, apk, dataDir)
             HostReaderMenuBindings.initialize(loader, apk, dataDir)

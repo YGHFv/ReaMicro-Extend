@@ -3,6 +3,7 @@ package com.reamicro.fix.ui
 import android.os.Build
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -26,53 +27,61 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.theme.CouiTheme
 import com.reamicro.fix.R
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Slider
-import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import kotlin.math.roundToInt
 
-@Composable
-internal fun ThemeInteractionCard(
+internal fun LazyListScope.themeInteractionPreferences(
     settings: ModuleStyleSettings,
     supported: Boolean,
     onUpdate: (ModuleStyleSettings) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-        SwitchPreference(
-            title = stringResource(R.string.pref_squircle_title),
-            checked = settings.squircleEnabled,
-            enabled = supported,
-            onCheckedChange = { onUpdate(settings.copy(squircleEnabled = it)) },
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_scroll_haptic_title),
-            checked = settings.scrollEndHaptic,
-            onCheckedChange = { onUpdate(settings.copy(scrollEndHaptic = it)) },
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_page_scroll_title),
-            checked = settings.pageUserScroll,
-            onCheckedChange = { onUpdate(settings.copy(pageUserScroll = it)) },
-        )
-        ModuleDropdownPreference(
-            title = stringResource(R.string.pref_pager_gesture_title),
-            enabled = settings.pageUserScroll,
-            items = listOf(stringResource(R.string.pager_gesture_default), stringResource(R.string.pager_gesture_cross)),
-            selectedIndex = settings.pagerMode.ordinal,
-            onSelectedIndexChange = { onUpdate(settings.copy(pagerMode = PagerInterceptionMode.entries[it])) },
-        )
-        ThemeScalePreference(settings.densityPercent) { onUpdate(settings.copy(densityPercent = it)) }
+    modulePreferenceGroup("themeInteraction") {
+        if (supported) row("squircle") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_squircle_title),
+                checked = settings.squircleEnabled,
+                onCheckedChange = { onUpdate(settings.copy(squircleEnabled = it)) },
+            )
+        }
+        row("scrollEndHaptic") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_scroll_haptic_title),
+                checked = settings.scrollEndHaptic,
+                onCheckedChange = { onUpdate(settings.copy(scrollEndHaptic = it)) },
+            )
+        }
+        row("pageUserScroll") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_page_scroll_title),
+                enabled = settings.showNavigation,
+                summary = if (settings.showNavigation) null else stringResource(R.string.pref_tab_access_summary),
+                checked = settings.pageUserScroll,
+                onCheckedChange = { onUpdate(settings.copy(pageUserScroll = it)) },
+            )
+        }
+        if (settings.pageUserScroll) row("pagerMode") {
+            ModuleDropdownPreference(
+                title = stringResource(R.string.pref_pager_gesture_title),
+                items = listOf(stringResource(R.string.pager_gesture_default), stringResource(R.string.pager_gesture_cross)),
+                selectedIndex = settings.pagerMode.ordinal,
+                onSelectedIndexChange = { onUpdate(settings.copy(pagerMode = PagerInterceptionMode.entries[it])) },
+            )
+        }
+        row("density") {
+            ThemeScalePreference(settings.densityPercent) { onUpdate(settings.copy(densityPercent = it)) }
+        }
     }
 }
 
-@Composable
-internal fun ThemeNavigationCard(
+internal fun LazyListScope.themeNavigationPreferences(
     settings: ModuleStyleSettings,
     predictiveBack: Boolean,
     swipeBack: Boolean,
@@ -80,58 +89,65 @@ internal fun ThemeNavigationCard(
     onPredictiveBackChange: (Boolean) -> Unit,
     onSwipeBackChange: (Boolean) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
-        ModuleDropdownPreference(
-            title = stringResource(R.string.pref_transition_style),
-            items = listOf("Miuix", "AOSP", stringResource(R.string.transition_expansion)),
-            selectedIndex = settings.transitionStyle.ordinal,
-            onSelectedIndexChange = { onUpdate(settings.copy(transitionStyle = ModuleTransitionStyle.entries[it])) },
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_corner_clip_title),
-            checked = settings.cornerClip,
-            onCheckedChange = { onUpdate(settings.copy(cornerClip = it)) },
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_transition_dim_title),
-            checked = settings.dimBehind,
-            onCheckedChange = { onUpdate(settings.copy(dimBehind = it)) },
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_transition_input_title),
-            checked = settings.blockInputDuringTransition,
-            onCheckedChange = { onUpdate(settings.copy(blockInputDuringTransition = it)) },
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_swipe_back_title),
-            checked = swipeBack,
-            onCheckedChange = onSwipeBackChange,
-        )
-        SwitchPreference(
-            title = stringResource(R.string.pref_predictive_back_title),
-            enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE,
-            checked = predictiveBack,
-            onCheckedChange = onPredictiveBackChange,
-        )
+    modulePreferenceGroup("themeNavigation") {
+        row("transitionStyle") {
+            ModuleDropdownPreference(
+                title = stringResource(R.string.pref_transition_style),
+                items = listOf("Miuix", "AOSP", stringResource(R.string.transition_expansion)),
+                selectedIndex = settings.transitionStyle.ordinal,
+                onSelectedIndexChange = { onUpdate(settings.copy(transitionStyle = ModuleTransitionStyle.entries[it])) },
+            )
+        }
+        row("cornerClip") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_corner_clip_title),
+                checked = settings.cornerClip,
+                onCheckedChange = { onUpdate(settings.copy(cornerClip = it)) },
+            )
+        }
+        row("dim") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_transition_dim_title),
+                checked = settings.dimBehind,
+                onCheckedChange = { onUpdate(settings.copy(dimBehind = it)) },
+            )
+        }
+        row("blockInput") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_transition_input_title),
+                checked = settings.blockInputDuringTransition,
+                onCheckedChange = { onUpdate(settings.copy(blockInputDuringTransition = it)) },
+            )
+        }
+        row("swipeBack") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_swipe_back_title),
+                checked = swipeBack,
+                onCheckedChange = onSwipeBackChange,
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) row("predictiveBack") {
+            SwitchPreference(
+                title = stringResource(R.string.pref_predictive_back_title),
+                checked = predictiveBack,
+                onCheckedChange = onPredictiveBackChange,
+            )
+        }
     }
 }
 
 @Composable
-private fun ThemeScalePreference(percent: Int, onChange: (Int) -> Unit) {
+internal fun ThemeScalePreference(percent: Int, onChange: (Int) -> Unit) {
     var draft by remember(percent) { mutableFloatStateOf(percent.toFloat()) }
     var show by rememberSaveable { mutableStateOf(false) }
     var pendingPercent by remember { mutableStateOf<Int?>(null) }
     val field = rememberTextFieldState()
     val label = stringResource(R.string.pref_scale_title)
     val valueLabel = stringResource(R.string.scale_percent, draft.roundToInt())
-    ArrowPreference(
+    ModuleArrowPreference(
         title = label,
         endActions = {
-            Text(
-                valueLabel,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-            )
+            ModuleRowValueText(text = valueLabel)
         },
         holdDownState = show,
         onClick = {
@@ -139,15 +155,12 @@ private fun ThemeScalePreference(percent: Int, onChange: (Int) -> Unit) {
             show = true
         },
         bottomAction = {
-            Slider(
+            ModuleSlider(
                 value = draft,
                 onValueChange = { draft = it },
                 onValueChangeFinished = { onChange(draft.roundToInt().coerceIn(80, 110)) },
                 valueRange = 80f..110f,
-                showKeyPoints = true,
                 keyPoints = listOf(80f, 90f, 100f, 110f),
-                magnetThreshold = 0.01f,
-                hapticEffect = SliderDefaults.SliderHapticEffect.Step,
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = label
                     stateDescription = valueLabel
@@ -186,7 +199,21 @@ private fun ThemeScalePreference(percent: Int, onChange: (Int) -> Unit) {
                 if (length > 3 || !asCharSequence().all { it in '0'..'9' }) revertAllChanges()
             },
         )
-        if (!valid) Text(stringResource(R.string.pref_scale_range), color = MiuixTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 8.dp))
+        if (!valid) {
+            if (isModuleCouiStyle()) {
+                CouiText(
+                    text = stringResource(R.string.pref_scale_range),
+                    kind = CouiTextKind.ItemSummary,
+                    color = CouiDialogDefaults.colors(CouiTheme.isDark).destructive,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            } else {
+                Text(
+                    stringResource(R.string.pref_scale_range),
+                    color = MiuixTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
     }
 }

@@ -40,7 +40,6 @@ internal const val FUNCTION0_CLASS = HostClasses.Kotlin.FUNCTION0
 internal const val FUNCTION1_CLASS = HostClasses.Kotlin.FUNCTION1
 internal const val FUNCTION2_CLASS = HostClasses.Kotlin.FUNCTION2
 internal const val FUNCTION3_CLASS = HostClasses.Kotlin.FUNCTION3
-internal const val IMAGE_VECTOR_CLASS = HostClasses.Compose.IMAGE_VECTOR
 internal const val DIVIDER_KT_CLASS = HostClasses.Host.DIVIDER_KT
 internal const val SIMPLE_DIVIDER_METHOD = "SimpleDivider-iJQMabo"
 internal const val NETWORK_SECURITY_POLICY_CLASS = "android.security.NetworkSecurityPolicy"
@@ -207,9 +206,6 @@ internal val ONLINE_CHAPTER_HEADING_SPLIT_REGEX =
     Regex("^(第\\s*[0-9０-９一二三四五六七八九十百千万〇零两]+\\s*[章节卷回集部篇])\\s*[:：/／、，,。.!！?？\\-—_；;]*\\s*(.+)$")
 internal val ONLINE_SPECIAL_HEADING_SPLIT_REGEX =
     Regex("^(番外|后日谈|后记|序章|楔子|终章)\\s*[:：/／、，,。.!！?？\\-—_；;]*\\s*(.+)$")
-internal val ONLINE_COMPLETION_PROGRESS_CHAPTER_REGEX =
-    Regex("(?:下载|重试)?章节\\s*(\\d+)\\s*/\\s*(\\d+)")
-internal val ONLINE_COMPLETION_FAILED_COUNT_REGEX = Regex("失败\\s*(\\d+)\\s*章")
 internal val ONLINE_COMPLETION_CHAPTER_FILE_REGEX = Regex("""chapter_(\d+)\.xhtml""", RegexOption.IGNORE_CASE)
 internal val ONLINE_COMPLETION_VOLUME_FILE_REGEX = Regex("""volume_(\d+)\.xhtml""", RegexOption.IGNORE_CASE)
 // 英文省略号须由至少三个句点独占一行，避免把小数、正文或路径识别为分割线。

@@ -2,6 +2,7 @@ package com.reamicro.fix.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.Orientation
@@ -36,6 +37,7 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
@@ -98,7 +100,12 @@ internal class ModuleTaskReorderState internal constructor(
 
     fun isLifted(key: String): Boolean = draggedKey == key || settlingKey == key
 
-    internal fun isDragging(key: String): Boolean = drag?.key == key
+    /** 0 at rest, 1 fully lifted. It changes every frame: read it only in draw or layer blocks. */
+    fun lift(key: String): Float = when (key) {
+        draggedKey -> drag?.lift?.value ?: 0f
+        settlingKey -> settling?.let { it.lift * it.progress.value } ?: 0f
+        else -> 0f
+    }
 
     internal fun registerItem(key: String, item: ModuleTaskReorderItem) {
         items[key] = item
@@ -153,8 +160,10 @@ internal class ModuleTaskReorderState internal constructor(
         if (layout.reverseLayout || layout.orientation != Orientation.Vertical) return false
         val item = layout.visibleItemsInfo.firstOrNull { it.key == key } ?: return false
         val screenTop = item.offset - layout.viewportStartOffset.toFloat() + translation(key, placement)
+        // A card grabbed again while it settles rises from its current height instead of dropping.
+        val lift = settling?.takeIf { it.key == key }?.let { it.lift * it.progress.value } ?: 0f
         clearSettling()
-        val owned = Drag(key, grabOffset, Pin(container?.pin()), placement)
+        val owned = Drag(key, grabOffset, Pin(container?.pin()), placement, lift)
         drag = owned
         draggedTop = screenTop
         draggedKey = key
@@ -163,6 +172,7 @@ internal class ModuleTaskReorderState internal constructor(
         // One driver owns the whole gesture. Opening a short scroll transaction per frame leaves
         // requestScrollToItem free to preserve the viewport anchor when its first item is swapped.
         driverJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            launch { owned.lift.animateTo(1f, spring(stiffness = 800f)) }
             try {
                 listState.stopScroll(MutatePriority.PreventUserInput)
                 var previousFrame = withFrameNanos { it }
@@ -175,7 +185,13 @@ internal class ModuleTaskReorderState internal constructor(
                     moveIfNeeded(owned)
                     if (drag !== owned || owned.pending != null) continue
                     val velocity = edgeVelocity(listState.layoutInfo, owned)
-                    if (velocity == 0f) continue
+                    if (velocity == 0f) {
+                        // Away from the edges nothing moves without the finger, so wait for it
+                        // instead of waking every vsync while the card is held still.
+                        owned.moved.receive()
+                        previousFrame = withFrameNanos { it }
+                        continue
+                    }
                     listState.scroll(MutatePriority.PreventUserInput) { scrollBy(velocity * seconds) }
                     if (drag === owned) moveIfNeeded(owned)
                 }
@@ -190,6 +206,7 @@ internal class ModuleTaskReorderState internal constructor(
         val owned = drag?.takeIf { it.key == key } ?: return
         draggedTop += amount
         moveIfNeeded(owned)
+        owned.moved.trySend(Unit)
     }
 
     internal fun finish(key: String, animate: Boolean = true) {
@@ -203,7 +220,7 @@ internal class ModuleTaskReorderState internal constructor(
         if (animate && key in orderedKeys.value &&
             (listState.layoutInfo.visibleItemsInfo.any { it.key == key } || owned.placement.top != null)
         ) {
-            val returning = Settling(key, screenTop, owned.pin)
+            val returning = Settling(key, screenTop, owned.pin, owned.lift.value)
             settling = returning
             settlingKey = key
             settlingJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -338,8 +355,13 @@ internal class ModuleTaskReorderState internal constructor(
         val grabOffset: Float,
         val pin: Pin,
         val placement: ModuleTaskItemPlacement,
+        initialLift: Float,
     ) {
         var pending: PendingMove? = null
+        val lift = Animatable(initialLift)
+
+        /** Conflated: the idle driver only needs to know that the finger moved at all. */
+        val moved = Channel<Unit>(Channel.CONFLATED)
     }
 
     private class PendingMove(
@@ -349,7 +371,8 @@ internal class ModuleTaskReorderState internal constructor(
         val deadline: Long,
     )
 
-    private class Settling(val key: String, val screenTop: Float, val pin: Pin) {
+    /** The card returns and drops together: its lift fades with [progress]. */
+    private class Settling(val key: String, val screenTop: Float, val pin: Pin, val lift: Float) {
         val progress = Animatable(1f)
     }
 }

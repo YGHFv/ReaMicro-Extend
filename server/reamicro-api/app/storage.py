@@ -151,6 +151,28 @@ class StateStore:
         with self.lock, self.connect() as connection:
             return NamespaceSnapshot(namespace, self._read_namespace(connection, namespace))
 
+    def load_document(self, namespace: str, key: str) -> dict[str, Any] | None:
+        self.initialize()
+        with self.lock, self.connect() as connection:
+            row = connection.execute("SELECT body FROM state_documents WHERE namespace=? AND document_key=?",
+                                     (namespace, key)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def update_running_task(self, task: dict[str, Any], changes: dict[str, Any]) -> None:
+        self.initialize()
+        with self.lock, self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT body FROM state_documents WHERE namespace='tasks' AND document_key=?",
+                                     (task.get("id"),)).fetchone()
+            current = json.loads(row[0]) if row else {}
+            if (not task.get("executionId") or current.get("status") != "running" or not current.get("enabled", True)
+                    or any(current.get(key) != task.get(key)
+                           for key in ("executionId", "owner", "credentialId", "requestEncrypted", *changes))):
+                raise ValueError("任务状态已变化，未提交请求")
+            if any(key not in current or current[key] != value for key, value in changes.items()):
+                current.update(changes)
+                self._write_document(connection, "tasks", task["id"], current, datetime.now(timezone.utc).isoformat())
+
     def save_namespace(self, namespace: str, values: dict[str, dict[str, Any]]) -> None:
         self.initialize()
         now = datetime.now(timezone.utc).isoformat()

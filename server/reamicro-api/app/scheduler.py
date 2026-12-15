@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import secrets
 import threading
@@ -12,7 +13,7 @@ from app import runtime
 from app.audit import audit_event, task_log
 from app.backups import create_server_snapshot
 from app.retention import run_retention
-from app.config_store import bounded_config_int, load_config
+from app.config_store import bounded_config_int, load_config, public_merchant_transport
 from app.crypto import decrypt_secret
 from app.executors import execute_task, redact_message
 from app.releases import sync_module_release
@@ -231,10 +232,14 @@ def schedule_linked_draw_task(tasks: dict[str, dict[str, Any]], checkin_task: di
     if not candidates:
         return None
     draw_task = max(candidates, key=lambda item: bounded_config_int(item.get("updatedAt", item.get("createdAt", 0)), 0, 0))
+    lore_id = bounded_config_int(checkin_task.get("claimLoreId"), 0, 0)
+    if not lore_id or draw_task.get("drawRewardLoreId") == lore_id:
+        return None
+    draw_task["drawRewardLoreId"] = lore_id
     draw_task["triggeredByCheckinReward"] = True
     draw_task["status"] = "scheduled"
     draw_task["nextRunAt"] = started_at
-    return "scheduled", "签到奖励已领取，祈愿已排入执行队列"
+    return "scheduled", "轶闻奖励已领取，祈愿已排入执行队列"
 
 
 def requires_automation_recovery(task: dict[str, Any]) -> bool:
@@ -340,6 +345,7 @@ def run_due_task_once(task_id: str, worker_id: str) -> None:
     store = runtime.get_state_store()
     lease_owner = worker_id + "_" + secrets.token_hex(6)
     claimed = False
+    blessing_lock = ""
     original = None
     renewal_done = threading.Event()
     renewal = None
@@ -348,7 +354,26 @@ def run_due_task_once(task_id: str, worker_id: str) -> None:
         claimed = store.acquire_task_lock(task_id, lease_owner, now + 15 * 60_000, now)
         if not claimed:
             return
-        task = store.mutate_namespace("tasks", lambda tasks: claim_due_task(tasks, task_id, now, lease_owner))
+        candidate = store.load_document("tasks", task_id) or {}
+        credential = task_credential_id(candidate) if candidate.get("taskType") in {"yeshe_checkin", "traveling_merchant"} else ""
+        if not candidate.get("enabled", True) or candidate.get("status") in {"paused", "cancelled", "running"}:
+            return
+        if bounded_config_int(candidate.get("nextRunAt", 0), 0, 0) > now and not requires_automation_recovery(candidate):
+            return
+        if credential:
+            identity = json.dumps([candidate.get("owner"), credential]).encode()
+            key = "blessing:" + hashlib.sha256(identity).hexdigest()
+            if not store.acquire_task_lock(key, lease_owner, now + 15 * 60_000, now):
+                return
+            blessing_lock = key
+        def claim(tasks):
+            current = tasks.get(task_id, {})
+            if candidate.get("taskType") != current.get("taskType") or (current.get("taskType") in {"yeshe_checkin", "traveling_merchant"} and (
+                    candidate.get("owner") != current.get("owner") or credential != task_credential_id(current))):
+                return None
+            return claim_due_task(tasks, task_id, now, lease_owner)
+
+        task = store.mutate_namespace("tasks", claim)
         if task is None:
             return
         original = deepcopy(task)
@@ -358,6 +383,8 @@ def run_due_task_once(task_id: str, worker_id: str) -> None:
                 try:
                     expiry = int(datetime.now(timezone.utc).timestamp() * 1000) + 15 * 60_000
                     if not store.renew_task_lock(task_id, lease_owner, expiry):
+                        return
+                    if blessing_lock and not store.renew_task_lock(blessing_lock, lease_owner, expiry):
                         return
                 except Exception as error:
                     print(f"task lease renewal failed: {type(error).__name__}", flush=True)
@@ -394,6 +421,8 @@ def run_due_task_once(task_id: str, worker_id: str) -> None:
             renewal.join(timeout=1)
         if claimed:
             try:
+                if blessing_lock:
+                    store.release_task_lock(blessing_lock, lease_owner)
                 store.release_task_lock(task_id, lease_owner)
             except Exception as error:
                 print(f"task lease release failed: {type(error).__name__}", flush=True)
@@ -480,7 +509,7 @@ def public_task(task: dict[str, Any], include_request: bool = False) -> dict[str
             "merchantAutoComplete": bool(request_value.get("merchantAutoComplete", False)),
             "merchantCityCode": str(request_value.get("merchantCityCode", ""))[:64],
             "merchantPrincipal": bounded_config_int(request_value.get("merchantPrincipal", 0), 0, 0),
-            "merchantTransportId": bounded_config_int(request_value.get("merchantTransportId", 0), 0, 0),
+            **public_merchant_transport(request_value),
         }
     return value
 

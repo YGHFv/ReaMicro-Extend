@@ -264,6 +264,9 @@ def enqueue_task_notification(task: dict[str, Any], result: str, message: str, f
     notification_id = "msg_" + secrets.token_hex(10)
     items = load_notifications()
     compact_message = " ".join(str(message).split())
+    if task.get("taskType") == "yeshe_checkin" and result == "success" and compact_message.startswith(("奖励领取失败", "今日奖励领取失败")):
+        # The scheduler successfully scheduled its retry, but the user did not receive a reward.
+        result = "failed"
     if len(compact_message) > 220:
         compact_message = compact_message[:217].rstrip() + "..."
     notification = {
@@ -278,8 +281,12 @@ def enqueue_task_notification(task: dict[str, Any], result: str, message: str, f
         "deliveredAt": 0,
     }
     result_items = task.get("notificationItems")
-    if isinstance(result_items, list) and result_items:
+    if isinstance(result_items, list) and result_items and (task.get("taskType") != "yeshe_checkin" or result == "success"):
         notification["items"] = [dict(item) for item in result_items if isinstance(item, dict)]
+    if task.get("taskType") == "traveling_merchant" and result == "success":
+        transport = task.get("notificationMerchantTransportType")
+        if transport in ("HORSE", "SHIP", "NONE"):
+            notification["merchantTransportType"] = transport
     items[notification_id] = notification
 
     owned = sorted((item for item in items.values() if item.get("owner") == task.get("owner")), key=lambda item: int(item.get("createdAt", 0)), reverse=True)

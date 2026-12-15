@@ -7,6 +7,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.view.RoundedCorner
+import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -21,6 +22,9 @@ import androidx.compose.ui.window.DialogWindowProvider
 actual fun platform(): Platform = Platform.Android
 
 actual val hasFocusReassignBug: Boolean = Build.VERSION.SDK_INT <= Build.VERSION_CODES.O_MR1
+
+@get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+actual val hasPathColorFilterBug: Boolean = Build.MANUFACTURER.equals("vivo", ignoreCase = true)
 
 @Composable
 actual fun getRoundedCorner(): Dp = getSystemCornerRadius()

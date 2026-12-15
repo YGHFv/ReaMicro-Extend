@@ -23,6 +23,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
     private var initialized = false
     private lateinit var context: Context
     private class Request(val uid: Int, val pid: Int, val pkg: String) {
+        val notificationRunId = java.util.UUID.randomUUID().toString()
         @Volatile var state = HotReloadContract.PENDING
         @Volatile var message = "正在连接热重载服务"
         val started = SystemClock.elapsedRealtime()
@@ -120,7 +121,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
     private fun markUnconfirmed(request: Request) {
         cancelReceiptTimeout(request)
         request.message = "框架连接中断，已提交的热重载结果尚未确认；恢复连接后核对状态。"
-        HotReloadNotifications.show(context, request.pkg, request.message, false)
+        HotReloadNotifications.show(context, request.pkg, request.message, false, request.notificationRunId)
     }
 
     private fun reconcileUnconfirmed(request: Request) {
@@ -153,7 +154,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
         request.message = message
         request.state = HotReloadContract.FAILED
         android.util.Log.e("ReaMicroHotReload", "pid=${request.pid} $message")
-        HotReloadNotifications.show(context, request.pkg, message, true)
+        HotReloadNotifications.show(context, request.pkg, message, true, request.notificationRunId, failed = true)
     }
 
     private fun submit(id: String, request: Request) {
@@ -186,7 +187,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
             request.message = "框架正在热重载"
             android.util.Log.i("ReaMicroHotReload", "request pid=${request.pid} state=${target.state} " +
                 "framework=${service.frameworkName} ${service.frameworkVersion} api=${service.apiVersion}")
-            HotReloadNotifications.show(context, request.pkg, "正在卸载旧回调并装载新模块，请稍候。", false)
+            HotReloadNotifications.show(context, request.pkg, "正在卸载旧回调并装载新模块，请稍候", false, request.notificationRunId)
             service.hotReloadModule(target, Bundle().apply {
                 putBoolean(HotReloadContract.IN_PLACE, true)
                 putString(HotReloadContract.ID, id)
@@ -199,7 +200,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
                             request.message = "API102 原地热重载完成"
                             request.state = HotReloadContract.SUCCEEDED
                             android.util.Log.i("ReaMicroHotReload", "SUCCEEDED pid=${request.pid}")
-                            HotReloadNotifications.dismiss(context)
+                            HotReloadNotifications.show(context, request.pkg, request.message, true, request.notificationRunId)
                         }
                         HotReloadResult.Status.FAILED -> fail(request, result.message()?.let {
                             "热重载失败：${it.take(300)}"
@@ -216,7 +217,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
                 if (request.state == HotReloadContract.PENDING) {
                     // 未收到回执不能当成失败并放开重复提交，晚到结果仍归属于原请求。
                     request.message = "框架尚未回报结果，请继续等待；不会自动重启阅微。"
-                    HotReloadNotifications.show(context, request.pkg, request.message, false)
+                    HotReloadNotifications.show(context, request.pkg, request.message, false, request.notificationRunId)
                 }
             }
             request.receiptTimeout = timeout

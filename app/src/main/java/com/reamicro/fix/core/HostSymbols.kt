@@ -173,24 +173,6 @@ object HostSymbols {
         for (owner in typeHierarchy(type)) fieldDescriptor(owner.name, logicalName)?.let { return it }
         return null
     }
-    @JvmStatic
-    fun accessorFieldDescriptor(type: Class<*>, getter: String): String? {
-        fieldDescriptor(type, getter)?.let { return it }
-        val property = accessorPropertyName(getter) ?: return null
-        return fieldDescriptor(type, property)
-    }
-
-    @JvmStatic
-    fun methodNames(type: Class<*>, logicalPrefix: String): Set<String> = buildSet {
-        add(logicalPrefix)
-        val parsed = active ?: return@buildSet
-        for (owner in typeHierarchy(type)) {
-            for (logical in setOf(logicalClass(owner.name)) + parsed.aliasesOf(owner.name)) {
-                addAll(parsed.methodNamesOf(logical, logicalPrefix))
-            }
-        }
-    }
-
     private fun typeHierarchy(type: Class<*>): List<Class<*>> = hostMembers().symbolHierarchyOf(type)
 
     @JvmStatic
@@ -225,50 +207,9 @@ object HostSymbols {
         return candidates.singleOrNull()
     }
 
-    /**
-     * 混淆器可能删掉 Kotlin data class 的 getter。此时把 getX/isX 还原成属性名，
-     * 再查当前查询产生的字段映射，让调用方仍能按稳定属性名读取字段。
-     */
-    @JvmStatic
-    fun resolveAccessorFieldName(logicalClass: String, accessorName: String): String? {
-        if (isIdentity) return null
-        val property = accessorPropertyName(accessorName) ?: return null
-        val parsed = active ?: return null
-        return parsed.fieldOf(logicalClass, accessorName)
-            ?: parsed.fieldOf(logicalClass, accessorName.removePrefix("get"))
-            ?: parsed.fieldOf(logicalClass, property)
-            ?: parsed.fieldOf(resolveClass(logicalClass), property)
-    }
-
-    /** 访问器可能声明在父类；字段映射也必须沿父类链查找（NodeDom.getTag -> Dom.tag）。 */
-    @JvmStatic
-    fun resolveAccessorFieldName(type: Class<*>, accessorName: String): String? {
-        val property = accessorPropertyName(accessorName) ?: return null
-        val parsed = active ?: return null
-        for (owner in typeHierarchy(type)) {
-            for (name in listOf(accessorName, accessorName.removePrefix("get"), property).distinct()) {
-                mappedAliasName(parsed, owner.name, name) { parsed.fieldOf(it, name) }?.let { return it }
-            }
-        }
-        return null
-    }
-
     fun summary(): String {
         val parsed = active ?: return "profile=identity"
         return "profile=$profileId classes=${parsed.classes.size} " +
             "methods=${parsed.methods.size} fields=${parsed.fields.size}"
     }
-
-    private fun accessorPropertyName(name: String): String? {
-        val accessor = name.substringBefore('-')
-        fun property(value: String): String =
-            if (value.length > 1 && value[0].isUpperCase() && value[1].isUpperCase()) value
-            else value.replaceFirstChar { it.lowercaseChar() }
-        if (accessor.length <= 3 || !accessor.startsWith("get")) {
-            if (accessor.length <= 2 || !accessor.startsWith("is")) return null
-            return property(accessor.substring(2))
-        }
-        return property(accessor.substring(3))
-    }
-
 }

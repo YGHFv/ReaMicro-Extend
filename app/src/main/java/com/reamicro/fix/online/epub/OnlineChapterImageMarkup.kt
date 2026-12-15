@@ -1,7 +1,6 @@
 package com.reamicro.fix.online.epub
 
 internal object OnlineChapterImageMarkup {
-
     const val MARKER_OPEN = "@@RM_IMG_SRC@@"
     const val MARKER_CLOSE = "@@RM_IMG_END@@"
 
@@ -25,8 +24,6 @@ internal object OnlineChapterImageMarkup {
 
     fun markerUrl(line: String): String? =
         MARKER.matchEntire(line.trim())?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-
-    fun hasImages(content: String): Boolean = MARKER.containsMatchIn(content)
 
     private fun normalizeUrl(raw: String): String =
         raw.trim()

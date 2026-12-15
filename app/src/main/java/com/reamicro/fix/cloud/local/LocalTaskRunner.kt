@@ -79,7 +79,11 @@ object LocalTaskRunner {
     private fun engine(context: Context): LocalTaskEngine {
         val store = LocalTaskStore { context }
         return LocalTaskEngine(store,
-            onExecuting = { id, task -> CloudTaskNotifications.progress(context, id, store.accountLabel(id), task.taskType, "running") },
+            beforeExecute = { id, task ->
+                if (task.taskType == "traveling_merchant") CloudTaskNotifications.progress(context, id, store.accountLabel(id),
+                    task.taskType, "waking", MerchantTransport.beforeQuery(task, store.runtimeState(id, task.taskType)))
+            },
+            onExecuting = { id, task, transport -> CloudTaskNotifications.progress(context, id, store.accountLabel(id), task.taskType, "running", transport) },
             onFinished = { id, task -> CloudTaskNotifications.progress(context, id, store.accountLabel(id), task.taskType, "finished") },
             onCompleted = { accountId, task, outcome ->
             ModuleAndroidLog.legacy("ReaMicroLocalTask",
@@ -98,7 +102,8 @@ object LocalTaskRunner {
             val result = item.optString("result")
             val title = localTaskTitle(taskType) + if (result == "success") "" else "异常"
             val intent = CloudTaskNotifications.intent("local_$id", title, item.optString("message"), result, item.optString("items"),
-                item.optString("accountId"), item.optString("accountLabel"), taskType, item.optString("accountGeneration"))
+                item.optString("accountId"), item.optString("accountLabel"), taskType, item.optString("accountGeneration"),
+                item.optString(MerchantTransport.TYPE))
             if (CloudTaskNotifications.post(context, intent, source = "local-task-runner")) {
                 delivered.getOrPut(item.optString("accountId")) { mutableSetOf() }.add(id)
             }
@@ -112,6 +117,7 @@ object LocalTaskRunner {
         "cloud_auto_read" -> "自动阅读"
         "traveling_merchant" -> "自动行商"
         "pawn" -> "期物典当"
+        CourtyardCare.TASK_TYPE -> "庭院养护"
         else -> "自动任务"
     }
 }

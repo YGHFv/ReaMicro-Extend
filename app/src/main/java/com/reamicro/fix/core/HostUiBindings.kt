@@ -112,35 +112,31 @@ internal object HostUiBindings {
         }
         fun node(row: Boolean, modifier: Any, arrangement: Any?, alignment: Any?, content: Any, composer: Any) {
             instance("startGroup", composer, if (row) 0x524D7032 else 0x524D7031)
-            try {
-                val policy = requireNotNull(call(if (row) "rowPolicy" else "columnPolicy", arrangement ?: value(if (row) "rowStart" else "top"),
-                    alignment ?: if (row) alignment(true) else value("start"), composer, 0))
-                val hash = java.lang.Long.hashCode(field("hash").getLong(composer))
-                val locals = instance("locals", composer)
-                val materialized = call("materialize", composer, modifier)
-                instance("startNode", composer)
-                try {
-                    if (field("inserting").getBoolean(composer)) instance("createNode", composer, value("nodeFactory"))
-                    else instance("useNode", composer)
-                    call("update", value("setPolicy"), composer, policy)
-                    call("update", value("setLocals"), composer, locals)
-                    call("update", value("setHash"), composer, hash)
-                    call("updateComplete", composer)
-                    call("update", value("setModifier"), composer, materialized)
-                    method("invoke3").invoke(content, value(if (row) "rowScope" else "columnScope"), composer, 0)
-                } finally {
-                    instance("endGroup", composer, true)
-                }
-            } finally {
-                instance("endGroup", composer, false)
-            }
+            val policy = requireNotNull(call(if (row) "rowPolicy" else "columnPolicy", arrangement ?: value(if (row) "rowStart" else "top"),
+                alignment ?: if (row) alignment(true) else value("start"), composer, 0))
+            val hash = java.lang.Long.hashCode(field("hash").getLong(composer))
+            val locals = instance("locals", composer)
+            val materialized = call("materialize", composer, modifier)
+            instance("startNode", composer)
+            if (field("inserting").getBoolean(composer)) instance("createNode", composer, value("nodeFactory"))
+            else instance("useNode", composer)
+            call("update", value("setPolicy"), composer, policy)
+            call("update", value("setLocals"), composer, locals)
+            call("update", value("setHash"), composer, hash)
+            call("updateComplete", composer)
+            call("update", value("setModifier"), composer, materialized)
+            method("invoke3").invoke(content, value(if (row) "rowScope" else "columnScope"), composer, 0)
+            // Match generated Compose code: only finish a successful body. On failure a child
+            // group may still be open, and ending it here would hide the original exception.
+            instance("endGroup", composer, true)
+            instance("endGroup", composer, false)
         }
         internal fun validate() {
             fun keys(prefix: String, names: String): Set<String> = names.split(' ').map { "$prefix:$it" }.toSet()
             val required = keys("method", "title toggle startGroup endGroup state stateGet stateSet dpInt topBar dpDouble text backgroundAuto backgroundBright backgroundDim borderVariant onBackgroundVariant colorScheme typography colorToArgb colorFromArgb listItem listColors settingsSwitchBody switch switchColors columnPolicy rowPolicy box weight fillWidth height width fillSize padding clickable combinedClickable background border clip rounded materialize createNode useNode startNode update locals updateComplete lazyColumn lazyRow item paddingValues paddingTop paddingBottom scaffold back divider aboutInvoke aboutWrapper destinationInvoke remember updateRemember") +
                 keys("class", "function0 function1 function2 lambda function3 settingsSwitch horizontalAlignment verticalAlignment spacing aboutRoute") +
                 keys("method", "invoke0 invoke1 invoke2 invoke3") +
-                keys("method", "aboutBody") + keys("field", "defaultScheme0 defaultScheme1") +
+                keys("method", "aboutBody themeDarkGet themeDarkUpdate") + keys("field", "defaultScheme0 defaultScheme1 themeDarkState") +
                 keys("method", "settingsEntry navigationEntryLookup") +
                 keys("class", "navigationEntry") +
                 keys("field", "settingsShape settingsArrow navigationEntryId navigationState navigationQueue") +
@@ -207,6 +203,10 @@ internal object HostUiBindings {
             })
             shape("stateGet", 0, any, false)
             shape("stateSet", 1, void, false).params(any)
+            val themeDarkState = field("themeDarkState").type
+            fieldType("themeDarkState", themeDarkState)
+            instance("themeDarkGet", themeDarkState, any)
+            instance("themeDarkUpdate", themeDarkState, boolean, any, any)
             shape("colorToArgb", 1, int).params(long)
             shape("colorFromArgb", 1, long).params(int)
             val text = shape("text", 20, void)
@@ -289,10 +289,11 @@ internal object HostUiBindings {
                 it.at(0 to modifier, 5 to int, 6 to long, 7 to long, 9 to type("lambda"), 10 to composer, 11 to int, 12 to int)
                 it.slots(function2, 1, 2, 3, 4)
             }
-            shape("topBar", 11, void).also {
-                it.at(0 to string, 4 to function0, 5 to long, 8 to composer, 9 to int, 10 to int)
-                it.slots(function2, 1)
-                it.slots(function3, 6, 7)
+            val top = AppTopBarArguments.forCount(method("topBar").parameterCount)
+            shape("topBar", top.defaults + 1, void).also {
+                it.at(0 to string, top.back to function0, top.color to long, top.composer to composer, top.changed to int, top.defaults to int)
+                if (top == AppTopBarArguments.WithTitleContent) it.slots(function2, 1)
+                it.slots(function3, top.actions - 1, top.actions)
             }
             shape("back", 5, void).params(boolean, function0, composer, int, int)
             shape("divider", 5, void).params(modifier, long, composer, int, int)

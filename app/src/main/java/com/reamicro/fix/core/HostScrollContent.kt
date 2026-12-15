@@ -32,7 +32,8 @@ internal object HostScrollContent {
             val builder = requireNotNull(c.method("scroll.builder").invoke(id))
             c.parseBody(source, builder, property("styleSheets"), property("dir") as String,
                 property("isFullScreen") as Boolean,
-                if ("class:imageMode" in c.values) property("imagePageMode") else null)
+                if ("class:imageMode" in c.values) property("imagePageMode") else null,
+                c.textConverter("scroll.element", element))
                 .also { c.method("scroll.measureContainer").invoke(it, box) }
         } else {
             val container = c.constructor("scroll.container").newInstance(source, id, style)
@@ -74,6 +75,7 @@ internal object HostScrollContent {
             "constraints" to c.type("scroll.constraints"), "styleSheets" to c.type("sheets"), "dir" to String::class.java, "isFullScreen" to bool))
             field("scroll.element.$key", "scroll.element", type)
         if ("class:imageMode" in c.values) field("scroll.element.imagePageMode", "scroll.element", c.type("imageMode"))
+        if ("class:textConverter" in c.values) field("scroll.element.textConverter", "scroll.element", c.type("textConverter"))
         field("scroll.constraints.maxWidth", "scroll.constraints", float)
         field("scroll.constraints.margin", "scroll.constraints", c.type("scroll.margin"))
         for (key in listOf("left", "top", "right", "bottom")) field("scroll.margin.$key", "scroll.margin", float)
@@ -106,7 +108,17 @@ internal object HostScrollContent {
         }
         method("scroll.capture", c.type("scroll.capture"), List(2) { Any::class.java }, Any::class.java)
         method("scroll.viewport", c.type("scroll.viewport"), emptyList(), Any::class.java)
-        method("scroll.resolve", c.type("controller"), listOf(c.type("cfi")), c.type("endpoint"))
+        if ("field:scroll.nodes" in c.values) {
+            val nodes = c.field("scroll.nodes")
+            check(nodes != c.field("selection.nodes"))
+            field("scroll.nodes", "controller", c.field("selection.nodes").type)
+            val values = c.field("scroll.nodeValues")
+            check(!Modifier.isStatic(values.modifiers) && values.declaringClass == nodes.type &&
+                Collection::class.java.isAssignableFrom(values.type))
+            method("scroll.resolve", c.type("controller"), listOf(c.type("cfi"), values.type), c.type("endpoint"), static = true)
+        } else {
+            method("scroll.resolve", c.type("controller"), listOf(c.type("cfi")), c.type("endpoint"))
+        }
         method("scroll.glyph", c.type("layout"), listOf(int), c.type("rect"))
         HostScrollAnchorQueries.validate(c)
     }

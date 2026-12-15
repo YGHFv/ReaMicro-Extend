@@ -91,19 +91,4 @@ data class ManualAssociationCandidate(
     val words: String = "",
     val status: String = "",
     val coverUrl: String = "",
-) {
-    val sourceBookId: String = Integer.toHexString("manual:${source.id}:$title:$author".hashCode())
-
-    fun toSearchResult(): BookSearchResult = BookSearchResult(
-        title = title,
-        author = author,
-        source = source,
-        sourceBookId = sourceBookId,
-        coverUrl = coverUrl,
-        intro = intro,
-        words = words,
-        status = status,
-        displaySourceName = source.displayName,
-        tags = listOf("手动关联", source.displayName),
-    )
-}
+)

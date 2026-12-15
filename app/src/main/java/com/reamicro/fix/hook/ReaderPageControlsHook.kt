@@ -2,6 +2,7 @@ package com.reamicro.fix.hook
 
 import android.app.Activity
 import android.content.Context
+import com.reamicro.fix.core.AppTopBarArguments
 import com.reamicro.fix.core.HostReaderFeatures
 import com.reamicro.fix.core.HostReaderExtrasBindings
 import com.reamicro.fix.core.HostUiBindings
@@ -126,9 +127,10 @@ internal class ReaderPageControlsHook(
             val handle = HookRuntime.hookMethod(member, callback)
             installing?.add { handle.unhook() }
         }
+        val top = AppTopBarArguments.forCount(symbols["settingsTopBar"].parameterCount)
         hook("settingsTopBar", object : HookCallback() {
             override fun before(param: Call) {
-                if (param.args[0] == "更多设置") param.args[4]?.let(auto::nativeCaptureClose)
+                if (param.args[0] == "更多设置") param.args[top.back]?.let(auto::nativeCaptureClose)
             }
         })
         hook("content", object : HookCallback() {

@@ -4,6 +4,7 @@ import com.reamicro.fix.reload.runOnModuleUiThread
 
 import android.app.Activity
 import android.widget.Toast
+import com.reamicro.fix.core.AppTopBarArguments
 import com.reamicro.fix.core.HostBookAssociation
 import com.reamicro.fix.core.HostBookBindings
 import com.reamicro.fix.core.HostUiBindings
@@ -116,12 +117,14 @@ internal class HostBookDetailsAssociationBridge(
                     }
                 })
                 HookRuntime.deoptimize(bound.method("topRender"))
-                handles += HookRuntime.hookMethod(bound.method("topBar"), object : HookCallback() {
+                val topBar = bound.method("topBar")
+                val top = AppTopBarArguments.forCount(topBar.parameterCount)
+                handles += HookRuntime.hookMethod(topBar, object : HookCallback() {
                     override fun before(param: Call) {
                         val context = topBarContext.get()?.takeIf(::current) ?: return
                         val barcode = barcode(context).takeIf { it.length >= 8 && it.all(Char::isDigit) } ?: return
                         if (context.localId == null || !settingsProvider().canRunAssociation) return
-                        val original = param.args[7]
+                        val original = top.explicitActions(param.args)
                         val functionType = native.type("function3")
                         val invoke = native.method("invoke3")
                         val callback = native.callback(functionType) { args ->
@@ -129,9 +132,7 @@ internal class HostBookDetailsAssociationBridge(
                             if (original != null) invoke.invoke(original, args[0], composer, args.getOrNull(2) ?: 0)
                             if (current(context)) editAction.render("关联操作", composer) { open(context) }
                         }
-                        param.args[7] = native.lambda(0x524d7042, callback)
-                        param.args[10] = (param.args[10] as Int) and 128.inv()
-                        param.args[9] = com.reamicro.fix.core.HostUiArguments.topBarActionsFlags(param.args[9] as Int)
+                        top.setActions(param.args, native.lambda(0x524d7042, callback))
                         if (lastBarcode != barcode) {
                             lastBarcode = barcode
                             HookRuntime.logAlways("ReaMicro barcode menu bound localId=${context.localId} detailId=${context.id}")

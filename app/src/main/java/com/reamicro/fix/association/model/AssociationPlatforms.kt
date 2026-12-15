@@ -23,8 +23,6 @@ object AssociationPlatforms {
     private val sourcesById: Map<String, BookSource> = sources.associateBy { it.id }
     private val sourcesByDisplayName: Map<String, BookSource> = sources.associateBy { it.displayName }
 
-    fun isAllowed(source: BookSource): Boolean = source.id in sourcesById
-
     fun normalizeDisplayName(raw: String): String =
         normalizeSource(raw)?.displayName.orEmpty()
 

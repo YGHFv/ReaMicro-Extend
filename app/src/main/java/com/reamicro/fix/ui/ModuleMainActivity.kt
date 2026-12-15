@@ -3,11 +3,8 @@ package com.reamicro.fix.ui
 import com.reamicro.fix.ui.ModuleLauncherIcons.UI_PREFS
 
 import com.reamicro.fix.R
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import android.content.Context
 import androidx.annotation.StringRes
 import androidx.annotation.PluralsRes
@@ -26,6 +23,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -36,16 +34,19 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.CapturedAnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -62,21 +63,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults.flingBehavior
 import androidx.compose.foundation.pager.PagerDefaults.pageNestedScrollConnection
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.DisposableEffect
@@ -96,36 +100,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reamicro.fix.BuildConfig
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
+import com.reamicro.fix.cloud.local.CourtyardCare
 import com.reamicro.fix.cloud.local.LocalTask
 import com.reamicro.fix.cloud.local.LocalTaskAccount
 import com.reamicro.fix.cloud.local.LocalTaskCredentials
 import com.reamicro.fix.cloud.local.localTaskAccount
-import com.reamicro.fix.cloud.local.AutoReadTimeLock
+import com.reamicro.fix.cloud.local.AutoReadDuration
 import com.reamicro.fix.cloud.local.LocalTaskRecord
 import com.reamicro.fix.cloud.local.LocalTaskRunner
 import com.reamicro.fix.cloud.local.LocalTaskStore
@@ -135,35 +146,55 @@ import com.reamicro.fix.cloud.local.localTaskRuntimeState
 import com.reamicro.fix.cloud.local.nextLocalTaskAt
 import com.reamicro.fix.cloud.root.RootModuleStatus
 import com.reamicro.fix.cloud.root.RootTaskBridge
-import com.reamicro.fix.hook.CLOUD_AUTOMATION_TASKS
+import com.reamicro.fix.hook.LOCAL_AUTOMATION_TASKS
 import com.reamicro.fix.hook.CloudAutomationTaskSpec
 import com.reamicro.fix.logging.ModuleAndroidLog
 import com.reamicro.fix.logging.ModuleLogBuffer
 import com.reamicro.fix.logging.ModuleLogEntry
 import com.reamicro.fix.notification.CloudTaskNotifications
+import com.reamicro.fix.notification.LiveNotificationRenderer
+import com.reamicro.fix.notification.NotificationDeviceCapabilities
 import com.reamicro.fix.notification.NotificationRecord
 import com.reamicro.fix.notification.NotificationRecordStore
+import com.reamicro.fix.notification.NotificationStyle
+import com.reamicro.fix.notification.NotificationStyleConfig
+import com.reamicro.fix.notification.NotificationStyleStore
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import com.itos.coui.icons.CouiIcons
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Divider as CouiDivider
+import com.itos.coui.layout.Item as CouiItem
+import com.itos.coui.layout.Scaffold as CouiScaffold
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu as CouiMenu
+import com.itos.coui.menu.ProvideCouiMenuBackdrop
+import com.itos.coui.menu.couiMenuAnchor
+import com.itos.coui.menu.rememberCouiMenuAnchor
+import com.itos.coui.scroll.rememberCouiOverscrollEffect
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text as CouiText
+import com.itos.coui.text.rememberCouiTextStyle
+import com.itos.coui.theme.CouiTheme
+import com.itos.coui.topappbar.CouiTopAppBarDefaults
 import com.reamicro.fix.notification.cloudTaskQualityColor
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.RefreshState
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Slider
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.glass.Info
-import top.yukonga.miuix.kmp.icon.glass.ClockFill
-import top.yukonga.miuix.kmp.icon.glass.SettingsOutline
-import top.yukonga.miuix.kmp.icon.glass.Tasks
+import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.Recent
+import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
@@ -174,7 +205,6 @@ import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 import top.yukonga.miuix.kmp.nav.transition.navTransitionSource
 import top.yukonga.miuix.kmp.nav.transition.NavTransitionCorners
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
@@ -203,8 +233,23 @@ internal sealed interface ModuleRoute : NavKey {
     data object Personalization : ModuleRoute
     data object Acknowledgements : ModuleRoute
     data class LicenseDocument(val credit: OpenSourceCredit) : ModuleRoute
+    data object NotificationSettings : ModuleRoute
     data object NotificationRecords : ModuleRoute
     data object ModuleLogs : ModuleRoute
+}
+
+internal class LogExportViewModel : ViewModel() {
+    class Request(val entries: List<ModuleLogEntry>?)
+
+    private var pending: Request? = null
+
+    fun begin(entries: List<ModuleLogEntry>?): Boolean {
+        if (pending != null) return false
+        pending = Request(entries?.toList())
+        return true
+    }
+
+    fun consume(): Request? = pending.also { pending = null }
 }
 
 class ModuleMainActivity : ComponentActivity() {
@@ -229,7 +274,7 @@ class ModuleMainActivity : ComponentActivity() {
     private var recordsAccount by mutableStateOf<String?>(null)
     private var tasksAccount by mutableStateOf<String?>(null)
     private val accountsUi = ModuleAccountsUi()
-    private val nicknameRefreshAttempts = mutableSetOf<Pair<String, String>>()
+    private val nicknameRefreshAttempts = mutableMapOf<String, String>()
     private var nicknameRefreshJob: Job? = null
     private fun accountLabel(id: String): String = accounts.firstOrNull { it.id == id }?.label ?: id
     private fun visibleRecords(): List<ModuleRecordRow> = recordRows.value.filter { recordsAccount == null || it.accountId == recordsAccount }
@@ -279,15 +324,32 @@ class ModuleMainActivity : ComponentActivity() {
     private val rootSyncError = mutableStateOf("")
     private val rootEnhancementEnabled = mutableStateOf(false)
     private val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
         toast(uiText(if (granted) R.string.toast_notification_granted else R.string.permission_notification_denied))
         refresh()
     }
+    private val logExport by viewModels<LogExportViewModel>()
     private val exportLogsLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) writeExportedLogs(uri)
+        val request = logExport.consume()
+        if (uri == null) return@registerForActivityResult
+        if (request == null) {
+            toast(uiText(R.string.toast_logs_export_failed))
+            return@registerForActivityResult
+        }
+        writeExportedLogs(uri, request.entries)
     }
 
     private val aboutEffectResumed = mutableStateOf(false)
     private var themeConfig by mutableStateOf(ModuleThemeConfig())
+    private var notificationStyleConfig by mutableStateOf(NotificationStyleConfig())
+    private var notificationCapabilities by mutableStateOf(
+        NotificationDeviceCapabilities(
+            sdkInt = Build.VERSION.SDK_INT,
+            focusProtocolVersion = 0,
+            notificationsEnabled = false,
+            promotedNotificationsAllowed = false,
+        ),
+    )
     private val themePreferences by lazy { ModuleThemePreferences(getSharedPreferences(UI_PREFS, MODE_PRIVATE)) }
     private var appliedThemeSurface: Int? = null
 
@@ -300,6 +362,7 @@ class ModuleMainActivity : ComponentActivity() {
     private var pendingEditorState: Bundle? = null
 
     private val recordsNavigationRequest = mutableIntStateOf(0)
+    private val homeNavigationRequest = mutableIntStateOf(0)
 
     private val splashExit = ModuleSplashExit(this)
     private val uiRefreshLifetime = SupervisorJob()
@@ -333,6 +396,8 @@ class ModuleMainActivity : ComponentActivity() {
         recordsAccount = savedInstanceState?.getString(STATE_RECORD_ACCOUNT)
         tasksAccount = savedInstanceState?.getString(STATE_TASK_ACCOUNT)
         themeConfig = themePreferences.read()
+        notificationStyleConfig = NotificationStyleStore.read(applicationContext)
+        notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
         taskOrder = taskOrderPreferences.read()
         pendingEditorState = savedInstanceState?.getBundle(STATE_TASK_EDITOR)
         recordsSelecting = savedInstanceState?.getBoolean(STATE_RECORD_SELECTION, false) ?: false
@@ -370,8 +435,16 @@ class ModuleMainActivity : ComponentActivity() {
                 SystemBarAppearance(dark)
                 ModuleAppTheme(config = themeConfig, dark = dark) {
                     ThemeWindowSurface()
-                    ModulePredictiveBackScope(animated = predictiveBack) {
-                        ModuleApp()
+                    if (themeConfig.useCouiStyle) {
+                        ProvideCouiMenuBackdrop(isolateContent = false) { bodyModifier ->
+                            ModulePredictiveBackScope(animated = predictiveBack) {
+                                ModuleApp(couiBodyModifier = bodyModifier)
+                            }
+                        }
+                    } else {
+                        ModulePredictiveBackScope(animated = predictiveBack) {
+                            ModuleApp()
+                        }
                     }
                 }
             }
@@ -380,7 +453,7 @@ class ModuleMainActivity : ComponentActivity() {
 
     @Composable
     private fun ThemeWindowSurface() {
-        val color = MiuixTheme.colorScheme.surface.toArgb()
+        val color = modulePageBackgroundColor().toArgb()
         SideEffect {
             if (appliedThemeSurface != color) {
                 appliedThemeSurface = color
@@ -413,16 +486,26 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     private fun consumeNavigationIntent(incoming: Intent?) {
-        if (incoming?.action != CloudTaskNotifications.ACTION_OPEN_RECORDS) return
-        textDialog.value = null
-        editorDialog.value = null
-        accountsUi.close()
-        exitRecordSelection()
-        recordsAccount = incoming.getStringExtra(CloudTaskNotifications.EXTRA_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
-        tab.intValue = TAB_RECORDS
-        recordsNavigationRequest.intValue++
-
-        incoming.action = Intent.ACTION_MAIN
+        when (incoming?.action) {
+            CloudTaskNotifications.ACTION_OPEN_RECORDS -> {
+                textDialog.value = null
+                editorDialog.value = null
+                accountsUi.close()
+                exitRecordSelection()
+                recordsAccount = incoming.getStringExtra(CloudTaskNotifications.EXTRA_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
+                tab.intValue = TAB_RECORDS
+                recordsNavigationRequest.intValue++
+                incoming.action = Intent.ACTION_MAIN
+            }
+            LiveNotificationRenderer.ACTION_OPEN_MODULE -> {
+                textDialog.value = null
+                editorDialog.value = null
+                accountsUi.close()
+                exitRecordSelection()
+                homeNavigationRequest.intValue++
+                incoming.action = Intent.ACTION_MAIN
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -439,6 +522,8 @@ class ModuleMainActivity : ComponentActivity() {
         super.onResume()
         nicknameRefreshAttempts.clear()
         aboutEffectResumed.value = true
+        notificationStyleConfig = NotificationStyleStore.read(applicationContext)
+        notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
 
         rootUi.value = RootTaskBridge.lastInspection
 
@@ -532,6 +617,7 @@ class ModuleMainActivity : ComponentActivity() {
         // preference snapshot instead of reparsing its full history for every task.
         val accounts = store.snapshotPayload(recordLimit = LocalTaskStore.MAX_RECORDS).getJSONObject("accounts")
         val accountIds = accounts.keys().asSequence().toList()
+        val taskAccounts = accountIds.map { localTaskAccount(it, accounts.getJSONObject(it)) }
         val accountRecords = accountIds.associateWith { accountId ->
             val records = accounts.getJSONObject(accountId).optJSONArray("records") ?: JSONArray()
             (0 until records.length()).mapNotNull { index ->
@@ -542,13 +628,13 @@ class ModuleMainActivity : ComponentActivity() {
             .flatMap { accountId -> accountRecords.getValue(accountId).map { accountId to it } }
             .sortedByDescending { (_, record) -> record.at }
         val now = System.currentTimeMillis()
-        val rows = accountIds.flatMap { accountId ->
+        val rows = taskAccounts.flatMap { account ->
+            val accountId = account.id
             val tasks = accounts.getJSONObject(accountId).getJSONObject("tasks")
             val checkin = tasks.optJSONObject("yeshe_checkin") ?: JSONObject()
             tasks.keys().asSequence().mapNotNull { type ->
                 val rawTask = tasks.optJSONObject(type) ?: return@mapNotNull null
-                val task = localTaskFromJson(type, rawTask).copy(
-                    accountGeneration = accounts.getJSONObject(accountId).optString("accountGeneration"))
+                val task = localTaskFromJson(type, rawTask).copy(accountGeneration = account.generation)
                 val state = localTaskRuntimeState(rawTask)
                 val spec = specOf(task.taskType)
                 val effectiveNext = nextLocalTaskAt(task, state, checkin, now) ?: 0L
@@ -582,7 +668,7 @@ class ModuleMainActivity : ComponentActivity() {
         }
         return UiData(
             recordsList,
-            rows, accountIds.map { localTaskAccount(it, accounts.getJSONObject(it)) }.sortedBy { it.id.toLongOrNull() },
+            rows, taskAccounts.sortedBy { it.id.toLongOrNull() },
             rootEnabled, overview, notificationText, logText,
             notifications, logs, path,
         )
@@ -635,34 +721,32 @@ class ModuleMainActivity : ComponentActivity() {
         moduleLogs.value = data.moduleLogs
         moduleLogPath.value = data.logFilePath
         restoreTaskEditor(data.tasks)
-        refreshMissingAccountNicknames(data.tasks)
+        refreshAccountNicknames()
     }
 
-    private fun refreshMissingAccountNicknames(rows: List<TaskRow>) {
-        if (nicknameRefreshJob?.isActive == true) return
-        val missing = accounts.filter { it.nickname.isBlank() }.mapNotNull { account ->
-            val generation = rows.firstOrNull { it.accountId == account.id }?.task?.accountGeneration ?: return@mapNotNull null
-            (account.id to generation).takeIf { it !in nicknameRefreshAttempts }
-        }
-        if (missing.isEmpty()) return
+    private fun refreshAccountNicknames() {
+        if (!observingRecords || nicknameRefreshJob?.isActive == true) return
+        fun pendingAccounts() = accounts.filter { it.needsNicknameRefresh(nicknameRefreshAttempts[it.id]) }
+        val initial = pendingAccounts()
+        if (initial.isEmpty()) return
         nicknameRefreshJob = uiRefreshScope.launch {
-            try {
-                for ((accountId, generation) in missing) {
-                    nicknameRefreshAttempts += accountId to generation
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { LocalTaskStore { applicationContext }.refreshAccountNickname(accountId, generation) }
+            val store = LocalTaskStore { applicationContext }
+            var batch = initial
+            while (batch.isNotEmpty()) {
+                for (account in batch) {
+                    if (!observingRecords) return@launch
+                    nicknameRefreshAttempts[account.id] = account.generation
+                    withContext(Dispatchers.IO) {
+                        runCatching { store.refreshAccountNickname(account.id, account.generation) }
                     }
-                    if (result.getOrDefault(false)) refresh()
                 }
-            } finally {
-                nicknameRefreshJob = null
-                refresh()
+                batch = pendingAccounts()
             }
         }
     }
 
     @Composable
-    private fun ModuleApp() {
+    private fun ModuleApp(couiBodyModifier: Modifier = Modifier) {
         val tabTitles = TAB_TITLE_RES.map { stringResource(it) }
         val backStack = remember { navBackStackOf(ModuleRoute.Main) }
         val currentRoute = backStack.lastOrNull() ?: ModuleRoute.Main
@@ -672,6 +756,7 @@ class ModuleMainActivity : ComponentActivity() {
         val isMainRoute = currentRoute == ModuleRoute.Main
         val pagerState = rememberPagerState(initialPage = tab.intValue, pageCount = { TAB_TITLE_RES.size })
         val scope = rememberCoroutineScope()
+        val coui = themeConfig.useCouiStyle
         val settings = themeConfig.active
         val pagerMode = settings.pagerMode
         val interceptPager = pagerMode == PagerInterceptionMode.CrossAxis
@@ -680,7 +765,7 @@ class ModuleMainActivity : ComponentActivity() {
         LaunchedEffect(overlayOpen, aboutEffectResumed.value) {
             if (!overlayOpen && aboutEffectResumed.value) showPendingNotificationPermission()
         }
-        val userScrollEnabled = settings.pageUserScroll && isMainRoute && !overlayOpen && !taskDragging && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsDeleting
+        val userScrollEnabled = themeConfig.effectivePageUserScroll && isMainRoute && !overlayOpen && !taskDragging && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsDeleting
         BackHandler(enabled = isMainRoute && recordsSelecting && !overlayOpen && !recordsDeleting) { exitRecordSelection() }
         LaunchedEffect(pagerState.settledPage) {
             tab.intValue = pagerState.settledPage
@@ -713,20 +798,22 @@ class ModuleMainActivity : ComponentActivity() {
             }
         }
         val blurSupported = remember { isRuntimeShaderSupported() }
-        val recordBackdrop = themeConfig.needsPageBackdrop(blurSupported)
-        val surface = MiuixTheme.colorScheme.surface
+        val recordBackdrop = !coui && themeConfig.needsPageBackdrop(blurSupported)
+        val surface = modulePageBackgroundColor()
         // Bars sample page bodies; popups sample the current route, outside the popup host.
         val pageBackdrops = List(TAB_TITLE_RES.size) { rememberLayerBackdrop() }
-        val stablePageBackdrops = remember { pageBackdrops }
         val routeBackdrop = rememberLayerBackdrop(backgroundColor = surface)
         val aboutState = rememberLazyListState()
         val aboutMotion = com.reamicro.fix.ui.effect.rememberAboutBrandMotion(aboutState)
-        val aboutEffectState = remember { com.reamicro.fix.ui.effect.BgEffectState() }
+        val aboutEffectState = remember(routeBackdrop) { com.reamicro.fix.ui.effect.BgEffectState() }
+        // Compile the About shader before the pager starts a transition. The page can be retained
+        // off-screen, so waiting until its first visible frame made the foreground title briefly
+        // fall back to the empty backdrop path.
+        com.reamicro.fix.ui.effect.PrepareBgEffect(aboutEffectState, recordBackdrop)
         val recordsState = rememberLazyListState()
         val tasksListState = rememberLazyListState()
         val configListState = rememberLazyListState()
         val bottomBackdrop = rememberLayerBackdrop()
-        val recordScene = themeConfig.needsSceneBackdrop(blurSupported)
         val visiblePageIndices = remember(pagerState) {
             computedStateOf { pagerState.layoutInfo.visiblePagesInfo.map { it.index }.sorted() }
         }
@@ -738,7 +825,7 @@ class ModuleMainActivity : ComponentActivity() {
                 visiblePageIndices.value
             }
         }
-        val backdrop = rememberModulePageBackdrops(stablePageBackdrops, visiblePages)
+        val backdrop = rememberModulePageBackdrops(pageBackdrops, visiblePages)
 
         var selectedPage by remember { mutableIntStateOf(tab.intValue.coerceIn(0, TAB_TITLE_RES.lastIndex)) }
         var isNavigating by remember { mutableStateOf(false) }
@@ -759,6 +846,11 @@ class ModuleMainActivity : ComponentActivity() {
                 pagerState.scrollToPage(TAB_RECORDS)
             }
         }
+        LaunchedEffect(homeNavigationRequest.intValue) {
+            if (homeNavigationRequest.intValue > 0) {
+                while (backStack.size > 1) backStack.removeLastOrNull()
+            }
+        }
         val currentPage = selectedPage.coerceIn(0, TAB_TITLE_RES.lastIndex)
 
         val animateToTab: (Int) -> Unit = { index ->
@@ -771,7 +863,6 @@ class ModuleMainActivity : ComponentActivity() {
                     try {
                         pagerState.springAnimateToPage(index)
                     } finally {
-
                         if (navJob == myJob) {
                             isNavigating = false
                             if (pagerState.currentPage != index) selectedPage = pagerState.currentPage
@@ -780,97 +871,258 @@ class ModuleMainActivity : ComponentActivity() {
                 }
             }
         }
-        val scene = if (settings.showNavigation && isMainRoute) {
-            com.reamicro.fix.ui.liquid.rememberCombinedBackdrop(routeBackdrop, bottomBackdrop)
+        val scene = if (themeConfig.effectiveShowNavigation && isMainRoute) {
+            rememberCombinedBackdrop(routeBackdrop, bottomBackdrop)
         } else routeBackdrop
         val systemCornerRadius = rememberNavSystemCornerRadius()
         val navCornerRadius = if (isInMultiWindowMode) 0.dp else systemCornerRadius
+        val couiTransition = if (coui) themeConfig.coui.transitionStyle else null
+        val aosp = if (coui) couiTransition == CouiTransitionStyle.Aosp else settings.transitionStyle == ModuleTransitionStyle.Aosp
+        val transition = when (couiTransition) {
+            CouiTransitionStyle.ChatGpt -> CouiChatGptTransition
+            CouiTransitionStyle.Aosp -> {
+                val radius = with(LocalDensity.current) { navCornerRadius.toPx() }
+                remember(radius) { couiAospTransition(radius) }
+            }
+            null -> when (settings.transitionStyle) {
+                ModuleTransitionStyle.Miuix -> NavTransitions.MiuixDefault
+                ModuleTransitionStyle.Aosp -> ModuleAospBackTransition
+                ModuleTransitionStyle.Expansion -> NavTransitions.Expansion
+            }
+        }
         val swipeBackDirection = if (swipeBack.value) {
             if (LocalLayoutDirection.current == LayoutDirection.Rtl) NavSwipeDirection.RightToLeft
             else NavSwipeDirection.LeftToRight
         } else NavSwipeDirection.None
-        CompositionLocalProvider(LocalModuleSceneBackdrop provides if (recordScene) scene else null) {
-            Scaffold(
-                // The pager pages own their top bars and insets; only the bottom bar is global.
-                contentWindowInsets = WindowInsets.navigationBars.union(WindowInsets.captionBar)
-                    .only(WindowInsetsSides.Bottom),
-                bottomBar = {
-                    if (isMainRoute) {
-                        Box(Modifier.then(if (recordScene) Modifier.layerBackdrop(bottomBackdrop) else Modifier)) {
-                            ModuleBottomBar(
-                                titles = tabTitles,
-                                icons = TAB_GLASS_ICONS,
-                                selectedIndex = currentPage,
-                                onSelect = animateToTab,
-                                config = themeConfig,
-                                backdrop = backdrop,
-                            )
+        val couiOutlinedIcons = if (coui) listOf(
+            CouiIcons.Outlined.CloudData,
+            ImageVector.vectorResource(R.drawable.ic_coui_tasks_outlined),
+            CouiIcons.Outlined.Setting,
+            CouiIcons.Outlined.Info,
+        ) else emptyList()
+        val couiFilledIcons = if (coui) listOf(
+            CouiIcons.Filled.CloudData,
+            CouiIcons.Filled.Grid,
+            CouiIcons.Filled.Setting,
+            CouiIcons.Filled.Info,
+        ) else emptyList()
+        val couiBottomBar: @Composable () -> Unit = {
+            CouiModuleBottomBar(
+                titles = tabTitles,
+                outlinedIcons = couiOutlinedIcons,
+                filledIcons = couiFilledIcons,
+                selectedIndex = currentPage,
+                onSelect = animateToTab,
+                visible = themeConfig.effectiveShowNavigation,
+            )
+        }
+        val mainContent: @Composable (PaddingValues) -> Unit = { padding ->
+            val pagerFling = flingBehavior(
+                state = pagerState,
+                snapAnimationSpec = PagerNavigationSpringSpec,
+            )
+            val pagerModifier = Modifier.modulePagerGestureOverride(
+                pagerState = pagerState,
+                flingBehavior = pagerFling,
+                mode = pagerMode,
+                enabled = userScrollEnabled,
+                isExcluded = { false },
+            )
+                .fillMaxSize()
+                .background(surface)
+                .padding(rememberModuleHorizontalPadding(padding))
+            HorizontalPager(
+                modifier = pagerModifier,
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                userScrollEnabled = userScrollEnabled && !interceptPager,
+                overscrollEffect = null,
+                pageNestedScrollConnection = if (interceptPager) {
+                    PagerGestureNestedScrollConnection
+                } else {
+                    pageNestedScrollConnection(pagerState, Orientation.Horizontal)
+                },
+                flingBehavior = pagerFling,
+            ) { page ->
+                val pageScroll = scrollBehaviors[page]
+                val pageBackdrop = pageBackdrops[page]
+                val pageVisible = remember(pagerState, page) {
+                    computedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == page } }
+                }
+                val pageTitle = if (page == TAB_RECORDS && recordsSelecting) {
+                    uiQuantity(R.plurals.records_selected_count, selectedRecordKeys.size)
+                } else tabTitles[page]
+                val pageListState = when (page) {
+                    TAB_TASKS -> tasksListState
+                    TAB_RECORDS -> recordsState
+                    else -> configListState
+                }
+                val pageNavIcon: @Composable () -> Unit = {
+                    if (page == TAB_RECORDS && recordsSelecting) {
+                        ModuleToolbarAction(
+                            icon = ModuleActionIcon.Close,
+                            description = uiText(R.string.records_selection_exit),
+                            onClick = ::exitRecordSelection,
+                            enabled = !recordsDeleting,
+                        )
+                    }
+                }
+                val pageActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                    if (page == TAB_RECORDS && recordsSelecting) {
+                        val visible = visibleRecords()
+                        val allSelected = visible.isNotEmpty() && visible.all { it.key in selectedRecordKeys }
+                        ModuleToolbarAction(
+                            icon = ModuleActionIcon.SelectAll,
+                            description = uiText(if (allSelected) R.string.records_deselect_all else R.string.records_select_all),
+                            onClick = {
+                                selectedRecordKeys = if (allSelected) emptySet()
+                                else visible.mapTo(linkedSetOf()) { it.key }
+                            },
+                            enabled = !recordsDeleting,
+                        )
+                        ModuleToolbarAction(
+                            icon = ModuleActionIcon.Delete,
+                            description = uiText(R.string.records_delete_action),
+                            onClick = { recordsDeleteConfirmation = true },
+                            enabled = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
+                            tint = moduleDangerColor(),
+                        )
+                    } else if (page == TAB_RECORDS || page == TAB_TASKS) {
+                        val selectedAccountId = if (page == TAB_RECORDS) recordsAccount else tasksAccount
+                        ModuleAccountFilterAction(
+                            accounts = accounts,
+                            selectedAccountId = selectedAccountId,
+                            onSelectAccount = { id ->
+                                if (page == TAB_RECORDS) {
+                                    exitRecordSelection()
+                                    recordsAccount = id
+                                } else {
+                                    tasksAccount = id
+                                }
+                            },
+                            onManageAccounts = { accountsUi.show(AccountDialog.Manage) },
+                            enabled = !overlayOpen && !taskDragging && !pullRefreshing,
+                            canActivate = page == currentPage && pagerState.settledPage == page &&
+                                !isNavigating && !pagerState.isScrollInProgress &&
+                                !overlayOpen && !taskDragging && !pullRefreshing,
+                            onExpandedChange = { accountFilterPopupOpen = it },
+                        )
+                        if (page == TAB_TASKS) ModuleTaskSortAction(
+                            mode = taskOrder.mode,
+                            onSelect = ::setTaskSortMode,
+                            enabled = taskRows.value.isNotEmpty() &&
+                                !overlayOpen && !taskDragging && !pullRefreshing,
+                            canActivate = page == currentPage && pagerState.settledPage == TAB_TASKS &&
+                                !isNavigating && !pagerState.isScrollInProgress &&
+                                !overlayOpen && !taskDragging && !pullRefreshing,
+                            onExpandedChange = { taskSortPopupOpen = it },
+                        )
+                    }
+                }
+                if (page == TAB_ABOUT && coui) {
+                    // Reserve the title's original space as scrollable padding, without a toolbar.
+                    val titleHeight = if (themeConfig.coui.topBarStyle == CouiTopBarStyle.Large) {
+                        CouiTopAppBarDefaults.expandedHeight
+                    } else CouiTopAppBarDefaults.height
+                    val insets = CouiTopAppBarDefaults.windowInsets.add(WindowInsets(top = titleHeight))
+                    CouiAboutPage(
+                        contentPadding = rememberModulePagePadding(insets.asPaddingValues(), padding),
+                        listState = aboutState,
+                        overscrollEffect = rememberCouiOverscrollEffect(),
+                        onOpenAcknowledgements = { backStack.add(ModuleRoute.Acknowledgements) },
+                    )
+                } else if (page == TAB_ABOUT) {
+                    val aboutPlaying by remember(pagerState, isNavigating, blurSupported, recordBackdrop, isMainRoute) {
+                        computedStateOf {
+                            isMainRoute && recordBackdrop && aboutEffectResumed.value &&
+                                pagerState.currentPage == TAB_ABOUT && !isNavigating &&
+                                !pagerState.isScrollInProgress && pagerState.settledPage == TAB_ABOUT
                         }
                     }
-                },
-            ) { padding ->
-                NavDisplay(
-                    backStack = backStack,
-                    modifier = Modifier.fillMaxSize()
-                        .then(if (recordScene) Modifier.layerBackdrop(routeBackdrop) else Modifier)
-                        .background(surface),
-                    onBack = {
-                        cancelLauncherIconReturn()
-                        if (backStack.size > 1) backStack.removeLastOrNull()
-                    },
-                    transition = when (settings.transitionStyle) {
-                        ModuleTransitionStyle.Miuix -> NavTransitions.MiuixDefault
-                        ModuleTransitionStyle.Aosp -> ModuleAospBackTransition
-                        ModuleTransitionStyle.Expansion -> NavTransitions.Expansion
-                    },
-                    effects = NavDisplayEffects(
-                        enableCornerClip = settings.cornerClip,
-                        cornerClipRadius = if (settings.transitionStyle == ModuleTransitionStyle.Aosp && navCornerRadius <= 0.dp) {
-                            32.dp
-                        } else navCornerRadius,
-                        cornerClipMode = if (settings.transitionStyle == ModuleTransitionStyle.Aosp) NavCornerClipMode.All
-                            else NavCornerClipMode.Leading,
-                        dimAmount = if (!settings.dimBehind) 0f else if (settings.transitionStyle == ModuleTransitionStyle.Aosp) {
-                            if (themeConfig.isDark(isNightMode())) 0.8f else 0.2f
-                        } else 0.5f,
-                        blockInputDuringTransition = settings.blockInputDuringTransition,
-                        backdropColor = surface,
-                    ),
-                ) {
-                    entry<ModuleRoute.Main> {
-                val pagerFling = flingBehavior(
-                    state = pagerState,
-                    snapAnimationSpec = PagerNavigationSpringSpec,
-                )
-                val pagerModifier = Modifier.modulePagerGestureOverride(
-                    pagerState = pagerState,
-                    flingBehavior = pagerFling,
-                    mode = pagerMode,
-                    enabled = userScrollEnabled,
-                    isExcluded = { false },
-                )
-                    .fillMaxSize()
-                    .background(surface)
-                    .padding(rememberModuleHorizontalPadding(padding))
-                HorizontalPager(
-                    modifier = pagerModifier,
-                    state = pagerState,
-
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = userScrollEnabled && !interceptPager,
-                    overscrollEffect = null,
-                    pageNestedScrollConnection = if (interceptPager) {
-                        PagerGestureNestedScrollConnection
-                    } else {
-                        pageNestedScrollConnection(pagerState, Orientation.Horizontal)
-                    },
-                    flingBehavior = pagerFling,
-                ) { page ->
-                    val pageScroll = scrollBehaviors[page]
-                    val pageBackdrop = pageBackdrops[page]
-                    val pageVisible = remember(pagerState, page) {
-                        computedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == page } }
+                    Box(
+                        Modifier.fillMaxSize()
+                            .then(if (recordBackdrop && pageVisible.value) Modifier.layerBackdrop(pageBackdrop) else Modifier)
+                            .background(surface),
+                    ) {
+                        AboutPage(
+                            playing = aboutPlaying,
+                            bottomPadding = padding.calculateBottomPadding(),
+                            listState = aboutState,
+                            motion = aboutMotion,
+                            effectState = aboutEffectState,
+                            onOpenAcknowledgements = { backStack.add(ModuleRoute.Acknowledgements) },
+                        )
                     }
+                } else if (coui) {
+                    ModulePageScaffold(
+                        title = pageTitle,
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        listState = pageListState,
+                        navigationIcon = pageNavIcon,
+                        actions = pageActions,
+                    ) { listPadding, listModifier, overscrollEffect ->
+                        Box(modifier = listModifier) {
+                            if (page == TAB_TASKS) {
+                                PullToRefresh(
+                                    isRefreshing = pullRefreshing,
+                                    pullToRefreshState = pullState,
+                                    onRefresh = {
+                                        if (!taskDragging) {
+                                            pullRefreshing = true
+                                            recomputeSchedule { pullRefreshing = false }
+                                        }
+                                    },
+                                    refreshTexts = listOf(uiText(R.string.refresh_pull), uiText(R.string.refresh_release), uiText(R.string.refresh_running), uiText(R.string.refresh_success)),
+                                    contentPadding = listPadding,
+                                    topAppBarScrollBehavior = null,
+                                ) {
+                                    TasksPage(
+                                        contentPadding = listPadding,
+                                        listState = tasksListState,
+                                        scrollBehavior = null,
+                                        overscrollEffect = overscrollEffect,
+                                        canStartDrag = {
+                                            currentPage == TAB_TASKS && pagerState.settledPage == TAB_TASKS &&
+                                                !pagerState.isScrollInProgress && !isNavigating && !overlayOpen &&
+                                                !pullRefreshing && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsDeleting &&
+                                                pullState.refreshState == RefreshState.Idle &&
+                                                kotlin.math.abs(pullState.dragOffset) < 0.5f
+                                        },
+                                    )
+                                }
+                            } else if (page == TAB_RECORDS) {
+                                RecordsPage(
+                                    contentPadding = listPadding,
+                                    scrollBehavior = null,
+                                    overscrollEffect = overscrollEffect,
+                                    listState = recordsState,
+                                )
+                            } else {
+                                ConfigPage(
+                                    contentPadding = listPadding,
+                                    scrollBehavior = null,
+                                    overscrollEffect = overscrollEffect,
+                                    listState = configListState,
+                                    onOpenThemeSettings = { backStack.add(ModuleRoute.ThemeSettings) },
+                                    onOpenPersonalization = { backStack.add(ModuleRoute.Personalization) },
+                                    onOpenNotificationSettings = {
+                                        notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
+                                        backStack.add(ModuleRoute.NotificationSettings)
+                                    },
+                                    onOpenNotifications = {
+                                        refresh()
+                                        backStack.add(ModuleRoute.NotificationRecords)
+                                    },
+                                    onOpenLogs = {
+                                        refresh()
+                                        backStack.add(ModuleRoute.ModuleLogs)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
                     // A local Scaffold owns only page chrome. All popups stay in the global host.
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
@@ -879,83 +1131,15 @@ class ModuleMainActivity : ComponentActivity() {
                             .only(WindowInsetsSides.Horizontal),
                         popupHost = {},
                         topBar = {
-                            if (page != TAB_ABOUT) {
-                                ModuleTopBar(
-                                    title = if (page == TAB_RECORDS && recordsSelecting) {
-                                        uiQuantity(R.plurals.records_selected_count, selectedRecordKeys.size)
-                                    } else tabTitles[page],
-                                    scrollBehavior = pageScroll,
-                                    isContentScrolled = when (page) {
-                                        TAB_TASKS -> tasksListState.canScrollBackward
-                                        TAB_RECORDS -> recordsState.canScrollBackward
-                                        else -> configListState.canScrollBackward
-                                    },
-                                    config = themeConfig,
-                                    backdrop = pageBackdrop,
-                                    navigationIcon = {
-                                        if (page == TAB_RECORDS && recordsSelecting) {
-                                            ModuleToolbarAction(
-                                                icon = ModuleActionIcon.Close,
-                                                description = uiText(R.string.records_selection_exit),
-                                                onClick = ::exitRecordSelection,
-                                                enabled = !recordsDeleting,
-                                            )
-                                        }
-                                    },
-                                    actions = {
-                                        if (page == TAB_RECORDS && recordsSelecting) {
-                                            val visible = visibleRecords()
-                                            val allSelected = visible.isNotEmpty() && visible.all { it.key in selectedRecordKeys }
-                                            ModuleToolbarAction(
-                                                icon = ModuleActionIcon.SelectAll,
-                                                description = uiText(if (allSelected) R.string.records_deselect_all else R.string.records_select_all),
-                                                onClick = {
-                                                    selectedRecordKeys = if (allSelected) emptySet()
-                                                    else visible.mapTo(linkedSetOf()) { it.key }
-                                                },
-                                                enabled = !recordsDeleting,
-                                            )
-                                            ModuleToolbarAction(
-                                                icon = ModuleActionIcon.Delete,
-                                                description = uiText(R.string.records_delete_action),
-                                                onClick = { recordsDeleteConfirmation = true },
-                                                enabled = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
-                                                tint = MiuixTheme.colorScheme.error,
-                                            )
-                                        } else if (page == TAB_RECORDS || page == TAB_TASKS) {
-                                            val selectedAccountId = if (page == TAB_RECORDS) recordsAccount else tasksAccount
-                                            ModuleAccountFilterAction(
-                                                accounts = accounts,
-                                                selectedAccountId = selectedAccountId,
-                                                onSelectAccount = { id ->
-                                                    if (page == TAB_RECORDS) {
-                                                        exitRecordSelection()
-                                                        recordsAccount = id
-                                                    } else {
-                                                        tasksAccount = id
-                                                    }
-                                                },
-                                                onManageAccounts = { accountsUi.show(AccountDialog.Manage) },
-                                                enabled = !overlayOpen && !taskDragging && !pullRefreshing,
-                                                canActivate = page == currentPage && pagerState.settledPage == page &&
-                                                    !isNavigating && !pagerState.isScrollInProgress &&
-                                                    !overlayOpen && !taskDragging && !pullRefreshing,
-                                                onExpandedChange = { accountFilterPopupOpen = it },
-                                            )
-                                            if (page == TAB_TASKS) ModuleTaskSortAction(
-                                                mode = taskOrder.mode,
-                                                onSelect = ::setTaskSortMode,
-                                                enabled = taskRows.value.isNotEmpty() &&
-                                                    !overlayOpen && !taskDragging && !pullRefreshing,
-                                                canActivate = page == currentPage && pagerState.settledPage == TAB_TASKS &&
-                                                    !isNavigating && !pagerState.isScrollInProgress &&
-                                                    !overlayOpen && !taskDragging && !pullRefreshing,
-                                                onExpandedChange = { taskSortPopupOpen = it },
-                                            )
-                                        }
-                                    },
-                                )
-                            }
+                            ModuleTopBar(
+                                title = pageTitle,
+                                scrollBehavior = pageScroll,
+                                isContentScrolled = pageListState.canScrollBackward,
+                                config = themeConfig,
+                                backdrop = pageBackdrop,
+                                navigationIcon = pageNavIcon,
+                                actions = pageActions,
+                            )
                         },
                     ) { pagePadding ->
                         val listPadding = rememberModulePagePadding(pagePadding, padding)
@@ -983,6 +1167,7 @@ class ModuleMainActivity : ComponentActivity() {
                                         contentPadding = listPadding,
                                         listState = tasksListState,
                                         scrollBehavior = pageScroll,
+                                        overscrollEffect = null,
                                         canStartDrag = {
                                             currentPage == TAB_TASKS && pagerState.settledPage == TAB_TASKS &&
                                                 !pagerState.isScrollInProgress && !isNavigating && !overlayOpen &&
@@ -993,40 +1178,24 @@ class ModuleMainActivity : ComponentActivity() {
                                     )
                                 }
                             } else if (page == TAB_RECORDS) {
-
                                 RecordsPage(
                                     contentPadding = listPadding,
                                     scrollBehavior = pageScroll,
+                                    overscrollEffect = null,
                                     listState = recordsState,
-                                )
-                            } else if (page == TAB_ABOUT) {
-
-                                val aboutVisible by remember(pagerState) {
-                                    computedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == TAB_ABOUT } }
-                                }
-                                val aboutPlaying by remember(pagerState, isNavigating, blurSupported, isMainRoute) {
-                                    computedStateOf {
-                                        isMainRoute && blurSupported && aboutEffectResumed.value &&
-                                            pagerState.currentPage == TAB_ABOUT && !isNavigating &&
-                                            !pagerState.isScrollInProgress && pagerState.settledPage == TAB_ABOUT
-                                    }
-                                }
-                                AboutPage(
-                                    playing = aboutPlaying,
-                                    bottomPadding = padding.calculateBottomPadding(),
-                                    listState = aboutState,
-                                    prepareEffect = aboutVisible,
-                                    motion = aboutMotion,
-                                    effectState = aboutEffectState,
-                                    onOpenAcknowledgements = { backStack.add(ModuleRoute.Acknowledgements) },
                                 )
                             } else {
                                 ConfigPage(
                                     contentPadding = listPadding,
                                     scrollBehavior = pageScroll,
+                                    overscrollEffect = null,
                                     listState = configListState,
                                     onOpenThemeSettings = { backStack.add(ModuleRoute.ThemeSettings) },
                                     onOpenPersonalization = { backStack.add(ModuleRoute.Personalization) },
+                                    onOpenNotificationSettings = {
+                                        notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
+                                        backStack.add(ModuleRoute.NotificationSettings)
+                                    },
                                     onOpenNotifications = {
                                         refresh()
                                         backStack.add(ModuleRoute.NotificationRecords)
@@ -1040,106 +1209,207 @@ class ModuleMainActivity : ComponentActivity() {
                         }
                     }
                 }
-                    }
-                    entry<ModuleRoute.ThemeSettings>(swipeDismiss = swipeBackDirection) {
-                        ThemeSettingsScreen(
-                            config = themeConfig,
-                            bottomPadding = padding,
-                            onChange = ::updateThemeConfig,
-                            predictiveBack = predictiveBack,
-                            swipeBack = swipeBack.value,
-                            onPredictiveBackChange = ::changePredictiveBack,
-                            onSwipeBackChange = ::toggleSwipeBack,
-                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+            }
+        }
+        val chatGpt = couiTransition == CouiTransitionStyle.ChatGpt
+        val couiInsets = if (coui) {
+            WindowInsets.navigationBars.union(WindowInsets.captionBar).only(WindowInsetsSides.Bottom)
+        } else WindowInsets(0)
+        val hostContent: @Composable (PaddingValues) -> Unit = { padding ->
+            NavDisplay(
+                backStack = backStack,
+                modifier = Modifier.fillMaxSize()
+                    .then(couiBodyModifier)
+                    .then(if (recordBackdrop) Modifier.layerBackdrop(routeBackdrop) else Modifier)
+                    .background(surface),
+                onBack = {
+                    cancelLauncherIconReturn()
+                    if (backStack.size > 1) backStack.removeLastOrNull()
+                },
+                transition = transition,
+                effects = NavDisplayEffects(
+                    enableCornerClip = themeConfig.effectiveCornerClip,
+                    cornerClipRadius = if (aosp && navCornerRadius <= 0.dp) {
+                        if (coui) 24.dp else 32.dp
+                    } else navCornerRadius,
+                    cornerClipMode = if (aosp) NavCornerClipMode.All else NavCornerClipMode.Leading,
+                    dimAmount = when {
+                        !themeConfig.effectiveDimBehind -> 0f
+                        chatGpt -> 0.16f
+                        aosp -> if (themeConfig.isDark(isNightMode())) 0.8f else 0.2f
+                        else -> 0.5f
+                    },
+                    blockInputDuringTransition = themeConfig.effectiveBlockInputDuringTransition,
+                    backdropColor = surface,
+                ),
+            ) {
+                entry<ModuleRoute.Main> {
+                    if (chatGpt) {
+                        // Keep the glass bar and its padding on the moving page throughout a back gesture.
+                        CouiScaffold(
+                            containerColor = surface,
+                            windowInsets = couiInsets,
+                            bottomBar = couiBottomBar,
+                            content = mainContent,
                         )
-                    }
-                    entry<ModuleRoute.Personalization>(swipeDismiss = swipeBackDirection) {
-                        PersonalizationScreen(
-                            config = themeConfig,
-                            bottomPadding = padding,
-                            selectedIcon = launcherIconStyle.value,
-                            iconChangeRequest = launcherIconHomeRequest,
-                            onIconAnimationFinished = ::onLauncherIconAnimationFinished,
-                            hideRecentTask = hideRecentTask.value,
-                            hideLauncherIcon = hideLauncherIcon.value,
-                            onSelectIcon = ::selectLauncherIcon,
-                            onToggleHideRecentTask = ::toggleHideRecentTask,
-                            onToggleHideLauncherIcon = ::toggleHideLauncherIcon,
-                            onBack = {
-                                cancelLauncherIconReturn()
-                                if (backStack.size > 1) backStack.removeLastOrNull()
-                            },
-                        )
-                    }
-                    entry<ModuleRoute.Acknowledgements>(swipeDismiss = swipeBackDirection) {
-                        AcknowledgementsScreen(
-                            config = themeConfig,
-                            bottomPadding = padding,
-                            onOpenLicense = { credit -> backStack.add(ModuleRoute.LicenseDocument(credit)) },
-                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
-                        )
-                    }
-                    entry<ModuleRoute.LicenseDocument>(swipeDismiss = swipeBackDirection) { route ->
-                        LicenseDocumentScreen(
-                            credit = route.credit,
-                            config = themeConfig,
-                            bottomPadding = padding,
-                            onOpenUrl = ::openUrl,
-                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
-                        )
-                    }
-                    entry<ModuleRoute.NotificationRecords>(swipeDismiss = swipeBackDirection) {
-                        NotificationRecordsScreen(
-                            records = notificationRecords.value,
-                            config = themeConfig,
-                            bottomPadding = padding,
-                            formatTime = ::formatDateTime,
-                            onClear = ::clearNotificationRecords,
-                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
-                        )
-                    }
-                    entry<ModuleRoute.ModuleLogs>(swipeDismiss = swipeBackDirection) {
-                        ModuleLogsScreen(
-                            logs = moduleLogs.value,
-                            logFilePath = moduleLogPath.value,
-                            config = themeConfig,
-                            bottomPadding = padding,
-                            formatTime = ::formatDateTime,
-                            onExport = ::launchLogExport,
-                            onCopy = ::copyModuleLogs,
-                            onClear = ::clearModuleLogs,
-                            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
-                        )
+                    } else {
+                        mainContent(padding)
                     }
                 }
-                Dialogs()
-                if (swipeBack.value && (textDialog.value != null || editorDialog.value != null)) {
-                    Box(Modifier.fillMaxSize().swipeBack { dismissTopOverlay() })
+                entry<ModuleRoute.ThemeSettings>(swipeDismiss = swipeBackDirection) {
+                    ThemeSettingsScreen(
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        onChange = ::updateThemeConfig,
+                        predictiveBack = predictiveBack,
+                        swipeBack = swipeBack.value,
+                        onPredictiveBackChange = ::changePredictiveBack,
+                        onSwipeBackChange = ::toggleSwipeBack,
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    )
                 }
+                entry<ModuleRoute.Personalization>(swipeDismiss = swipeBackDirection) {
+                    PersonalizationScreen(
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        selectedIcon = launcherIconStyle.value,
+                        iconChangeRequest = launcherIconHomeRequest,
+                        onIconAnimationFinished = ::onLauncherIconAnimationFinished,
+                        hideRecentTask = hideRecentTask.value,
+                        hideLauncherIcon = hideLauncherIcon.value,
+                        onSelectIcon = ::selectLauncherIcon,
+                        onToggleHideRecentTask = ::toggleHideRecentTask,
+                        onToggleHideLauncherIcon = ::toggleHideLauncherIcon,
+                        onBack = {
+                            cancelLauncherIconReturn()
+                            if (backStack.size > 1) backStack.removeLastOrNull()
+                        },
+                    )
+                }
+                entry<ModuleRoute.Acknowledgements>(swipeDismiss = swipeBackDirection) {
+                    AcknowledgementsScreen(
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        onOpenLicense = { credit -> backStack.add(ModuleRoute.LicenseDocument(credit)) },
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    )
+                }
+                entry<ModuleRoute.LicenseDocument>(swipeDismiss = swipeBackDirection) { route ->
+                    LicenseDocumentScreen(
+                        credit = route.credit,
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        onOpenUrl = ::openUrl,
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    )
+                }
+                entry<ModuleRoute.NotificationSettings>(swipeDismiss = swipeBackDirection) {
+                    NotificationSettingsScreen(
+                        themeConfig = themeConfig,
+                        bottomPadding = padding,
+                        styleConfig = notificationStyleConfig,
+                        capabilities = notificationCapabilities,
+                        launcherIconStyle = launcherIconStyle.value,
+                        onUpdateStyleConfig = ::updateNotificationStyleConfig,
+                        onUnsupportedStyleClick = ::notifyUnsupportedNotificationStyle,
+                        onOpenSystemNotificationSettings = { requestNotificationPermission() },
+                        onOpenPromotedSettings = ::openPromotedNotificationSettings,
+                        onSendProgressPreview = ::sendProgressPreviewNotification,
+                        onSendResultPreview = ::sendResultPreviewNotification,
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    )
+                }
+                entry<ModuleRoute.NotificationRecords>(swipeDismiss = swipeBackDirection) {
+                    NotificationRecordsScreen(
+                        records = notificationRecords.value,
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        formatTime = ::formatDateTime,
+                        onDeleteSelected = ::deleteNotificationRecords,
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    )
+                }
+                entry<ModuleRoute.ModuleLogs>(swipeDismiss = swipeBackDirection) {
+                    ModuleLogsScreen(
+                        logs = moduleLogs.value,
+                        logFilePath = moduleLogPath.value,
+                        config = themeConfig,
+                        bottomPadding = padding,
+                        formatTime = ::formatDateTime,
+                        onExport = ::launchLogExport,
+                        onCopy = ::copyModuleLogs,
+                        onDeleteSelected = ::deleteModuleLogs,
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                    )
+                }
+            }
+            Dialogs()
+            if (swipeBack.value && (textDialog.value != null || editorDialog.value != null)) {
+                Box(Modifier.fillMaxSize().swipeBack { dismissTopOverlay() })
+            }
+        }
+        CompositionLocalProvider(LocalModuleSceneBackdrop provides if (recordBackdrop) scene else null) {
+            if (chatGpt) {
+                hostContent(couiInsets.asPaddingValues())
+            } else if (coui) {
+                CouiScaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = surface,
+                    windowInsets = couiInsets,
+                    bottomBar = { if (isMainRoute) couiBottomBar() },
+                    content = hostContent,
+                )
+            } else {
+                Scaffold(
+                    // The pager pages own their top bars and insets; only the bottom bar is global.
+                    contentWindowInsets = WindowInsets.navigationBars.union(WindowInsets.captionBar)
+                        .only(WindowInsetsSides.Bottom),
+                    bottomBar = {
+                        if (isMainRoute) {
+                            Box(Modifier.then(if (recordBackdrop) Modifier.layerBackdrop(bottomBackdrop) else Modifier)) {
+                                ModuleBottomBar(
+                                    titles = tabTitles,
+                                    icons = TAB_ICONS,
+                                    selectedIndex = currentPage,
+                                    onSelect = animateToTab,
+                                    config = themeConfig,
+                                    backdrop = backdrop,
+                                )
+                            }
+                        }
+                    },
+                    content = hostContent,
+                )
             }
         }
     }
 
     @Composable
-    private fun RecordsPage(contentPadding: PaddingValues, scrollBehavior: ScrollBehavior, listState: LazyListState) {
+    private fun RecordsPage(
+        contentPadding: PaddingValues,
+        scrollBehavior: ScrollBehavior?,
+        overscrollEffect: OverscrollEffect? = null,
+        listState: LazyListState,
+    ) {
         val list = visibleRecords()
-        LaunchedEffect(recordsAccount) {
+        LaunchedEffect(recordsAccount, scrollBehavior) {
             listState.scrollToItem(0)
-            scrollBehavior.state.heightOffset = 0f
-            scrollBehavior.state.contentOffset = 0f
+            scrollBehavior?.state?.heightOffset = 0f
+            scrollBehavior?.state?.contentOffset = 0f
         }
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .modulePageScroll(scrollBehavior),
-            overscrollEffect = null,
+                .then(if (scrollBehavior != null) Modifier.modulePageScroll(scrollBehavior) else Modifier),
+            overscrollEffect = overscrollEffect,
             contentPadding = contentPadding,
         ) {
             item(key = "account-scope", contentType = "summary") {
                 Text(recordsAccount?.let(::accountLabel) ?: uiText(R.string.accounts_all),
-                    modifier = Modifier.padding(horizontal = 28.dp), style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    modifier = Modifier.padding(horizontal = moduleGroupTextHorizontalPadding()),
+                    style = moduleFieldHintTextStyle(),
+                    color = moduleSecondaryTextColor())
             }
             if (list.isEmpty()) {
                 item(key = "empty", contentType = "empty") {
@@ -1153,9 +1423,9 @@ class ModuleMainActivity : ComponentActivity() {
             item(key = "summary", contentType = "summary") {
                 Text(
                     uiText(R.string.record_summary, list.size, list.count { it.record.result != "success" }),
-                    modifier = Modifier.padding(horizontal = 28.dp),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = moduleGroupTextHorizontalPadding()),
+                    style = moduleFootnoteTextStyle(),
+                    color = moduleSecondaryTextColor(),
                 )
                 Spacer(Modifier.height(2.dp))
             }
@@ -1189,13 +1459,16 @@ class ModuleMainActivity : ComponentActivity() {
         val failed = record.result != "success"
         val selected = row.key in selectedRecordKeys
         val deleting = row.key in deletingRecordKeys
+        val coui = isModuleCouiStyle()
         val colors = MiuixTheme.colorScheme
+        val dangerColor = moduleDangerColor()
+        val targetBackground = when {
+            deleting -> if (coui) dangerColor.copy(alpha = 0.14f) else colors.errorContainer
+            selected -> if (coui) CouiTheme.colorScheme.accent.copy(alpha = if (CouiTheme.isDark) 0.22f else 0.14f) else colors.tertiaryContainer
+            else -> moduleCardColor()
+        }
         val background by animateColorAsState(
-            targetValue = when {
-                deleting -> colors.errorContainer
-                selected -> colors.tertiaryContainer
-                else -> colors.surfaceContainer
-            },
+            targetValue = targetBackground,
             animationSpec = tween(140),
             label = "recordSelectionSurface",
         )
@@ -1211,9 +1484,9 @@ class ModuleMainActivity : ComponentActivity() {
             title = if (failed) uiText(R.string.record_failed_title, taskTitle(record.taskType), resultLabel(record.result))
             else taskTitle(record.taskType),
             titleColor = when {
-                deleting -> colors.onErrorContainer
-                failed -> DangerRed
-                else -> colors.onSurface
+                deleting -> if (coui) dangerColor else colors.onErrorContainer
+                failed -> if (coui) dangerColor else DangerRed
+                else -> moduleOnSurfaceColor()
             },
             containerColor = background,
             enabled = !recordsDeleting,
@@ -1228,20 +1501,27 @@ class ModuleMainActivity : ComponentActivity() {
             },
             trailing = {
                 if (recordsSelecting) {
-                    Checkbox(
-                        state = if (selected) ToggleableState.On else ToggleableState.Off,
-                        onClick = { toggleRecordSelection(row.key) },
+                    ModuleCheckbox(
+                        checked = selected,
+                        onCheckedChange = { toggleRecordSelection(row.key) },
                         enabled = !recordsDeleting,
                         modifier = Modifier.semantics {
                             contentDescription = "${accountLabel(row.accountId)} ${taskTitle(record.taskType)} ${formatDateTime(record.at)}"
                         },
+                    )
+                } else if (coui) {
+                    CouiText(
+                        text = formatClock(record.at),
+                        kind = CouiTextKind.ItemSummary,
+                        color = moduleSecondaryTextColor(),
+                        maxLines = 1,
                     )
                 } else {
                     Text(
                         formatClock(record.at),
                         fontSize = 12.sp,
                         fontWeight = FontWeight(550),
-                        color = colors.onSurfaceVariantSummary,
+                        color = moduleSecondaryTextColor(),
                     )
                 }
             },
@@ -1259,14 +1539,15 @@ class ModuleMainActivity : ComponentActivity() {
     @Composable
     private fun TasksPage(
         contentPadding: PaddingValues, listState: LazyListState,
-        scrollBehavior: ScrollBehavior,
+        scrollBehavior: ScrollBehavior?,
+        overscrollEffect: OverscrollEffect? = null,
         canStartDrag: () -> Boolean,
     ) {
         val sourceRows = taskRows.value.filter { tasksAccount == null || it.accountId == tasksAccount }
-        LaunchedEffect(tasksAccount) {
+        LaunchedEffect(tasksAccount, scrollBehavior) {
             listState.scrollToItem(0)
-            scrollBehavior.state.heightOffset = 0f
-            scrollBehavior.state.contentOffset = 0f
+            scrollBehavior?.state?.heightOffset = 0f
+            scrollBehavior?.state?.contentOffset = 0f
         }
         val scopedOverview = if (tasksAccount == null) overviewText.value else {
             val now = System.currentTimeMillis()
@@ -1283,16 +1564,28 @@ class ModuleMainActivity : ComponentActivity() {
         }
         val orderedKeys = remember(rows) { rows.map { moduleTaskOrderKey(it.accountId, it.task.taskType) } }
         val haptic = LocalHapticFeedback.current
+        var lastSwapTick by remember { mutableLongStateOf(0L) }
         val reorderState = rememberModuleTaskReorderState(
             listState = listState,
             orderedKeys = orderedKeys,
-            onMove = { from, target -> taskOrder = taskOrder.move(from, target) },
+            onMove = { from, target ->
+                taskOrder = taskOrder.move(from, target)
+                // Fast drags and edge scrolling can swap on consecutive frames; spaced ticks stay
+                // distinct instead of blurring into a buzz.
+                val now = SystemClock.uptimeMillis()
+                if (now - lastSwapTick >= 45L) {
+                    lastSwapTick = now
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            },
             onDragStateChange = { active ->
                 taskDragging = active
                 if (active) {
                     taskSortPopupOpen = false
                     taskOrder = taskOrder.startManual(orderedKeys)
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                } else {
+                    haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
                 }
             },
             onDragFinished = ::persistTaskOrder,
@@ -1304,8 +1597,11 @@ class ModuleMainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxSize()
                 .taskReorderContainer(reorderState)
                 // PullToRefresh already forwards this page's top-bar scroll connection.
-                .modulePageScroll(scrollBehavior, connectNestedScroll = false),
-            overscrollEffect = null,
+                .then(
+                    if (scrollBehavior != null) Modifier.modulePageScroll(scrollBehavior, connectNestedScroll = false)
+                    else Modifier,
+                ),
+            overscrollEffect = overscrollEffect,
             contentPadding = contentPadding,
         ) {
             item(key = "overview", contentType = "overview") {
@@ -1318,7 +1614,7 @@ class ModuleMainActivity : ComponentActivity() {
                     actions = if (showOverviewAction) {
                         {
                             CapsuleButton(
-                                moduleActionIcon(ModuleActionIcon.Accounts),
+                                ModuleActionIcon.Accounts,
                                 uiText(R.string.accounts_import),
                             ) {
                                 accountsUi.show(AccountDialog.Import)
@@ -1361,16 +1657,16 @@ class ModuleMainActivity : ComponentActivity() {
                                 }
                             },
                     ) {
-                        TaskCard(row, Modifier.moduleTaskShadow { reorderState.isLifted(orderKey) })
+                        TaskCard(row, Modifier.moduleTaskShadow { reorderState.lift(orderKey) })
                     }
                 }
             }
             item(key = "sync-note", contentType = "note") {
                 Text(
                     uiText(R.string.tasks_sync_note),
-                    modifier = Modifier.padding(horizontal = 28.dp),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = moduleGroupTextHorizontalPadding()),
+                    style = moduleFootnoteTextStyle(),
+                    color = moduleSecondaryTextColor(),
                 )
             }
         }
@@ -1379,23 +1675,28 @@ class ModuleMainActivity : ComponentActivity() {
     @Composable
     private fun ConfigPage(
         contentPadding: PaddingValues,
-        scrollBehavior: ScrollBehavior,
+        scrollBehavior: ScrollBehavior?,
+        overscrollEffect: OverscrollEffect? = null,
         listState: LazyListState,
         onOpenThemeSettings: () -> Unit,
         onOpenPersonalization: () -> Unit,
+        onOpenNotificationSettings: () -> Unit,
         onOpenNotifications: () -> Unit,
         onOpenLogs: () -> Unit,
     ) {
+        val couiSupported = remember { isCouiUiSupported() }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().modulePageScroll(scrollBehavior),
-            overscrollEffect = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (scrollBehavior != null) Modifier.modulePageScroll(scrollBehavior) else Modifier),
+            overscrollEffect = overscrollEffect,
             contentPadding = contentPadding,
         ) {
             item(key = "interface.title", contentType = "group-title") {
                 GroupTitle(stringResource(R.string.section_interface))
             }
-            modulePreferenceGroup("interface", listOf("language", "theme", "personalization"), { it },
+            modulePreferenceGroup("interface", listOf("language", "ui-style", "theme", "personalization"), { it },
                 destination = { row -> when (row) {
                     "theme" -> ModuleRoute.ThemeSettings
                     "personalization" -> ModuleRoute.Personalization
@@ -1414,12 +1715,32 @@ class ModuleMainActivity : ComponentActivity() {
                         selectedIndex = appLanguage.intValue.coerceIn(0, 2),
                         onSelectedIndexChange = ::setAppLanguage,
                     )
-                    "theme" -> ArrowPreference(
+                    "ui-style" -> ModuleDropdownPreference(
+                        title = stringResource(R.string.pref_ui_style_title),
+                        summary = if (couiSupported) stringResource(R.string.pref_ui_style_summary)
+                            else stringResource(R.string.pref_ui_style_coui_unsupported),
+                        items = listOf(
+                            stringResource(R.string.ui_style_miuix),
+                            stringResource(R.string.ui_style_coui),
+                        ),
+                        selectedIndex = if (themeConfig.useCouiStyle) 1 else 0,
+                        enabled = couiSupported,
+                        onSelectedIndexChange = { index ->
+                            if (couiSupported) {
+                                updateThemeConfig(
+                                    themeConfig.copy(
+                                        uiStyle = if (index == 1) ModuleUiStyle.Coui else ModuleUiStyle.Miuix,
+                                    ),
+                                )
+                            }
+                        },
+                    )
+                    "theme" -> ModuleArrowPreference(
                         title = stringResource(R.string.pref_theme_title),
                         summary = stringResource(R.string.pref_theme_summary),
                         onClick = onOpenThemeSettings,
                     )
-                    "personalization" -> ArrowPreference(
+                    "personalization" -> ModuleArrowPreference(
                         title = stringResource(R.string.pref_personalization_entry_title),
                         summary = stringResource(R.string.pref_personalization_entry_summary),
                         onClick = onOpenPersonalization,
@@ -1446,26 +1767,27 @@ class ModuleMainActivity : ComponentActivity() {
             }
             modulePreferenceGroup(
                 "diagnostics",
-                listOf("permission", "notifications", "logs"),
+                listOf("notification-settings", "notifications", "logs"),
                 { it },
                 destination = { row -> when (row) {
+                    "notification-settings" -> ModuleRoute.NotificationSettings
                     "notifications" -> ModuleRoute.NotificationRecords
                     "logs" -> ModuleRoute.ModuleLogs
                     else -> null
                 } },
             ) { row ->
                 when (row) {
-                    "permission" -> ArrowPreference(
-                        title = uiText(R.string.permission_notification_settings),
-                        summary = uiText(R.string.root_notification_hint),
-                        onClick = { requestNotificationPermission() },
+                    "notification-settings" -> NotificationSettingsEntryRow(
+                        styleConfig = notificationStyleConfig,
+                        capabilities = notificationCapabilities,
+                        onClick = onOpenNotificationSettings,
                     )
-                    "notifications" -> ArrowPreference(
+                    "notifications" -> ModuleArrowPreference(
                         title = uiText(R.string.notification_records_title),
                         summary = notificationSummary.value,
                         onClick = onOpenNotifications,
                     )
-                    "logs" -> ArrowPreference(
+                    "logs" -> ModuleArrowPreference(
                         title = uiText(R.string.module_logs_title),
                         summary = logSummary.value,
                         onClick = onOpenLogs,
@@ -1481,11 +1803,11 @@ class ModuleMainActivity : ComponentActivity() {
             title = taskTitle(row.task.taskType),
             bodyModifier = modifier,
             showActionDivider = true,
-            titleColor = if (row.task.enabled) MiuixTheme.colorScheme.onSurface
-            else MiuixTheme.colorScheme.onSurfaceVariantActions,
+            titleColor = if (row.task.enabled) moduleOnSurfaceColor()
+            else moduleSecondaryTextColor(),
             description = accountLabel(row.accountId) + "\n" + row.subtitle,
             trailing = {
-                Switch(
+                ModuleSwitch(
                     checked = row.task.enabled,
                     modifier = Modifier.semantics {
                         contentDescription = uiText(R.string.task_toggle_description, accountLabel(row.accountId), taskTitle(row.task.taskType))
@@ -1495,9 +1817,9 @@ class ModuleMainActivity : ComponentActivity() {
                 )
             },
         ) {
-            CapsuleButton(moduleActionIcon(ModuleActionIcon.Play), uiText(R.string.action_run)) { runSingleTask(row.accountId, row.task) }
+            CapsuleButton(ModuleActionIcon.Play, uiText(R.string.action_run)) { runSingleTask(row.accountId, row.task) }
             Spacer(Modifier.weight(1f))
-            CapsuleButton(moduleActionIcon(ModuleActionIcon.Settings), uiText(R.string.action_configure)) { openTaskEditor(row.accountId, row.task, row.spec) }
+            CapsuleButton(ModuleActionIcon.Settings, uiText(R.string.action_configure)) { openTaskEditor(row.accountId, row.task, row.spec) }
         }
     }
 
@@ -1509,15 +1831,15 @@ class ModuleMainActivity : ComponentActivity() {
             runCatching {
                 val imported = LocalTaskCredentials.parse(read())
                 LocalTaskStore { applicationContext }.importCredentials(imported)
-                imported.size
+                imported.map { it.account.id }
             }
         }, then = { result ->
             accountsUi.busy = false
-            result.onSuccess { count ->
-                nicknameRefreshAttempts.clear()
+            result.onSuccess { importedIds ->
+                importedIds.forEach { nicknameRefreshAttempts.remove(it) }
                 accountsUi.credential = TextFieldState()
                 accountsUi.show(AccountDialog.Manage)
-                toast(uiText(R.string.accounts_imported, count))
+                toast(uiText(R.string.accounts_imported, importedIds.size))
                 refresh()
             }.onFailure { accountsUi.error = it.message ?: uiText(R.string.accounts_import_failed) }
         })
@@ -1528,8 +1850,11 @@ class ModuleMainActivity : ComponentActivity() {
         accountsUi.busy = true
         runBg(work = { runCatching { LocalTaskStore { applicationContext }.setAccountRemark(account.id, remark) } }, then = { result ->
             accountsUi.busy = false
-            result.onSuccess { accountsUi.show(AccountDialog.Manage); refresh() }
-                .onFailure { accountsUi.error = it.message.orEmpty() }
+            result.onSuccess {
+                if (remark.isBlank()) nicknameRefreshAttempts.remove(account.id)
+                accountsUi.show(AccountDialog.Manage)
+                refresh()
+            }.onFailure { accountsUi.error = it.message.orEmpty() }
         })
     }
 
@@ -1944,18 +2269,25 @@ class ModuleMainActivity : ComponentActivity() {
         val editor = TaskEditor(accountId, task, spec)
         fun put(label: String, value: String) {
             editor.values[label] = value
-            if (label in setOf(FIELD_DURATION, FIELD_BOOKS, FIELD_DRAW_LIMIT)) {
+            if (label in setOf(FIELD_DURATION, FIELD_READ_MIN, FIELD_READ_MAX, FIELD_BOOKS, FIELD_DRAW_LIMIT)) {
                 editor.textFields[label] = TextFieldState(initialText = value)
             }
         }
         if (spec?.merchant != true) put(FIELD_TIME, task.timeOfDay)
         if (spec?.autoRead == true) {
             put(FIELD_DURATION, task.durationMinutes.toString())
+            put(FIELD_READ_RANDOM, task.randomReadDuration.toString())
+            put(FIELD_READ_MIN, task.minReadDurationMinutes.toString())
+            put(FIELD_READ_MAX, task.maxReadDurationMinutes.toString())
             put(FIELD_BOOKS, task.books.joinToString("\n") { "${it.bookId}|${it.name}" })
         }
         if (spec?.rewardTriggered == true) {
             put(FIELD_DRAW_LIMIT, task.dailyDrawLimit.toString())
             put(FIELD_DRAW_CUSTOM_TIME, task.drawAtCustomTime.toString())
+        }
+        if (spec?.taskType == "courtyard_care") {
+            put(FIELD_COURTYARD_WATERING, task.courtyardWateringEnabled.toString())
+            put(FIELD_COURTYARD_FEEDING, task.courtyardFeedingEnabled.toString())
         }
         if (spec?.taskType == "pawn") {
             put(FIELD_PAWN, task.forbiddenPawnPropIds.sorted().joinToString(","))
@@ -1986,6 +2318,7 @@ class ModuleMainActivity : ComponentActivity() {
                 } else {
                     editor.merchantCities = fetched.cities
                     editor.merchantTransports = fetched.transports
+                    editor.merchantOptionsLoaded = true
                     editor.merchantNoTransportCapacity = fetched.noTransportCapacity
                 }
             })
@@ -2004,6 +2337,17 @@ class ModuleMainActivity : ComponentActivity() {
         if (restored?.getBoolean("pawnOpen") == true && task.taskType == "pawn") {
             editor.pawnDraft.addAll(restored.getStringArrayList("pawnSelection").orEmpty())
             editor.multiOpenLabel = FIELD_PAWN
+        }
+        // Recover in-progress input saved by the previous two-dialog editor.
+        if (spec?.autoRead == true && restored != null) {
+            when (restored.getString("multiOpen")) {
+                FIELD_DURATION -> {
+                    restored.getString("durationFixedDraft")?.let { put(FIELD_DURATION, it) }
+                    restored.getString("durationMinDraft")?.let { put(FIELD_READ_MIN, it) }
+                    restored.getString("durationMaxDraft")?.let { put(FIELD_READ_MAX, it) }
+                }
+                FIELD_BOOKS -> restored.getString("booksDraft")?.let { put(FIELD_BOOKS, it) }
+            }
         }
         editorDialog.value = editor
     }
@@ -2062,7 +2406,7 @@ class ModuleMainActivity : ComponentActivity() {
         if (editor.saving || editor.multiOpenLabel != null || editorDialog.value !== editor) return
         val values = editor.values.mapValues { (key, value) -> editor.textFields[key]?.text?.toString() ?: value }
         val fields = values.mapValues { (_, value) -> { value } }
-        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields)
+        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields, editor.merchantTransports.takeIf { editor.merchantOptionsLoaded })
         if (draft == null) {
             toast(uiText(R.string.error_invalid_fields))
             return
@@ -2097,19 +2441,23 @@ class ModuleMainActivity : ComponentActivity() {
         )
     }
 
-    private fun clearNotificationRecords() {
-        NotificationRecordStore { applicationContext }.clear()
-        toast(uiText(R.string.toast_notifications_cleared))
+    private fun deleteNotificationRecords(targets: List<NotificationRecord>) {
+        val removed = NotificationRecordStore { applicationContext }.delete(targets)
+        if (removed > 0) toast(uiQuantity(R.plurals.notification_deleted, removed))
         refresh()
     }
 
-    private fun clearModuleLogs() {
-        ModuleLogBuffer.clear()
-        toast(uiText(R.string.toast_logs_cleared))
+    private fun deleteModuleLogs(targets: List<ModuleLogEntry>) {
+        val removed = ModuleLogBuffer.delete(targets)
+        if (removed > 0) toast(uiQuantity(R.plurals.logs_deleted, removed))
         refresh()
     }
 
-    private fun buildModuleLogText(): String {
+    private fun buildModuleLogText(selected: List<ModuleLogEntry>? = null): String {
+        if (selected != null) {
+            return selected.asReversed()
+                .joinToString("\n") { "${formatDateTime(it.at)} ${it.level}/${it.tag}: ${it.message}" }
+        }
         val fileText = ModuleLogBuffer.filePath()?.let { path ->
             runCatching { java.io.File(path).readText() }.getOrNull()?.takeIf { it.isNotBlank() }
         }
@@ -2119,43 +2467,140 @@ class ModuleMainActivity : ComponentActivity() {
             .joinToString("\n") { "${formatDateTime(it.at)} ${it.level}/${it.tag}: ${it.message}" }
     }
 
-    private fun copyModuleLogs() {
-        val content = buildModuleLogText()
+    private fun copyModuleLogs(selected: List<ModuleLogEntry>? = null) {
+        val content = buildModuleLogText(selected)
         if (content.isBlank()) {
             toast(uiText(R.string.logs_empty))
             return
         }
         val manager = getSystemService(ClipboardManager::class.java)
         manager?.setPrimaryClip(ClipData.newPlainText(uiText(R.string.module_logs_title), content))
-        toast(uiText(R.string.toast_logs_copied))
+        toast(
+            if (selected != null) uiQuantity(R.plurals.logs_copied_selected, selected.size)
+            else uiText(R.string.toast_logs_copied),
+        )
     }
 
-    private fun launchLogExport() {
-        if (ModuleLogBuffer.snapshot().isEmpty() && ModuleLogBuffer.filePath() == null) {
+    private fun launchLogExport(selected: List<ModuleLogEntry>? = null) {
+        if (selected != null) {
+            if (selected.isEmpty()) {
+                toast(uiText(R.string.logs_empty))
+                return
+            }
+        } else if (ModuleLogBuffer.snapshot().isEmpty() && ModuleLogBuffer.filePath() == null) {
             toast(uiText(R.string.logs_empty))
             return
         }
+        if (!logExport.begin(selected)) return
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         runCatching {
             exportLogsLauncher.launch("reamicro_module_log_$stamp.txt")
         }.onFailure {
+            logExport.consume()
             toast(uiText(R.string.toast_logs_export_failed))
         }
     }
 
-    private fun writeExportedLogs(uri: Uri) {
+    private fun writeExportedLogs(uri: Uri, selected: List<ModuleLogEntry>?) {
         runBg(
             work = {
-                val content = buildModuleLogText()
+                val content = buildModuleLogText(selected)
                 check(content.isNotBlank()) { uiText(R.string.logs_empty) }
                 contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                     writer.write(content)
                 } ?: error(uiText(R.string.toast_logs_export_failed))
             },
             then = {
-                toast(uiText(R.string.toast_logs_exported))
+                toast(
+                    if (selected != null) uiQuantity(R.plurals.logs_exported_selected, selected.size)
+                    else uiText(R.string.toast_logs_exported),
+                )
             },
         )
+    }
+
+    @Composable
+    private fun CouiAboutPage(
+        contentPadding: PaddingValues,
+        listState: LazyListState,
+        overscrollEffect: OverscrollEffect?,
+        onOpenAcknowledgements: () -> Unit,
+    ) {
+        val icon = launcherIconStyle.value
+        val colors = CouiTheme.colorScheme
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
+            ),
+            contentPadding = contentPadding,
+            overscrollEffect = overscrollEffect,
+        ) {
+            item(key = "about.header") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 32.dp, end = 12.dp, bottom = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier.size(80.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colorResource(icon.background)),
+                    ) {
+                        Image(
+                            painter = painterResource(icon.foreground),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize().scale(1.5f),
+                        )
+                    }
+                    BasicText(
+                        text = stringResource(R.string.module_name),
+                        modifier = Modifier.padding(top = 12.dp),
+                        style = CouiTheme.typography.body.copy(
+                            color = colors.onSurface, fontSize = 28.sp, fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                        ),
+                    )
+                    BasicText(
+                        text = versionLine(),
+                        style = CouiTheme.typography.body.copy(
+                            color = colors.onSurfaceVariant, fontSize = 13.sp, textAlign = TextAlign.Center,
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            modulePreferenceGroup(
+                groupKey = "about",
+                rows = listOf(
+                    R.string.about_source, R.string.about_releases, R.string.about_feedback,
+                    R.string.about_join_group, R.string.about_acknowledgements,
+                ),
+                rowKey = { it.toString() },
+                destination = { if (it == R.string.about_acknowledgements) ModuleRoute.Acknowledgements else null },
+            ) { label ->
+                ModuleBasicRow(
+                    title = stringResource(label),
+                    onClick = {
+                        when (label) {
+                            R.string.about_source -> openUrl(GITHUB_REPO_URL)
+                            R.string.about_releases -> openUrl("$GITHUB_REPO_URL/releases")
+                            R.string.about_feedback -> openUrl("$GITHUB_REPO_URL/issues")
+                            R.string.about_join_group -> openUrl(QQ_GROUP_URL)
+                            R.string.about_acknowledgements -> onOpenAcknowledgements()
+                        }
+                    },
+                )
+            }
+            item(key = "about.build") {
+                CouiText(
+                    text = uiText(R.string.about_build_time, buildTimeText()),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                    kind = CouiTextKind.GroupFooter,
+                    textAlign = TextAlign.Center,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
     }
 
     @Composable
@@ -2163,17 +2608,18 @@ class ModuleMainActivity : ComponentActivity() {
         playing: Boolean,
         bottomPadding: Dp,
         listState: LazyListState,
-        prepareEffect: Boolean,
         motion: com.reamicro.fix.ui.effect.AboutBrandMotion,
         effectState: com.reamicro.fix.ui.effect.BgEffectState,
         onOpenAcknowledgements: () -> Unit,
     ) {
         val iconStyle = launcherIconStyle.value
+        val coui = isModuleCouiStyle()
+        val cardHorizontalMargin = if (coui) CouiPageDefaults.horizontalMargin else 12.dp
+        val cardBottomSpacing = if (coui) CouiPageDefaults.groupSpacing else 12.dp
         com.reamicro.fix.ui.effect.AboutScrollLayout(
             playing = playing,
             bottomPadding = bottomPadding,
             listState = listState,
-            prepareEffect = prepareEffect,
             motion = motion,
             effectState = effectState,
             header = { motion ->
@@ -2186,59 +2632,60 @@ class ModuleMainActivity : ComponentActivity() {
                         background = iconStyle.background,
                         modifier = motion.logoModifier(),
                     )
-                    Text(
+                    com.reamicro.fix.ui.effect.AboutEffectBrandText(
                         text = uiText(R.string.module_name),
                         modifier = Modifier.padding(top = 12.dp, bottom = 5.dp)
-                            .then(motion.nameModifier())
-                            .then(com.reamicro.fix.ui.effect.aboutBrandTexture()),
+                            .then(motion.nameModifier()),
                         fontSize = 35.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        color = MiuixTheme.colorScheme.onBackground,
                     )
                     Text(
                         text = versionLine(),
                         modifier = Modifier.fillMaxWidth().then(motion.versionModifier()),
-                        fontSize = 14.sp,
+                        style = moduleBodyTextStyle(),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = moduleSecondaryTextColor(),
                     )
                 }
             },
             content = {
                 com.reamicro.fix.ui.effect.AboutEffectCard(
-                    modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    modifier = Modifier.padding(horizontal = cardHorizontalMargin).padding(bottom = cardBottomSpacing),
                     insideMargin = PaddingValues(0.dp),
                 ) {
-                    ArrowPreference(
+                    ModuleArrowPreference(
                         title = uiText(R.string.about_source),
                         summary = "GitHub · YGHFv/ReaMicro-Extend",
                         onClick = { openUrl(GITHUB_REPO_URL) },
                     )
-                    ArrowPreference(
+                    if (coui) CouiDivider()
+                    ModuleArrowPreference(
                         title = uiText(R.string.about_releases),
                         onClick = { openUrl("$GITHUB_REPO_URL/releases") },
                     )
-                    ArrowPreference(
+                    if (coui) CouiDivider()
+                    ModuleArrowPreference(
                         title = uiText(R.string.about_feedback),
                         onClick = { openUrl("$GITHUB_REPO_URL/issues") },
                     )
                 }
                 com.reamicro.fix.ui.effect.AboutEffectCard(
-                    modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                    modifier = Modifier.padding(horizontal = cardHorizontalMargin).padding(bottom = cardBottomSpacing),
                     insideMargin = PaddingValues(0.dp),
                 ) {
-                    ArrowPreference(
+                    ModuleArrowPreference(
                         title = uiText(R.string.about_join_group),
                         summary = uiText(R.string.about_join_group_summary),
                         onClick = { openUrl(QQ_GROUP_URL) },
                     )
-                    ArrowPreference(
+                    if (coui) CouiDivider()
+                    ModuleArrowPreference(
                         title = uiText(R.string.about_acknowledgements),
                         summary = uiText(R.string.about_acknowledgements_entry_summary),
                         modifier = Modifier.navTransitionSource(
                             ModuleRoute.Acknowledgements,
-                            containerColor = MiuixTheme.colorScheme.surfaceContainer,
+                            containerColor = moduleCardColor(),
                             corners = NavTransitionCorners(0.dp, 0.dp, 16.dp, 16.dp),
                             sourceKey = "about.acknowledgements",
                         ),
@@ -2251,9 +2698,9 @@ class ModuleMainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 24.dp)
                         .padding(top = 4.dp, bottom = 12.dp),
-                    fontSize = 12.sp,
+                    style = moduleFootnoteTextStyle(),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = moduleSecondaryTextColor(),
                 )
             },
         )
@@ -2309,7 +2756,11 @@ class ModuleMainActivity : ComponentActivity() {
             dangerous = true,
             dismissEnabled = !recordsDeleting,
         ) {
-            Text(uiQuantity(R.plurals.records_delete_confirm, selectedRecordKeys.size))
+            Text(
+                uiQuantity(R.plurals.records_delete_confirm, selectedRecordKeys.size),
+                style = if (isModuleCouiStyle()) moduleBodyTextStyle() else MiuixTheme.textStyles.main,
+                color = if (isModuleCouiStyle()) moduleSecondaryTextColor() else moduleOnSurfaceColor(),
+            )
         }
         RootModuleDialog(
             show = rootModuleDialog.value, busy = rootBusy.value, status = rootUi.value,
@@ -2342,12 +2793,14 @@ class ModuleMainActivity : ComponentActivity() {
                 },
             ) {
                 Column {
-                    BasicComponent(title = uiText(R.string.root_confirmation_title),
+                    ModuleBasicRow(
+                        title = uiText(R.string.root_confirmation_title),
                         summary = uiText(when (action) {
                             RootEnhancementAction.ENABLE -> R.string.root_confirm_enable
                             RootEnhancementAction.DISABLE -> R.string.root_confirm_disable
                             RootEnhancementAction.UNINSTALL -> R.string.root_confirm_uninstall
-                        }))
+                        }),
+                    )
                 }
             }
         }
@@ -2376,23 +2829,32 @@ class ModuleMainActivity : ComponentActivity() {
             ) {
                 EditorField(label = uiText(R.string.execution_su_path), hint = uiText(R.string.execution_su_path_hint),
                     state = path)
-                Text(uiText(R.string.execution_su_path_description),
-                    style = MiuixTheme.textStyles.body2, modifier = Modifier.padding(vertical = 12.dp))
+                Text(
+                    uiText(R.string.execution_su_path_description),
+                    style = moduleBodyTextStyle(),
+                    color = moduleSecondaryTextColor(),
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
             }
         }
         RetainedWindowContent(textDialog.value) { dialog, show, onDismissFinished ->
             val primary = dialog.actions.singleOrNull()
+            val coui = isModuleCouiStyle()
             AppWindowDialog(
                 show = show, title = dialog.title(), onClose = { textDialog.value = null },
                 onDismissFinished = onDismissFinished,
                 primaryLabel = primary?.let { uiText(it.first) }, onPrimary = primary?.second,
             ) {
-                Text(dialog.content(), style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceContainer)
+                Text(
+                    dialog.content(),
+                    style = moduleBodyTextStyle(),
+                    color = moduleOnSurfaceColor(),
+                )
                 if (dialog.actions.size > 1) {
                     ModuleDialogCard {
-                        dialog.actions.forEach { (label, action) ->
-                            ArrowPreference(title = uiText(label), onClick = action)
+                        dialog.actions.forEachIndexed { index, (label, action) ->
+                            if (coui && index > 0) CouiDivider()
+                            ModuleArrowPreference(title = uiText(label), onClick = action)
                         }
                     }
                 }
@@ -2405,76 +2867,95 @@ class ModuleMainActivity : ComponentActivity() {
 
     @Composable
     private fun TaskEditorDialog(editor: TaskEditor, show: Boolean, onDismissFinished: () -> Unit) {
+        val spec = editor.spec
+        val autoRead = remember(editor) { if (spec?.autoRead == true) editor.autoReadDrafts() else null }
+        val randomRead = editor.values[FIELD_READ_RANDOM] == "true"
+        val valid = autoRead == null || (autoRead.validDuration(randomRead) && autoRead.parsedBooks.isValid)
         val taskTextStyles = MiuixTheme.textStyles.copy(
             body2 = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 20.sp),
         )
+        val coui = isModuleCouiStyle()
         MiuixTheme(colors = MiuixTheme.colorScheme, textStyles = taskTextStyles) {
-            AppWindowDialog(
-                show = show, title = taskTitle(editor.task.taskType),
-                onDismissFinished = onDismissFinished,
-                onClose = { if (!editor.saving) editorDialog.value = null },
-                dismissEnabled = !editor.saving,
-                primaryLabel = uiText(R.string.action_save),
-                primaryEnabled = !editor.saving,
-                onPrimary = { saveTaskEdits(editor) },
-            ) {
-                Text(accountLabel(editor.accountId), style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(bottom = 12.dp))
-                val spec = editor.spec
+            val fields: @Composable () -> Unit = {
+                val hintModifier = if (coui) Modifier else Modifier.padding(bottom = 12.dp)
+                Text(accountLabel(editor.accountId), style = moduleBodyTextStyle(),
+                    color = moduleSecondaryTextColor(), modifier = hintModifier)
                 val customDrawTime = editor.values[FIELD_DRAW_CUSTOM_TIME] == "true"
+                if (spec?.taskType == "courtyard_care") {
+                    Text(
+                        text = uiText(R.string.task_courtyard_hint),
+                        style = moduleBodyTextStyle(),
+                        color = moduleSecondaryTextColor(),
+                        modifier = hintModifier,
+                    )
+                }
+                if (spec?.taskType == "yeshe_checkin") {
+                    Text(
+                        text = uiText(R.string.task_daily_lore_hint),
+                        style = moduleBodyTextStyle(),
+                        color = moduleSecondaryTextColor(),
+                        modifier = hintModifier,
+                    )
+                }
                 if (spec?.rewardTriggered == true) {
-                    SwitchPreference(
+                    ModuleSwitchPreference(
                         title = uiText(R.string.task_wish_custom_time),
                         summary = if (customDrawTime) uiText(R.string.task_wish_custom_time_hint)
                             else uiText(R.string.task_wish_trigger),
                         checked = customDrawTime,
                         enabled = !editor.saving,
                         onCheckedChange = { if (!editor.saving) editor.values[FIELD_DRAW_CUSTOM_TIME] = it.toString() },
-                        insideMargin = PaddingValues(vertical = 12.dp),
+                        insideMargin = taskEditorRowPadding(),
                     )
                 }
-                if (spec?.merchant != true && (spec?.rewardTriggered != true || customDrawTime)) {
+                if (autoRead != null) {
+                    AutoReadTaskEditor(
+                        randomRead = randomRead,
+                        fallbackFixedMinutes = editor.task.durationMinutes,
+                        timeOfDay = editor.values[FIELD_TIME].orEmpty(),
+                        drafts = autoRead,
+                        enabled = !editor.saving,
+                        inputTransformation = editor.textInput,
+                        onRandomChange = { if (!editor.saving) editor.values[FIELD_READ_RANDOM] = it.toString() },
+                        onTimeChange = { if (!editor.saving) editor.values[FIELD_TIME] = it },
+                    )
+                }
+                if (autoRead == null && spec?.merchant != true && (spec?.rewardTriggered != true || customDrawTime)) {
                     TaskTimePicker(
                         label = uiText(R.string.field_time),
                         value = editor.values[FIELD_TIME].orEmpty(),
                         enabled = !editor.saving,
                         onValueChange = { if (!editor.saving) editor.values[FIELD_TIME] = it },
-                        minMinutes = if (spec?.autoRead == true) {
-                            (editor.textFields[FIELD_DURATION]?.text?.toString()?.toIntOrNull() ?: editor.task.durationMinutes).coerceIn(1, 720)
-                        } else 0,
+                        minMinutes = when {
+                            spec?.taskType == CourtyardCare.TASK_TYPE -> CourtyardCare.MIN_MINUTES
+                            else -> 0
+                        },
                     )
                 }
-                if (spec?.autoRead == true) {
-                    val duration = (editor.textFields[FIELD_DURATION]?.text?.toString()?.toIntOrNull()
-                        ?: editor.task.durationMinutes).coerceIn(1, 720)
-                    Text(
-                        text = uiText(R.string.auto_read_time_lock_hint, duration, AutoReadTimeLock.formatTime(duration)),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(bottom = 12.dp),
-                    )
-                    EditorField(
-                        label = uiText(R.string.field_duration),
-                        hint = uiText(R.string.field_duration_hint),
-                        state = editor.textFields.getValue(FIELD_DURATION),
+                if (spec?.taskType == "courtyard_care") {
+                    ModuleSwitchPreference(
+                        title = uiText(R.string.task_courtyard_watering),
+                        summary = uiText(R.string.task_courtyard_watering_hint),
+                        checked = editor.values[FIELD_COURTYARD_WATERING] == "true",
                         enabled = !editor.saving,
-                        inputTransformation = editor.textInput,
+                        onCheckedChange = { if (!editor.saving) editor.values[FIELD_COURTYARD_WATERING] = it.toString() },
+                        insideMargin = taskEditorRowPadding(),
                     )
-                    EditorField(
-                        label = uiText(R.string.field_books),
-                        hint = uiText(R.string.field_books_hint),
-                        state = editor.textFields.getValue(FIELD_BOOKS),
+                    ModuleSwitchPreference(
+                        title = uiText(R.string.task_courtyard_feeding),
+                        summary = uiText(R.string.task_courtyard_feeding_hint),
+                        checked = editor.values[FIELD_COURTYARD_FEEDING] == "true",
                         enabled = !editor.saving,
-                        inputTransformation = editor.textInput,
-                        maxLines = 6,
+                        onCheckedChange = { if (!editor.saving) editor.values[FIELD_COURTYARD_FEEDING] = it.toString() },
+                        insideMargin = taskEditorRowPadding(),
                     )
                 }
                 if (spec?.rewardTriggered == true) {
                     Text(
                         text = uiText(R.string.task_wish_schedule_hint),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(bottom = 12.dp),
+                        style = moduleBodyTextStyle(),
+                        color = moduleSecondaryTextColor(),
+                        modifier = hintModifier,
                     )
                     EditorField(
                         label = uiText(R.string.field_draw_limit),
@@ -2497,7 +2978,25 @@ class ModuleMainActivity : ComponentActivity() {
                 if (spec?.merchant == true) {
                     PrincipalSlider(editor)
                 }
-                RetainedWindowContent(editor.multiOpenLabel.takeIf { show }) { label, pickerShown, pickerDismissed ->
+            }
+            AppWindowDialog(
+                show = show, title = taskTitle(editor.task.taskType),
+                onDismissFinished = onDismissFinished,
+                onClose = { if (!editor.saving) editorDialog.value = null },
+                dismissEnabled = !editor.saving,
+                primaryLabel = uiText(R.string.action_save),
+                primaryEnabled = !editor.saving && valid,
+                onPrimary = { saveTaskEdits(editor) },
+            ) {
+                if (coui) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(CouiTaskFieldSpacing),
+                    ) { fields() }
+                } else {
+                    fields()
+                }
+                RetainedWindowContent(editor.multiOpenLabel.takeIf { show && it == FIELD_PAWN }) { label, pickerShown, pickerDismissed ->
                     key(label) { MultiSelectOverlay(editor, label, pickerShown, pickerDismissed) }
                 }
             }
@@ -2513,40 +3012,47 @@ class ModuleMainActivity : ComponentActivity() {
         enabled: Boolean = true,
         inputTransformation: InputTransformation? = null,
     ) {
-        Text(label, style = MiuixTheme.textStyles.main)
-        Spacer(Modifier.height(6.dp))
+        val coui = isModuleCouiStyle()
+        if (!coui) {
+            Text(label, style = moduleTitleTextStyle(), color = moduleOnSurfaceColor())
+            Spacer(Modifier.height(6.dp))
+        }
         ModuleDialogTextField(
             state = state,
             label = hint,
+            couiTitle = label,
             enabled = enabled,
             inputTransformation = inputTransformation,
             modifier = Modifier.fillMaxWidth(),
             lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine
                 else TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
         )
-        Spacer(Modifier.height(12.dp))
+        if (!coui) Spacer(Modifier.height(12.dp))
     }
 
     @Composable
     private fun PawnMultiSelectEntry(editor: TaskEditor) {
         val options = editor.multiOptions[FIELD_PAWN].orEmpty()
         val picked = CloudTaskLocalRunner.parseForbiddenPawnPropIds(editor.values[FIELD_PAWN].orEmpty())
-        Text(uiText(R.string.field_pawn), style = MiuixTheme.textStyles.main)
-        Spacer(Modifier.height(2.dp))
-        Text(
-            uiText(R.string.field_pawn_hint),
-            style = MiuixTheme.textStyles.footnote1,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        ModuleArrowPreference(
+            title = uiText(R.string.field_pawn),
+            summary = uiText(R.string.field_pawn_hint),
+            insideMargin = taskEditorRowPadding(),
+            enabled = !editor.saving,
+            endActions = {
+                ModuleRowValueText(
+                    text = modulePawnSelectionSummary(uiContext, options, picked),
+                    enabled = !editor.saving,
+                )
+            },
+            onClick = {
+                if (!editor.saving) {
+                    editor.pawnDraft.clear()
+                    editor.pawnDraft.addAll(picked)
+                    editor.multiOpenLabel = FIELD_PAWN
+                }
+            },
         )
-        Spacer(Modifier.height(6.dp))
-        CapsuleTextButton(label = modulePawnSelectionSummary(uiContext, options, picked), enabled = !editor.saving) {
-            if (!editor.saving) {
-                editor.pawnDraft.clear()
-                editor.pawnDraft.addAll(picked)
-                editor.multiOpenLabel = FIELD_PAWN
-            }
-        }
-        Spacer(Modifier.height(12.dp))
     }
 
     @Composable
@@ -2563,6 +3069,79 @@ class ModuleMainActivity : ComponentActivity() {
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         val known = choices.any { it.value == value }
+        if (isModuleCouiStyle()) {
+            val anchor = rememberCouiMenuAnchor()
+            var expanded by remember { mutableStateOf(false) }
+            val canOpen = enabled && choices.isNotEmpty()
+            val couiColors = CouiPageDefaults.themeColors()
+            val selectedLabel = choices.firstOrNull { it.value == value }?.label ?: value.ifBlank { emptyLabel }
+            val menuItems = remember(choices, value, emptyLabel, known, enabled) {
+                buildList {
+                    if (!known) {
+                        add(
+                            CouiMenuItem<String?>(
+                                value = null,
+                                text = value.ifBlank { emptyLabel },
+                                selected = true,
+                                enabled = false,
+                            ),
+                        )
+                    }
+                    choices.forEach { choice ->
+                        add(
+                            CouiMenuItem<String?>(
+                                value = choice.value,
+                                text = choice.label,
+                                selected = choice.value == value,
+                                enabled = enabled,
+                            ),
+                        )
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth()) {
+                CouiItem(
+                    modifier = Modifier.couiMenuAnchor(anchor),
+                    enabled = canOpen,
+                    contentPadding = CouiDialogRowPadding,
+                    title = {
+                        CouiText(
+                            text = title,
+                            kind = CouiTextKind.ItemTitle,
+                            color = if (canOpen) couiColors.title else couiColors.disabled,
+                        )
+                    },
+                    summary = summary.takeIf(String::isNotBlank)?.let { text ->
+                        {
+                            CouiText(
+                                text = text,
+                                kind = CouiTextKind.ItemSummary,
+                                color = if (canOpen) couiColors.summary else couiColors.disabled,
+                            )
+                        }
+                    },
+                    onClick = if (canOpen) {
+                        {
+                            focusManager.clearFocus()
+                            keyboard?.hide()
+                            anchor.open { expanded = true }
+                        }
+                    } else null,
+                    trailing = { CouiDropdownValue(selectedLabel, canOpen) },
+                )
+                CouiMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    items = menuItems,
+                    onItemClick = { item ->
+                        expanded = false
+                        item.value?.let(onSelect)
+                    },
+                    anchor = anchor,
+                )
+            }
+            return
+        }
         val entry = DropdownEntry(buildList {
             if (!known) add(DropdownItem(text = value.ifBlank { emptyLabel }, enabled = false, selected = true))
             choices.forEach { choice ->
@@ -2575,32 +3154,18 @@ class ModuleMainActivity : ComponentActivity() {
             ),
             textStyles = MiuixTheme.textStyles,
         ) {
-            if (useModuleGlass()) {
-                top.yukonga.miuix.kmp.integration.EntryGlassDropdownPreference(
-                    entry = entry,
-                    title = title,
-                    summary = summary,
-                    backdrop = LocalModuleSceneBackdrop.current,
-                    enabled = enabled && choices.isNotEmpty(),
-                    insideMargin = PaddingValues(vertical = 8.dp),
-                    sizing = top.yukonga.miuix.kmp.glass.GlassPopupSizing(maxHeight = 320.dp),
-                    onExpandedChange = { expanded ->
-                        if (expanded) { focusManager.clearFocus(); keyboard?.hide() }
-                    },
-                )
-            } else {
-                OverlayDropdownPreference(
-                    entry = entry,
-                    title = title,
-                    summary = summary,
-                    enabled = enabled && choices.isNotEmpty(),
-                    insideMargin = PaddingValues(vertical = 8.dp),
-                    maxHeight = 320.dp,
-                    onExpandedChange = { expanded ->
-                        if (expanded) { focusManager.clearFocus(); keyboard?.hide() }
-                    },
-                )
-            }
+            top.yukonga.miuix.kmp.integration.EntryGlassDropdownPreference(
+                entry = entry,
+                title = title,
+                summary = summary,
+                backdrop = LocalModuleSceneBackdrop.current,
+                enabled = enabled && choices.isNotEmpty(),
+                insideMargin = PaddingValues(vertical = 8.dp),
+                sizing = top.yukonga.miuix.kmp.glass.GlassPopupSizing(maxHeight = 320.dp),
+                onExpandedChange = { expanded ->
+                    if (expanded) { focusManager.clearFocus(); keyboard?.hide() }
+                },
+            )
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -2715,15 +3280,21 @@ class ModuleMainActivity : ComponentActivity() {
     private fun PrincipalSlider(editor: TaskEditor) {
         val scale = editor.principalScale()
         val amount = scale.clamp(editor.values[FIELD_PRINCIPAL]?.toLongOrNull() ?: 0L)
-        val muted = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        val muted = moduleSecondaryTextColor()
+        val coui = isModuleCouiStyle()
+        val enabled = !editor.saving && scale.enabled
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 6.dp),
+                    .padding(if (coui) CouiDialogRowPadding else PaddingValues(vertical = 6.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(uiText(R.string.field_principal), style = MiuixTheme.textStyles.main)
+                Text(
+                    uiText(R.string.field_principal),
+                    style = moduleTitleTextStyle(),
+                    color = if (coui && !enabled) moduleDisabledTextColor() else moduleOnSurfaceColor(),
+                )
                 Spacer(Modifier.weight(1f))
                 Text(
                     when {
@@ -2731,17 +3302,17 @@ class ModuleMainActivity : ComponentActivity() {
                         amount <= 0L -> uiText(R.string.merchant_reuse_previous)
                         else -> amount.toString()
                     },
-                    style = MiuixTheme.textStyles.body2,
-                    color = muted,
+                    style = if (coui) rememberCouiTextStyle(CouiTextKind.ItemValue) else moduleBodyTextStyle(),
+                    color = if (coui && !enabled) moduleDisabledTextColor() else muted,
                 )
             }
-            Slider(
+            ModuleSlider(
                 value = scale.fractionFor(amount),
                 onValueChange = { fraction ->
-                    if (!editor.saving && scale.enabled) editor.values[FIELD_PRINCIPAL] = scale.amountFor(fraction).toString()
+                    if (enabled) editor.values[FIELD_PRINCIPAL] = scale.amountFor(fraction).toString()
                 },
                 valueRange = 0f..1f,
-                enabled = !editor.saving && scale.enabled,
+                enabled = enabled,
                 modifier = Modifier.fillMaxWidth().semantics {
                     contentDescription = uiText(R.string.field_principal)
                     stateDescription = when {
@@ -2755,11 +3326,11 @@ class ModuleMainActivity : ComponentActivity() {
             Text(
                 if (scale.enabled) uiText(R.string.merchant_principal_limit, scale.upper, scale.lower)
                 else uiText(R.string.merchant_capacity_hint),
-                style = MiuixTheme.textStyles.footnote1,
+                style = moduleFieldHintTextStyle(),
                 color = muted,
             )
         }
-        Spacer(Modifier.height(12.dp))
+        if (!coui) Spacer(Modifier.height(12.dp))
     }
 
     @Composable
@@ -2815,53 +3386,13 @@ class ModuleMainActivity : ComponentActivity() {
                 }
             },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(),
-            ) {
-                Text(
-                    uiText(R.string.pawn_protection_hint),
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-                Spacer(Modifier.height(6.dp))
-                if (options.isEmpty() && refreshing) {
-                    Text(
-                        uiText(R.string.pawn_loading),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceContainer,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                    options.forEach { option ->
-                        val locked = option.value in picked
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .toggleable(value = locked, enabled = !editor.saving, role = Role.Checkbox) { selected ->
-                                    if (editor.saving) return@toggleable
-                                    if (selected) picked.add(option.value) else picked.remove(option.value)
-                                }
-                                .heightIn(min = 48.dp)
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-
-                            Text(
-                                modulePawnOptionLabel(uiContext, option),
-                                style = MiuixTheme.textStyles.main,
-                                color = option.color?.let { Color(it) } ?: MiuixTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Checkbox(
-                                state = if (locked) ToggleableState.On else ToggleableState.Off,
-                                enabled = !editor.saving,
-                                onClick = null,
-                            )
-                        }
-                    }
-                }
+            PawnProtectionDialogBody(
+                uiContext = uiContext,
+                options = options,
+                picked = picked,
+                refreshing = refreshing,
+                enabled = !editor.saving,
+            )
         }
     }
 
@@ -2881,6 +3412,44 @@ class ModuleMainActivity : ComponentActivity() {
     private fun hasOpenOverlay(): Boolean =
         textDialog.value != null || editorDialog.value != null || suPathDialog.value != null ||
             rootModuleDialog.value || rootConfirmation.value != null || recordsDeleteConfirmation || accountsUi.open
+
+    private fun updateNotificationStyleConfig(next: NotificationStyleConfig) {
+        notificationStyleConfig = next
+        NotificationStyleStore.write(applicationContext, next)
+        notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
+    }
+
+    private fun notifyUnsupportedNotificationStyle(style: NotificationStyle) {
+        val messageRes = when (style) {
+            NotificationStyle.LIVE_ACTIVITY -> R.string.toast_notification_live_unsupported
+            NotificationStyle.MI_ISLAND -> R.string.toast_notification_island_unsupported
+            NotificationStyle.STANDARD -> return
+        }
+        toast(uiText(messageRes))
+    }
+
+    private fun openPromotedNotificationSettings() {
+        val intent = LiveNotificationRenderer.promotionSettingsIntent(this)
+        if (intent == null) {
+            toast(uiText(R.string.toast_notification_live_unsupported))
+            return
+        }
+        runCatching { startActivity(intent) }.onFailure { requestNotificationPermission() }
+    }
+
+    private fun sendProgressPreviewNotification() {
+        if (LiveNotificationRenderer.sendProgressPreview(applicationContext)) {
+            toast(uiText(R.string.toast_notification_test_sent))
+        } else {
+            toast(uiText(R.string.permission_notification_denied))
+        }
+    }
+
+    private fun sendResultPreviewNotification() {
+        runBg(work = { LiveNotificationRenderer.sendResultPreview(applicationContext) }, then = { sent ->
+            toast(uiText(if (sent) R.string.toast_notification_test_sent else R.string.permission_notification_denied))
+        })
+    }
 
     private fun requestNotificationPermission(channelId: String? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -2951,6 +3520,7 @@ class ModuleMainActivity : ComponentActivity() {
             "cloud_auto_read" -> uiText(R.string.task_auto_read)
             "traveling_merchant" -> uiText(R.string.task_merchant)
             "pawn" -> uiText(R.string.task_pawn)
+            "courtyard_care" -> uiText(R.string.task_courtyard)
             else -> taskType
         }
 
@@ -2963,7 +3533,7 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     private fun specOf(taskType: String): CloudAutomationTaskSpec? =
-        CLOUD_AUTOMATION_TASKS.firstOrNull { it.taskType == taskType }
+        LOCAL_AUTOMATION_TASKS.firstOrNull { it.taskType == taskType }
 
     private fun versionLine(): String =
         "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
@@ -3044,9 +3614,17 @@ class ModuleMainActivity : ComponentActivity() {
         }
 
         var merchantLoading: Boolean by mutableStateOf(false)
+        var merchantOptionsLoaded = false
 
         val pawnDraft = mutableStateListOf<String>()
         var multiOpenLabel: String? by mutableStateOf(null)
+
+        fun autoReadDrafts(): AutoReadEditorDrafts = AutoReadEditorDrafts(
+            fixedState = textFields.getValue(FIELD_DURATION),
+            minState = textFields.getValue(FIELD_READ_MIN),
+            maxState = textFields.getValue(FIELD_READ_MAX),
+            booksState = textFields.getValue(FIELD_BOOKS),
+        )
 
         fun saveDraft(): Bundle = Bundle().apply {
             putString("account", accountId)
@@ -3088,18 +3666,23 @@ class ModuleMainActivity : ComponentActivity() {
         const val TAB_CONFIG = 2
         const val TAB_ABOUT = 3
         val TAB_TITLE_RES = listOf(R.string.tab_records, R.string.tab_tasks, R.string.tab_settings, R.string.tab_about)
-        val TAB_GLASS_ICONS = listOf(
-            MiuixIcons.Glass.ClockFill, MiuixIcons.Glass.Tasks, MiuixIcons.Glass.SettingsOutline, MiuixIcons.Glass.Info,
-        )
+        // Solid symbols preserve a consistent weight across the main navigation bar.
+        val TAB_ICONS = listOf(MiuixIcons.Symbol.Recent, MiuixIcons.Symbol.Tasks, MiuixIcons.Symbol.AppSettings, ModuleInfoFillSymbol)
+            .map { it.toImageVector() }
 
         val LIGHT_WINDOW_BG = lightColorScheme().surface.toArgb()
         val DARK_WINDOW_BG = darkColorScheme().surface.toArgb()
 
         const val FIELD_TIME = "timeOfDay"
         const val FIELD_DURATION = "durationMinutes"
+        const val FIELD_READ_RANDOM = AutoReadDuration.RANDOM
+        const val FIELD_READ_MIN = AutoReadDuration.MIN
+        const val FIELD_READ_MAX = AutoReadDuration.MAX
         const val FIELD_BOOKS = "books"
         const val FIELD_DRAW_LIMIT = "dailyDrawLimit"
         const val FIELD_DRAW_CUSTOM_TIME = "drawAtCustomTime"
+        const val FIELD_COURTYARD_WATERING = LocalTaskStore.KEY_COURTYARD_WATERING
+        const val FIELD_COURTYARD_FEEDING = LocalTaskStore.KEY_COURTYARD_FEEDING
         const val FIELD_PAWN = "forbiddenPawnPropIds"
         const val FIELD_CITY = "merchantCityCode"
         const val FIELD_PRINCIPAL = "merchantPrincipal"

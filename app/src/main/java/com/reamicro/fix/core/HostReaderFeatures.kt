@@ -95,8 +95,7 @@ internal object HostReaderFeatures {
         }.one("page mode button"))
         val function0 = result.getValue("button").let { content.invokes.first { m -> m.descriptor == it }.paramTypeNames[2] }
         save("settingsTopBar", anchor("更多设置").invokes.filter {
-            it.paramCount == 11 && it.paramTypeNames[0] == "java.lang.String" &&
-                it.paramTypeNames[4] == function0 && it.paramTypeNames[8] == composer
+            Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" && AppTopBarArguments.matches(it.paramTypeNames, composer, function0)
         }.one("reader settings top bar"))
         save("endGroup", content.invokes.filter {
             it.className == composer && it.paramTypeNames == listOf("boolean") && it.returnTypeName == "void"
@@ -382,7 +381,9 @@ internal object HostReaderFeatures {
         val button = shape("button", 5, void, true).also { it.at(0 to string, 1 to boolean, 3 to composer, 4 to int) }
         val function0 = button.parameterTypes[2]
         check(function0.isInterface && function0.methods.count { it.parameterCount == 0 && it.returnType == any } == 1)
-        shape("settingsTopBar", 11, void, true).at(0 to string, 4 to function0, 5 to long, 8 to composer, 9 to int, 10 to int)
+        val top = AppTopBarArguments.forCount(methods.getValue("settingsTopBar").parameterCount)
+        shape("settingsTopBar", top.defaults + 1, void, true).at(0 to string, top.back to function0,
+            top.color to long, top.composer to composer, top.changed to int, top.defaults to int)
         for ((key, argument) in listOf("endGroup" to boolean, "startGroup" to int)) {
             shape(key, 1, void, false).also { check(it.declaringClass == composer); it.params(argument) }
         }

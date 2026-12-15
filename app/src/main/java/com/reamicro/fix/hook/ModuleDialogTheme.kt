@@ -72,45 +72,54 @@ internal object ModuleDialogTheme {
     }
 
     private fun fallbackPalette(context: Context, dark: Boolean): Palette {
-        val pageFallback = if (dark) Color.rgb(17, 19, 24) else Color.rgb(244, 245, 247)
-        val rowFallback = if (dark) Color.rgb(25, 28, 32) else Color.WHITE
-        val titleFallback = if (dark) Color.rgb(226, 226, 233) else Color.rgb(30, 27, 19)
-        val bodyFallback = colorWithAlpha(titleFallback, if (dark) 166 else 150)
+        val fallback = defaultPalette(dark)
         val page = themeColorByNames(
             context,
             listOf("android:windowBackground", "colorBackground", "android:colorBackground"),
-        )?.takeIf { it.isUsableBackground(dark) } ?: pageFallback
+        )?.takeIf { it.isUsableBackground(dark) } ?: fallback.pageBackground
         val row = themeColorByNames(
             context,
             listOf("colorSurface", "colorSurfaceContainer", "colorSurfaceContainerHigh"),
-        )?.takeIf { it.isUsableBackground(dark) } ?: rowFallback
+        )?.takeIf { it.isUsableBackground(dark) } ?: fallback.rowBackground
         val title = themeColorByNames(
             context,
             listOf("colorOnBackground", "colorOnSurface", "android:textColorPrimary"),
-        )?.takeIf { it.isUsableForeground(dark) } ?: titleFallback
+        )?.takeIf { it.isUsableForeground(dark) } ?: fallback.title
         val body = themeColorByNames(
             context,
             listOf("colorOnSurfaceVariant", "android:textColorSecondary"),
-        )?.takeIf { it.isUsableForeground(dark) } ?: bodyFallback
+        )?.takeIf { it.isUsableForeground(dark) } ?: fallback.body
         val border = themeColorByNames(
             context,
             listOf("colorOutlineVariant", "colorSurfaceContainerHighest"),
-        )?.takeIf { it.isUsableBackground(dark) } ?: if (dark) Color.rgb(40, 42, 47) else Color.rgb(234, 235, 237)
-        val primary = if (dark) titleFallback else Color.rgb(255, 90, 31)
-        val primarySoft = if (dark) rowFallback else Color.rgb(255, 241, 234)
-        val primaryText = if (dark) titleFallback else Color.rgb(194, 74, 20)
-        return Palette(
+        )?.takeIf { it.isUsableBackground(dark) } ?: fallback.border
+        return fallback.copy(
             pageBackground = page,
             rowBackground = row,
             border = border,
             title = title,
             body = body,
-            primary = primary,
-            primarySoft = primarySoft,
-            primaryText = primaryText,
+            neutralText = title,
+        )
+    }
+
+    private fun defaultPalette(dark: Boolean): Palette {
+        val page = if (dark) Color.rgb(17, 19, 24) else Color.rgb(244, 245, 247)
+        val row = if (dark) Color.rgb(25, 28, 32) else Color.WHITE
+        val title = if (dark) Color.rgb(226, 226, 233) else Color.rgb(30, 27, 19)
+        return Palette(
+            pageBackground = page,
+            rowBackground = row,
+            border = if (dark) Color.rgb(40, 42, 47) else Color.rgb(234, 235, 237),
+            title = title,
+            body = colorWithAlpha(title, if (dark) 166 else 150),
+            primary = if (dark) title else Color.rgb(255, 90, 31),
+            primarySoft = if (dark) row else Color.rgb(255, 241, 234),
+            primaryText = if (dark) title else Color.rgb(194, 74, 20),
             neutralText = title,
             destructiveText = if (dark) Color.rgb(255, 172, 172) else Color.rgb(214, 69, 69),
             dynamic = false,
+            dark = dark,
         )
     }
 

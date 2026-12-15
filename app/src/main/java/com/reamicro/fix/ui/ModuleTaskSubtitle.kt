@@ -45,13 +45,23 @@ internal fun moduleTaskSubtitle(
         }
     }
     return buildString {
+        if (task.taskType == "courtyard_care") {
+            val selected = listOfNotNull(
+                text(R.string.task_courtyard_watering).takeIf { task.courtyardWateringEnabled },
+                text(R.string.task_courtyard_feeding).takeIf { task.courtyardFeedingEnabled },
+            )
+            append(selected.joinToString(" · ").ifEmpty { text(R.string.task_courtyard_none) })
+            append('\n')
+        }
         if (task.taskType == "yeshe_draw_card") {
             append(if (task.drawAtCustomTime) text(R.string.task_wish_daily_time, task.timeOfDay)
                 else text(R.string.task_wish_trigger))
             append('\n')
         }
         if (task.taskType == AutoReadTimeLock.TASK_TYPE) {
-            append(text(R.string.task_auto_read_config, task.durationMinutes, task.timeOfDay))
+            append(if (task.randomReadDuration) text(R.string.task_auto_read_random_config,
+                task.minReadDurationMinutes, task.maxReadDurationMinutes, task.timeOfDay)
+                else text(R.string.task_auto_read_config, task.durationMinutes, task.timeOfDay))
             append('\n')
         }
         if (!spec?.blessingOptions.isNullOrEmpty()) {

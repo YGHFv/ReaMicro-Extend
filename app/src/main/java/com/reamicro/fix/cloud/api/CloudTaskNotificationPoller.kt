@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Looper
 import android.widget.Toast
 import com.reamicro.fix.notification.CloudTaskNotifications
+import com.reamicro.fix.cloud.local.MerchantTransport
 import com.reamicro.fix.xposed.HookRuntime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -77,7 +78,8 @@ object CloudTaskNotificationPoller {
                 val message = item.optString("message").ifBlank { "任务状态已更新" }
                 val result = item.optString("result")
                 val resultItems = item.optJSONArray("items")?.toString().orEmpty()
-                if (show(appContext, id, title, message, result, resultItems)) acknowledged += id
+                if (show(appContext, id, title, message, result, resultItems, item.optString("taskType"),
+                        item.optString(MerchantTransport.TYPE))) acknowledged += id
             }
 
             if (acknowledged.isNotEmpty()) client.acknowledgeNotifications(acknowledged)
@@ -101,8 +103,11 @@ object CloudTaskNotificationPoller {
         message: String,
         result: String,
         resultItems: String,
+        taskType: String,
+        merchantTransportType: String,
     ): Boolean {
-        val intent = CloudTaskNotifications.intent(id, title, message, result, resultItems)
+        val intent = CloudTaskNotifications.intent(id, title, message, result, resultItems, taskType = taskType,
+            merchantTransportType = merchantTransportType)
         if (context.packageName == CloudTaskNotifications.MODULE_PACKAGE_NAME) {
             return CloudTaskNotifications.post(context, intent, source = "module-process")
         }

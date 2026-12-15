@@ -17,11 +17,8 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 internal object RootTaskBridge {
-
     @Volatile var lastInspection: RootModuleStatus? = null
         private set
-    fun wasAccessRequested(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("accessRequested", false)
     fun customSuPath(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("suPath", "").orEmpty()
 
@@ -354,7 +351,8 @@ internal object RootTaskBridge {
             val type = item.optString("taskType")
             val intent = CloudTaskNotifications.intent("ksu_$id", LocalTaskRunner.localTaskTitle(type) + if (item.optString("result") == "success") "" else "异常",
                 item.optString("message"), item.optString("result"), item.optString("items"),
-                item.optString("accountId"), item.optString("accountLabel"), type, item.optString("accountGeneration"))
+                item.optString("accountId"), item.optString("accountLabel"), type, item.optString("accountGeneration"),
+                item.optString(com.reamicro.fix.cloud.local.MerchantTransport.TYPE))
             if (CloudTaskNotifications.post(context, intent, source = "ksu-task-runner")) delivered.put(id)
         }
         if (delivered.length() > 0) runCatching { command(context, "ack", JSONObject().put("ids", delivered)) }

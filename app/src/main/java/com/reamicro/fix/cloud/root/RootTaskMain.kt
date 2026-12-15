@@ -4,6 +4,7 @@ import android.os.Process
 import com.reamicro.fix.cloud.local.LocalTaskEngine
 import com.reamicro.fix.cloud.local.LocalTaskKey
 import com.reamicro.fix.cloud.local.LocalTaskRunner
+import com.reamicro.fix.cloud.local.MerchantTransport
 import com.reamicro.fix.cloud.local.rescheduleLocalTasks
 import org.json.JSONArray
 import org.json.JSONObject
@@ -84,10 +85,12 @@ object RootTaskMain {
         val completed = try {
             LocalTaskEngine(repository,
                 beforeExecute = { id, task ->
-                    notifyProgress(repository, id, task.taskType, "waking")
+                    val transport = if (task.taskType == "traveling_merchant")
+                        MerchantTransport.beforeQuery(task, repository.runtimeState(id, task.taskType)) else MerchantTransport.NONE
+                    notifyProgress(repository, id, task.taskType, "waking", transport)
                     RootDirectNetwork.use(network.ensureReady())
                 },
-                onExecuting = { id, task -> notifyProgress(repository, id, task.taskType, "running") },
+                onExecuting = { id, task, transport -> notifyProgress(repository, id, task.taskType, "running", transport) },
                 onFinished = { id, task -> notifyProgress(repository, id, task.taskType, "finished") },
             )
                 .runDue(force = request?.optBoolean("force") == true, requested = key,
@@ -144,6 +147,7 @@ object RootTaskMain {
                 accountLabel = item.optString("accountLabel"),
                 taskType = taskType,
                 accountGeneration = item.optString("accountGeneration"),
+                merchantTransportType = item.optString(MerchantTransport.TYPE),
             )
             try {
                 if (delivery.deliver(message)) repository.acknowledge(setOf(id))
@@ -166,7 +170,8 @@ object RootTaskMain {
         }
     }
 
-    private fun notifyProgress(repository: RootTaskRepository, accountId: String, type: String, phase: String) {
+    private fun notifyProgress(repository: RootTaskRepository, accountId: String, type: String, phase: String,
+        transport: MerchantTransport = MerchantTransport.NONE) {
         try {
             RootTaskNotificationDelivery(6_000L, 3L, cancelled = { !repository.executionEnabled() })
                 .deliver(RootTaskNotificationBroadcast(
@@ -174,6 +179,7 @@ object RootTaskMain {
                 accountId = accountId, accountLabel = repository.accountLabel(accountId), taskType = type,
                 phase = phase, eventAt = System.currentTimeMillis(),
                 accountGeneration = repository.accountGeneration(accountId),
+                merchantTransportType = transport.name,
             ))
         } catch (error: InterruptedException) {
             throw error

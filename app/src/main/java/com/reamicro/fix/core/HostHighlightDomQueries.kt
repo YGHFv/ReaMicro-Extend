@@ -150,9 +150,10 @@ internal object HostHighlightDomQueries {
         }
         val parser = bodyField.writers.flatMap { it.invokes }.filter {
             Modifier.isStatic(it.modifiers) && it.returnTypeName == container.name &&
-                it.paramCount in 5..6 && it.paramTypeNames.first() == node.name &&
+                it.descriptor == base.getValue("method:org.epub.html.node.BodyDom#parseBody") &&
+                it.paramCount in 5..7 && it.paramTypeNames.first() == node.name &&
                 it.paramTypeNames[3] == "java.lang.String" && it.paramTypeNames[4] == "boolean" &&
-                (it.paramCount == 5 || it.paramTypes.last()?.let { type -> type.modifiers and 0x4000 != 0 } == true)
+                (it.paramCount == 5 || it.paramTypes[5].modifiers and 0x4000 != 0)
         }.one("document parser")
         method("document.parse", parser)
         val parseNode = parser.invokes.filter { Modifier.isStatic(it.modifiers) &&

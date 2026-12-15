@@ -13,10 +13,6 @@ import com.reamicro.fix.hook.webdav.*
 
 internal fun WebDavDriveHook.clickableModifier(baseModifier: Any, name: String, onClick: () -> Unit): Any =
     HostNativeUi(classLoader).clickable(baseModifier, functionProxy(name, FUNCTION0_CLASS) { onClick(); targetUnit() })
-internal fun WebDavDriveHook.arrangementStart(): Any = requireNotNull(com.reamicro.fix.core.HostUiBindings.current).value("rowStart")
-internal fun WebDavDriveHook.alignmentCenterVertically(): Any = HostNativeUi(classLoader).centerVertically()
-internal fun WebDavDriveHook.themeOnBackgroundVariant(composer: Any): Long =
-    requireNotNull(com.reamicro.fix.core.HostUiBindings.current).call("onBackgroundVariant", colorScheme(composer)) as Long
 private var onlineCompletionRefreshVectorCache: Any? = null
 
 internal fun WebDavDriveHook.onlineCompletionUpdateImageVector(): Any? =
@@ -25,7 +21,6 @@ internal fun WebDavDriveHook.onlineCompletionUpdateImageVector(): Any? =
     }.onFailure { HookRuntime.logError("$LOG_PREFIX refresh vector binding failed", it) }.getOrNull()
 
 internal fun WebDavDriveHook.colorScheme(composer: Any): Any = HostNativeUi(classLoader).theme(composer, "getColorScheme")
-internal fun WebDavDriveHook.typography(composer: Any): Any = HostNativeUi(classLoader).theme(composer, "getTypography")
 internal fun WebDavDriveHook.modifierInstance(): Any = HostNativeUi(classLoader).modifier()
 internal fun WebDavDriveHook.showToast(message: String) {
     val activity = activityProvider()
@@ -42,11 +37,7 @@ internal fun WebDavDriveHook.showToast(message: String) {
 
 internal fun WebDavDriveHook.fillMaxSizeModifier(): Any = HostNativeUi(classLoader).fillSize(modifierInstance())
 internal fun WebDavDriveHook.fillMaxWidthModifier(): Any = HostNativeUi(classLoader).fillWidth(modifierInstance())
-internal fun WebDavDriveHook.startPaddingModifier(startDp: Int): Any =
-    HostNativeUi(classLoader).padding(modifierInstance(), udp(startDp), 0f, 0f, 0f)
-internal fun WebDavDriveHook.udp(value: Int): Float = HostNativeUi(classLoader).dp(value)
-internal fun WebDavDriveHook.udp(value: Float): Float = HostNativeUi(classLoader).dp(value.toDouble())
-internal fun WebDavDriveHook.emptyModifier(): Any = HostNativeUi(classLoader).modifier()
+
 internal fun WebDavDriveHook.onlineCompletionRenderTypeForSource(source: OnlineSourceEntry, title: String): Int {
     val sourceId = source.id.ifBlank { source.name }
     val type = onlineCompletionRenderTypesBySource[sourceId] ?: synchronized(onlineCompletionRenderTypesBySource) {

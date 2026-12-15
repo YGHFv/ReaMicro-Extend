@@ -2,12 +2,14 @@ package com.reamicro.fix.core
 
 import java.lang.reflect.Modifier
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.result.ClassData
 import org.luckypray.dexkit.result.MethodData
 
 /** Reconstruct the same content and constraints used by the native scroll composable. */
 internal object HostScrollContentQueries {
     private fun List<MethodData>.one(role: String) = distinctBy { it.descriptor }.singleOrNull()
         ?: error("Scroll content $role is missing or ambiguous")
+    private fun ClassData.isMap(): Boolean = name == "java.util.Map" || interfaces.any { it.isMap() } || superClass?.isMap() == true
 
     fun query(bridge: DexKitBridge, apk: String, base: Map<String, String>, dom: Map<String, String>): Map<String, String> = buildMap {
         val flow = HostDexCalls(apk)
@@ -42,13 +44,18 @@ internal object HostScrollContentQueries {
             it.paramTypeNames == List(2) { "java.lang.Object" } && it.returnTypeName == "java.lang.Object" }.one("render capture invocation"))
         for (key in listOf("id", "node", "style", "constraints", "styleSheets", "dir", "isFullScreen"))
             put("field:scroll.element.$key", base.getValue("field:org.epub.element.model.EpubElement#$key"))
-        if (known("org.epub.html.node.BodyDom", "parseBody").paramCount == 6) {
+        val parseBody = known("org.epub.html.node.BodyDom", "parseBody")
+        if (parseBody.paramCount >= 6) {
             put("field:scroll.element.imagePageMode", base.getValue("field:org.epub.element.model.EpubElement#imagePageMode"))
+        }
+        if (parseBody.paramCount == 7) {
+            val converter = base.getValue("field:org.epub.element.model.EpubElement#textConverter")
+            check(flow.calls(native.descriptor).filter { it.descriptor == parseBody.descriptor }
+                .map { (it.arguments[6] as HostDexCalls.Field).descriptor }.distinct().single() == converter)
+            put("field:scroll.element.textConverter", converter)
         }
         val cfi = requireNotNull(bridge.getFieldData(getValue("field:scroll.element.id"))).type
         val endpoint = requireNotNull(bridge.getClassData(base.getValue("class:org.epub.ui.SelectionPosition")))
-        method("resolve", controller.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
-            it.paramTypeNames == listOf(cfi.name) && it.returnTypeName == endpoint.name }.one("selection position for CFI"))
         method("glyph", known("androidx.compose.ui.text.TextLayoutResult", "getBoundingBox"))
         val style = requireNotNull(bridge.getFieldData(getValue("field:scroll.element.style"))).type
         val constraints = requireNotNull(bridge.getFieldData(getValue("field:scroll.element.constraints"))).type
@@ -107,6 +114,32 @@ internal object HostScrollContentQueries {
         val factory = getValue("method:scroll.create")
         check(flow.calls(native.descriptor).any { it.descriptor == getValue("method:scroll.measure") &&
             (it.arguments.firstOrNull() as? HostDexCalls.Call)?.descriptor == factory })
-        putAll(HostScrollAnchorQueries.query(bridge, apk, base, native, preserve != null))
+        val maps = controller.fields.filter { !Modifier.isStatic(it.modifiers) && it.type.isMap() }
+        val mapType = maps.map { it.type }.distinctBy { it.descriptor }.single()
+        putAll(HostScrollAnchorQueries.query(bridge, apk, base, native, preserve != null, mapType.descriptor))
+        val positions = controller.methods.filter { it.isMethod && it.returnTypeName == endpoint.name }
+        if (maps.size == 1) {
+            put("field:selection.nodes", maps.single().descriptor)
+            method("resolve", positions.filter { !Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf(cfi.name) }
+                .one("selection position for CFI"))
+        } else {
+            // The selection spans elements, but the native scroll anchor only resolves this element's nodes.
+            val values = mapType.methods.filter { it.name == "values" && it.paramCount == 0 &&
+                it.returnTypeName == "java.util.Collection" }.one("map values").usingFields.single().field
+            val resolve = method("resolve", positions.filter { Modifier.isStatic(it.modifiers) &&
+                it.paramTypeNames == listOf(cfi.name, values.typeName) }.one("selection position for CFI and nodes"))
+            val offset = requireNotNull(bridge.getMethodData(getValue("method:scroll.anchor.offset")))
+            check(flow.calls(offset.descriptor).any { it.descriptor == resolve.descriptor &&
+                it.arguments == listOf(HostDexCalls.Parameter(1), HostDexCalls.Field(values.descriptor)) })
+            fun nodeMap(caller: MethodData) = maps.single { candidate ->
+                caller.usingFields.any { it.field.descriptor == candidate.descriptor }
+            }.descriptor
+            val shared = resolve.callers.filter { it.declaredClassName == controller.name }.map(::nodeMap).distinct().single()
+            val local = nodeMap(offset)
+            check(local != shared)
+            put("field:selection.nodes", shared)
+            put("field:scroll.nodes", local)
+            put("field:scroll.nodeValues", values.descriptor)
+        }
     }
 }

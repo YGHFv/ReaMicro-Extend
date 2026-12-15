@@ -43,6 +43,7 @@ internal object HostQueryRegistry {
         "reader.epubSource",
         "reader.fontCompletion",
         "reader.fontFamilies",
+        "reader.fontPreview",
         "reader.highlightDom",
         "reader.highlightText",
         "reader.highlightUi",

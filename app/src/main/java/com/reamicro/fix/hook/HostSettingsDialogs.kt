@@ -40,6 +40,7 @@ internal object HostSettingsDialogs {
     private object CardTag
     private val parents = WeakHashMap<Activity, WeakReference<Any>>()
     private val applicationThemeContents = WeakHashMap<Any, Boolean>()
+    private val applicationThemes = linkedSetOf<ApplicationTheme>()
     private val dialogs = linkedSetOf<NativeDialog>()
     private var retirementFailure: String? = null
     @Volatile private var installed = false
@@ -47,7 +48,6 @@ internal object HostSettingsDialogs {
     private val sentences = ThreadLocal<ArrayDeque<NativeDialog>>()
 
     fun markTitle(view: TextView) { view.tag = TitleTag }
-    fun markTitleRow(view: ViewGroup) { view.tag = TitleRowTag }
     fun markCard(view: View) { view.tag = CardTag }
     val ready: Boolean get() = installed
 
@@ -247,6 +247,7 @@ internal object HostSettingsDialogs {
                     handles.asReversed().forEach { handle -> retire { handle.unhook() } }
                     val active = synchronized(dialogs) { dialogs.toList() }
                     active.forEach { dialog -> retire { dialog.dismiss() } }
+                    applicationThemes.toList().forEach { theme -> retire { theme.close() } }
                     retire { HostDialogCancellation.clear() }
                     retire { synchronized(parents) { parents.clear() } }
                     retire { applicationThemeContents.clear() }
@@ -306,10 +307,103 @@ internal object HostSettingsDialogs {
         dialog.inheritSystemBars = true
     }
 
-    /** Resolve Android content inside this window's host theme, including the first cold scan. */
-    fun bindTheme(dialog: Dialog, apply: (HostThemeColors.Snapshot) -> Unit) {
-        check(dialog is NativeDialog && !dialog.isShowing)
-        dialog.themeObserver = apply
+    /** Use the host's application configuration before its existing page recomposes. */
+    fun prepareApplicationTheme(activity: Activity, onReady: () -> Unit): AutoCloseable {
+        check(ready && Looper.myLooper() === Looper.getMainLooper())
+        return ApplicationTheme(activity, onReady).also { it.start() }
+    }
+
+    private class ApplicationTheme(private val activity: Activity, onReady: () -> Unit) : AutoCloseable {
+        private val native = requireNotNull(HostDialogBindings.current)
+        private val ui = requireNotNull(HostUiBindings.current)
+        private val main = ModuleResources.handler(Looper.getMainLooper())
+        private val mount = native.constructor("root").newInstance(activity) as ViewGroup
+        private val composers = java.util.Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+        private var source: View? = null
+        private var closed = false
+        private var notified = false
+        private val attachRoot = Runnable {
+            if (!closed) runCatching { attach() }.onFailure { error ->
+                runCatching { close() }.onFailure(error::addSuppressed)
+                HookRuntime.logError("ReaMicro startup theme composition unavailable", error)
+            }
+        }
+        private val sourceAttachment = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                view.removeOnAttachStateChangeListener(this)
+                // onResume can precede WindowManager.addView; wait for the entire tree to attach.
+                main.post(attachRoot)
+            }
+            override fun onViewDetachedFromWindow(view: View) = Unit
+        }
+        private val notifyReady = Runnable {
+            if (!closed && !notified && !activity.isFinishing && !activity.isDestroyed &&
+                HostThemeColors.applicationSnapshot() != null) {
+                notified = true
+                onReady()
+            }
+        }
+        private val body = ui.lambda(0x524D5342, ui.callback(ui.type("function2")) body@{ args ->
+            if (closed) return@body
+            val composer = args?.firstOrNull()?.takeIf(ui.composerClass::isInstance) ?: return@body
+            bind(composer)
+            EmbeddedHostUi.captureTypography(composer)
+            native.onCommit(ui.callback(ui.type("function0")) {
+                if (!closed && !notified) { main.removeCallbacks(notifyReady); main.post(notifyReady) }
+            }, composer)
+        })
+        private val content = ui.lambda(0x524D5354, ui.callback(ui.type("function2")) content@{ args ->
+            if (closed) return@content
+            val composer = args?.firstOrNull()?.takeIf(ui.composerClass::isInstance) ?: return@content
+            bind(composer)
+            native.renderThemed(body, composer)
+        })
+
+        private fun bind(composer: Any) {
+            composers += composer
+            HostThemeColors.bindApplicationProvider(composer)
+        }
+
+        fun start() {
+            try {
+                val container = activity.findViewById<ViewGroup>(android.R.id.content)
+                val root = (0 until container.childCount).map(container::getChildAt)
+                    .single { native.type("root").isInstance(it) }
+                source = root
+                applicationThemes += this
+                if (root.isAttachedToWindow) attach() else root.addOnAttachStateChangeListener(sourceAttachment)
+            } catch (error: Throwable) {
+                runCatching { close() }.onFailure(error::addSuppressed)
+                throw error
+            }
+        }
+
+        private fun attach() {
+            if (closed || activity.isFinishing || activity.isDestroyed) { close(); return }
+            native.preparePreviewRoot(requireNotNull(source), mount)
+            // This short-lived composition must never become the parent of settings popups.
+            applicationThemeContents[body] = true
+            native.method("setContent").invoke(mount, content)
+            (activity.window.decorView as ViewGroup).addView(mount, FrameLayout.LayoutParams(0, 0))
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            main.removeCallbacks(notifyReady)
+            main.removeCallbacks(attachRoot)
+            source?.removeOnAttachStateChangeListener(sourceAttachment)
+            source = null
+            try {
+                native.method("dispose").invoke(mount)
+            } finally {
+                composers.forEach(HostThemeColors::unbindApplicationProvider)
+                composers.clear()
+                applicationThemeContents.remove(body)
+                applicationThemes -= this
+                (mount.parent as? ViewGroup)?.removeView(mount)
+            }
+        }
     }
 
     fun setActions(dialog: Dialog, actions: List<Action>) {
@@ -569,9 +663,6 @@ internal object HostSettingsDialogs {
             }
             val body = ui.lambda(0x524D5052, render)
             if (parent == null) applicationThemeContents[body] = true
-            // Cold queries can finish on any route after the Activity's theme has already
-            // composed. Give this window its own instance of that same application theme
-            // until a parent has been captured; no navigation or Activity recreation is needed.
             val rootContent = if (parent != null) body else ui.lambda(
                 0x524D5054,
                 ui.callback(ui.type("function2")) themed@{ args ->

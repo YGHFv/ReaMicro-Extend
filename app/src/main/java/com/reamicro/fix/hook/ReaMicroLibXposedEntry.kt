@@ -106,6 +106,7 @@ class ReaMicroLibXposedEntry : XposedModule() {
             )
             check(archive.accepted) { archive.reason }
             initializeGeneration(param)
+            HostThemeColors.restoreReloadState(state.getOrNull(5))
             configureHostQueries(loader, application.applicationInfo)
             hookEntry.attachStartupContext(application)
             HostCrashReportBlocker.attachExistingApplication(application)
@@ -187,7 +188,9 @@ class ReaMicroLibXposedEntry : XposedModule() {
             },
             afterUi = Runnable {
                 com.reamicro.fix.core.HookInstallReport.install("Entry", "NativeThemeCapture") {
-                    HookRuntime.withManagementHooks { HostThemeColors.install(classLoader) }
+                    HookRuntime.withManagementHooks {
+                        HostThemeColors.install(classLoader, DexKitUpdateScan::onApplicationThemeReady)
+                    }
                 }
                 HookRuntime.withManagementHooks { HostSettingsDialogs.install(classLoader, hookEntry.activityProvider) }
                 DexKitUpdateScan.onUiReady()

@@ -1,21 +1,24 @@
-# Versions used by the pinned Miuix v0.9.5-rc02 Android integration.
-# The dependency versions follow the supplied rc02 source catalog.
+# Android artifacts from the pinned Miuix source catalog.
 [versions]
-miuix = "0.9.5-rc02"
+miuix = "0.9.5-rc06"
 agp = "9.5.3"
-kotlin = "2.4.21"
-compose = "1.13.0-rc01"
+kotlin = "2.5.0"
+compose = "1.13.0"
 activity = "1.13.0"
 navigationevent = "1.2.0"
 lifecycle = "2.11.0"
-materialkolor = "6.0.0"
+materialkolor = "6.1.0"
 serialization = "1.13.0"
 hiddenapibypass = "6.2"
 dexkit = "2.3.1"
+core-ktx = "1.19.0"
+dynamicanimation = "1.1.0"
 
 [libraries]
 kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
 androidx-activity = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
+androidx-dynamicanimation = { module = "androidx.dynamicanimation:dynamicanimation", version.ref = "dynamicanimation" }
 androidx-navigationevent = { module = "androidx.navigationevent:navigationevent-compose", version.ref = "navigationevent" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-android", version.ref = "compose" }
 lifecycle-runtime = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-android", version.ref = "lifecycle" }

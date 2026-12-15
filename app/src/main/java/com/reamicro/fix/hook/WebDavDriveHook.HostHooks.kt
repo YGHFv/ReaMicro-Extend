@@ -3,6 +3,7 @@ package com.reamicro.fix.hook
 import com.reamicro.fix.cloud.webdav.webDavDownloadKey
 
 import com.reamicro.fix.core.hostNameMatches
+import com.reamicro.fix.core.AppTopBarArguments
 import com.reamicro.fix.core.HostRuntimeBindings
 import android.app.Activity
 import android.content.Intent
@@ -1142,6 +1143,7 @@ internal fun WebDavDriveHook.hookWebDavAccountTopBarTitle() {
     runCatching {
 
         val method = requireNotNull(com.reamicro.fix.core.HostUiBindings.current).method("topBar")
+        val top = AppTopBarArguments.forCount(method.parameterCount)
         HookRuntime.hookMethod(method, object : HookCallback() {
             override fun before(param: Call) {
                 val title = param.args?.getOrNull(0)?.toString().orEmpty()
@@ -1150,11 +1152,7 @@ internal fun WebDavDriveHook.hookWebDavAccountTopBarTitle() {
                     isWebDavAccountContext() && isBaiduTitle(title) -> WEBDAV_TITLE
                     else -> return
                 }
-                param.args[0] = replacement
-                if (com.reamicro.fix.core.HostUiBindings.current?.method("topBar") == method) {
-                    param.args[9] = ((param.args[9] as Int) and 14.inv()) or 6
-                    param.args[10] = (param.args[10] as Int) and 1.inv()
-                }
+                top.setTitle(param.args, replacement)
             }
         })
         HookRuntime.deoptimize(method)

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="coui_icon_tint_blue">#FF0080FF</color>
+    <color name="coui_icon_tint_green">#FF00BD13</color>
+    <color name="coui_icon_tint_neutral_ff000000_ffffffff">#FF000000</color>
+</resources>

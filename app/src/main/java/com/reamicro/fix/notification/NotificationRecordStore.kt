@@ -14,6 +14,10 @@ data class NotificationRecord(
     val delivered: Boolean,
     val detail: String = "",
     val messageId: String = "",
+    val taskType: String = "",
+    val itemsJson: String = "",
+    val accountId: String = "",
+    val accountLabel: String = "",
 )
 
 class NotificationRecordStore(private val contextProvider: () -> Context?) {
@@ -35,11 +39,38 @@ class NotificationRecordStore(private val contextProvider: () -> Context?) {
         return runCatching { parseNotificationRecords(raw) }.getOrDefault(emptyList())
     }
 
-    fun clear() = synchronized(LOCK) {
-        prefs()?.edit()?.remove(KEY_RECORDS)?.commit()
+    fun delete(targets: Collection<NotificationRecord>): Int = synchronized(LOCK) {
+        if (targets.isEmpty()) return@synchronized 0
+        val prefs = prefs() ?: return@synchronized 0
+        val raw = prefs.getString(KEY_RECORDS, null) ?: return@synchronized 0
+        runCatching {
+            val array = JSONArray(raw)
+            val remainingToRemove = mutableMapOf<NotificationRecord, Int>()
+            targets.forEach { record ->
+                remainingToRemove[record] = (remainingToRemove[record] ?: 0) + 1
+            }
+            val kept = JSONArray()
+            var removed = 0
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                val parsed = parseNotificationRecord(obj)
+                val pending = remainingToRemove[parsed] ?: 0
+                if (pending > 0) {
+                    if (pending == 1) remainingToRemove.remove(parsed) else remainingToRemove[parsed] = pending - 1
+                    removed++
+                } else {
+                    kept.put(obj)
+                }
+            }
+            if (removed > 0) {
+                val editor = prefs.edit()
+                if (kept.length() == 0) editor.remove(KEY_RECORDS)
+                else editor.putString(KEY_RECORDS, kept.toString())
+                editor.commit()
+            }
+            removed
+        }.getOrDefault(0)
     }
-
-    fun size(): Int = list().size
 
     private fun prefs(): SharedPreferences? =
         contextProvider()?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -79,6 +110,10 @@ private fun parseNotificationRecord(json: JSONObject): NotificationRecord = Noti
     delivered = json.optBoolean("delivered", false),
     detail = json.optString("detail"),
     messageId = json.optString("messageId"),
+    taskType = json.optString("taskType"),
+    itemsJson = json.optString("items"),
+    accountId = json.optString("accountId"),
+    accountLabel = json.optString("accountLabel"),
 )
 
 private fun NotificationRecord.toJson(): JSONObject = JSONObject()
@@ -90,3 +125,9 @@ private fun NotificationRecord.toJson(): JSONObject = JSONObject()
     .put("source", source)
     .put("delivered", delivered)
     .put("detail", detail)
+    .apply {
+        if (taskType.isNotEmpty()) put("taskType", taskType)
+        if (itemsJson.isNotEmpty()) put("items", itemsJson)
+        if (accountId.isNotEmpty()) put("accountId", accountId)
+        if (accountLabel.isNotEmpty()) put("accountLabel", accountLabel)
+    }

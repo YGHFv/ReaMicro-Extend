@@ -751,7 +751,8 @@ object HostAutoScanner {
                 }
                 val expected = HostSemanticCatalog.types().map { "class:${it.id}" }.toSet() +
                     HostSemanticCatalog.relations().map { "class:${it.id}" } +
-                    HostSemanticCatalog.methods().map { "method:${it.id}" }
+                    HostSemanticCatalog.methods().map { "method:${it.id}" } +
+                    HostSemanticCatalog.optionalMethods.map { "method:${it.id}" }.filter { it in values }
                 val catalogUnresolved = (expected - values.keys).sorted()
                 val requiredFeatures = HostQueryRegistry.keys.filterNot { it.startsWith("symbols.") }.toSet()
                 val runtimeFailures = HostScanCoverage.failures(requiredFeatures, features.keys, values.keys, queryErrors.toList())

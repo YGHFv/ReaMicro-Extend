@@ -96,51 +96,6 @@ internal object EpubOpfMetadata {
         }
     }
 
-    fun updateCover(text: String, href: String, mediaType: String): String {
-        require(href.isNotBlank()) { "封面路径为空" }
-        val doc = parse(text)
-        val manifest = doc.getElementsByTagNameNS("*", "manifest").item(0) as? Element
-            ?: error("缺少 manifest 节点")
-        val metadata = metadata(doc)
-        val nodes = manifest.getElementsByTagNameNS("*", "item")
-        val items = (0 until nodes.length).map { nodes.item(it) as Element }
-        fun decoded(value: String) = runCatching {
-            java.net.URLDecoder.decode(value.replace("+", "%2b"), "UTF-8")
-        }.getOrDefault(value)
-        var target = items.firstOrNull { decoded(it.getAttribute("href")) == decoded(href) }
-        if (target == null) {
-            target = doc.createElementNS(manifest.namespaceURI, manifest.prefix?.let { "$it:item" } ?: "item")
-            target.setAttribute("href", href)
-            target.setAttribute("media-type", mediaType)
-            manifest.appendChild(target)
-        }
-        var id = target.getAttribute("id")
-        if (id.isBlank()) {
-            val all = doc.getElementsByTagName("*")
-            val ids = (0 until all.length).map { (all.item(it) as Element).getAttribute("id") }.toSet()
-            id = "reamicro-cover"
-            while (id in ids) id += "-1"
-            target.setAttribute("id", id)
-        }
-        (items + target).distinct().forEach { item ->
-            val props = item.getAttribute("properties").split(Regex("\\s+"))
-                .filter { it.isNotBlank() && it != "cover-image" }.toMutableList()
-            if (item === target) props.add("cover-image")
-            if (props.isEmpty()) item.removeAttribute("properties")
-            else item.setAttribute("properties", props.joinToString(" "))
-        }
-        val metas = metadata.getElementsByTagNameNS("*", "meta")
-        val covers = (0 until metas.length).map { metas.item(it) as Element }
-            .filter { it.getAttribute("name") == "cover" }
-        if (covers.isEmpty()) {
-            val meta = doc.createElementNS(metadata.namespaceURI, metadata.prefix?.let { "$it:meta" } ?: "meta")
-            meta.setAttribute("name", "cover")
-            meta.setAttribute("content", id)
-            metadata.appendChild(meta)
-        } else covers.forEach { it.setAttribute("content", id) }
-        return replaceElement(replaceElement(text, "metadata", metadata), "manifest", manifest)
-    }
-
     internal fun replaceElement(text: String, name: String, node: Element): String {
         val output = StringWriter()
         val factory = TransformerFactory.newInstance()

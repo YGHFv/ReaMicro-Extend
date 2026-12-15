@@ -1,7 +1,6 @@
 package com.reamicro.fix.core
 
 object HookInstallReport {
-
     data class Entry(
         val feature: String,
         val name: String,
@@ -67,10 +66,4 @@ object HookInstallReport {
 
     fun failureDetails(): List<String> =
         snapshot().filterNot { it.ok }.map { "${it.id} <- ${it.error ?: "unknown"}" }
-
-    fun featureSummaries(): List<String> =
-        snapshot().groupBy { it.feature }.map { (feature, list) ->
-            "$feature ${list.count { it.ok }}/${list.size}"
-        }
-
 }

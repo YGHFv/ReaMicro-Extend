@@ -5,9 +5,6 @@ package com.reamicro.fix.ui.effect
 import android.annotation.SuppressLint
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -107,13 +104,10 @@ private class BgEffectNode(
     DrawModifierNode {
 
     private var animationJob: Job? = null
-    private var revealJob: Job? = null
     private var animTime: Float
         get() = state.animationTimeSeconds
         set(value) { state.animationTimeSeconds = value }
     private var startOffset: Float = 0f
-    private var revealAlpha: Float = 1f
-    private var drewFallback: Boolean = false
 
     override fun onAttach() {
         syncPlayback()
@@ -122,11 +116,6 @@ private class BgEffectNode(
     override fun onDetach() {
         animationJob?.cancel()
         animationJob = null
-        revealJob?.cancel()
-        revealJob = null
-
-        revealAlpha = 1f
-        drewFallback = false
     }
 
     fun update(
@@ -142,8 +131,6 @@ private class BgEffectNode(
         alpha: () -> Float,
         state: BgEffectState,
     ) {
-        val needsReveal = effectBackground && painter != null &&
-            (this.painter == null || !this.effectBackground) && drewFallback
         this.painter = painter
         this.preset = preset
         this.deviceType = deviceType
@@ -158,49 +145,18 @@ private class BgEffectNode(
             animationJob = null
             this.state = state
         }
-
         this.playing = playing
-        if (!effectBackground || painter == null) {
-            revealJob?.cancel()
-            revealJob = null
-            revealAlpha = 1f
-        } else if (needsReveal) {
-            drewFallback = false
-            if (isAttached) startReveal() else revealAlpha = 1f
-        }
         syncPlayback()
         invalidateDraw()
     }
 
     private fun syncPlayback() {
-        val shouldPlay = isAttached && playing && effectBackground &&
-            painter != null && revealAlpha >= 1f
+        val shouldPlay = isAttached && playing && effectBackground && painter != null
         if (shouldPlay) {
             if (animationJob?.isActive != true) startAnimation()
         } else {
             animationJob?.cancel()
             animationJob = null
-        }
-    }
-
-    private fun startReveal() {
-        revealJob?.cancel()
-        animationJob?.cancel()
-        animationJob = null
-        revealAlpha = 0f
-        revealJob = coroutineScope.launch {
-
-            animate(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 160, easing = LinearOutSlowInEasing),
-            ) { value, _ ->
-                revealAlpha = value.coerceIn(0f, 1f)
-                invalidateDraw()
-            }
-            revealAlpha = 1f
-            revealJob = null
-            syncPlayback()
         }
     }
 
@@ -226,7 +182,7 @@ private class BgEffectNode(
         drawRect(surface)
         val effectPainter = painter
         if (effectBackground && effectPainter != null) {
-            val alphaValue = (alpha() * revealAlpha).coerceIn(0f, 1f)
+            val alphaValue = alpha().coerceIn(0f, 1f)
             if (alphaValue > 0f) {
                 val drawHeight = if (isFullSize) size.height * 0.8f else size.height * 0.5f
 
@@ -239,8 +195,6 @@ private class BgEffectNode(
 
                 drawRect(effectPainter.brush, alpha = alphaValue)
             }
-        } else {
-            drewFallback = true
         }
         drawContent()
     }

@@ -5,11 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
-import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.mutableIntStateOf
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
 import com.reamicro.fix.epub.editor.AccountFontFiles
@@ -188,45 +189,6 @@ internal fun ReaMicroSettingsHook.renderFontLibraryContent(innerPaddings: Any, c
     renderHostLazyColumn(innerPaddings, listContent, composer)
 }
 
-internal fun ReaMicroSettingsHook.addSettingsFontChoiceRows(
-    activity: Activity,
-    card: LinearLayout,
-    colors: SettingsDialogColors,
-    currentSelection: String,
-    clearTitle: String,
-    onSelected: (String) -> Unit,
-): List<View> {
-    val rows = mutableListOf<View>()
-    fun addRow(selection: String, title: String, subtitle: String? = null) {
-        val current = sameFontSelection(currentSelection, selection)
-        val row = settingsDialogFontChoiceRow(
-            context = activity,
-            title = if (current) "$title  \u5f53\u524d" else title,
-            subtitle = subtitle,
-            selection = selection,
-            colors = colors,
-        ) {
-            onSelected(selection)
-        }
-        rows.add(row)
-        card.addView(row)
-    }
-    addRow("", clearTitle)
-    builtinFontSelections().forEach { option ->
-        addRow(option.value, option.title, option.subtitle)
-    }
-    val files = listFontFiles()
-    files.forEach { file ->
-        addRow(file.absolutePath, displayFontName(file.absolutePath), file.name)
-    }
-    if (files.isEmpty()) {
-        val row = settingsDialogStatus(activity, "\u5b57\u4f53\u5e93\u6682\u65e0\u5b57\u4f53\uff0c\u53ef\u5148\u5728\u5b57\u4f53\u7ba1\u7406\u4e2d\u6dfb\u52a0\u3002", colors)
-        rows.add(row)
-        card.addView(row)
-    }
-    return rows
-}
-
 internal fun ReaMicroSettingsHook.openSettingsFontSelectionDialog(
     activity: Activity,
     title: String,
@@ -235,37 +197,13 @@ internal fun ReaMicroSettingsHook.openSettingsFontSelectionDialog(
     onSelected: (String) -> Unit,
 ) {
     runCatching {
-        val colors = SettingsDialogColors(activity)
-        val dialog = settingsDialog(activity)
-        val card = settingsDialogCard(activity, colors)
-        fun addRow(selection: String, rowTitle: String, subtitle: String? = null) {
-            val current = sameFontSelection(currentSelection, selection)
-            card.addView(
-                settingsDialogFontChoiceRow(
-                    context = activity,
-                    title = if (current) "$rowTitle  \u5f53\u524d" else rowTitle,
-                    subtitle = subtitle,
-                    selection = selection,
-                    colors = colors,
-                ) {
-                    onSelected(selection)
-                    dialog.dismiss()
-                },
-            )
-        }
-        card.addView(settingsDialogTitle(activity, title, colors))
-        addRow("", clearTitle)
-        builtinFontSelections().forEach { option ->
-            addRow(option.value, option.title, option.subtitle)
-        }
-        val files = listFontFiles()
-        files.forEach { file ->
-            addRow(file.absolutePath, displayFontName(file.absolutePath), file.name)
-        }
-        if (files.isEmpty()) {
-            card.addView(settingsDialogHint(activity, "\u5b57\u4f53\u5e93\u6682\u65e0\u5b57\u4f53\uff0c\u53ef\u5148\u5728\u5b57\u4f53\u7ba1\u7406\u4e2d\u6dfb\u52a0\u3002", colors))
-        }
-        showSettingsDialog(dialog, settingsDialogScroll(activity, card), activity, 0.9f)
+        showHostFontPickerSheet(
+            activity = activity,
+            title = title,
+            currentSelection = currentSelection,
+            clearTitle = clearTitle,
+            onSelected = onSelected,
+        )
     }.onFailure {
         showToast("\u6253\u5f00\u5b57\u4f53\u9009\u62e9\u5931\u8d25")
         HookRuntime.log("$LOG_PREFIX open settings font selection failed: ${it.stackTraceToString()}")
@@ -305,9 +243,28 @@ internal fun ReaMicroSettingsHook.androidTypefaceForFontSelection(selection: Str
     if (selection.isBlank()) return null
     if (selection == FAMILY_SYSTEM) return Typeface.DEFAULT
     val activity = activityProvider() ?: return null
+    if (selection == FAMILY_SOURCE_HAN_SERIF) {
+        return EmbeddedHostUi.nativeTypeface(activity) ?: Typeface.SERIF
+    }
     val file = resolveAccountFontFile(activity, selection) ?: return null
     return runCatching { Typeface.createFromFile(file) }.getOrNull()
 }
+
+internal fun ReaMicroSettingsHook.resolveHighlightPreviewTypeface(
+    activity: Activity,
+    selection: String,
+): Typeface {
+    val globalSelection = settings.refreshFontSettings().globalFamily
+    for (candidate in highlightPreviewFontSelections(selection, globalSelection)) {
+        androidTypefaceForFontSelection(candidate)?.let { return it }
+    }
+    return EmbeddedHostUi.uiTypeface(activity)
+        ?: EmbeddedHostUi.nativeTypeface(activity)
+        ?: Typeface.DEFAULT
+}
+
+internal fun highlightPreviewFontSelections(styleSelection: String, globalSelection: String): List<String> =
+    listOf(styleSelection.trim(), globalSelection.trim()).filter(String::isNotBlank).distinct()
 
 internal fun ReaMicroSettingsHook.fontSelectionSummary(value: String, fallback: String): String =
     if (value.isBlank()) fallback else displayFontName(value)
@@ -330,16 +287,18 @@ internal fun ReaMicroSettingsHook.setFontSelection(target: FontPickerTarget, val
             return false
         }
     }
-    when (target) {
-        FontPickerTarget.Global -> {
-            val changed = !sameFontSelection(currentFontSelection(target), value)
-            settings.setFontGlobalFamily(value)
-            if (changed) onGlobalFontChanged()
+    val globalChanged = target == FontPickerTarget.Global && !sameFontSelection(currentFontSelection(target), value)
+    if (!saveSetting("font_${target.name}") {
+        when (target) {
+            FontPickerTarget.Global -> settings.setFontGlobalFamily(value)
+            FontPickerTarget.SongMapping -> settings.setFontSongMapping(value)
+            FontPickerTarget.KaiMapping -> settings.setFontKaiMapping(value)
+            FontPickerTarget.DialogueHighlight -> settings.setReaderDialogueHighlightFontFamily(value)
         }
-        FontPickerTarget.SongMapping -> settings.setFontSongMapping(value)
-        FontPickerTarget.KaiMapping -> settings.setFontKaiMapping(value)
-        FontPickerTarget.DialogueHighlight -> settings.setReaderDialogueHighlightFontFamily(value)
+    }) {
+        return false
     }
+    if (globalChanged) onGlobalFontChanged()
     return true
 }
 
@@ -557,14 +516,19 @@ internal fun ReaMicroSettingsHook.clearDeletedFontSelection(file: File) {
     if (sameFontSelection(settings.dialogueHighlightSettings().fontFamily, selection)) settings.setReaderDialogueHighlightFontFamily("")
 }
 
-internal fun ReaMicroSettingsHook.fontExpandedState(initialValue: Boolean): Any {
-    fontExpandedUiState?.let { return it }
-    return mutableBooleanState(initialValue).also { fontExpandedUiState = it }
-}
-
 internal fun ReaMicroSettingsHook.fontLibraryVersionState(): Any {
     fontLibraryVersionUiState?.let { return it }
     return mutableState(0).also { fontLibraryVersionUiState = it }
+}
+
+// The highlight sheet uses the module's Compose runtime, not the host's reflected state.
+internal fun fontSettingsVersionState(): MutableIntState = mutableIntStateOf(0)
+
+internal fun ReaMicroSettingsHook.fontSettingsVersionValue(): Int =
+    fontSettingsVersionUiState.intValue
+
+internal fun ReaMicroSettingsHook.bumpFontSettingsVersion() {
+    fontSettingsVersionUiState.intValue++
 }
 
 internal fun ReaMicroSettingsHook.fontLibraryVersionValue(): Int =
@@ -581,6 +545,7 @@ internal fun ReaMicroSettingsHook.bumpFontLibraryVersion() {
         cachedFontFiles = emptyList()
     }
     synchronized(previewFontFamilyCache) { previewFontFamilyCache.clear() }
+    bumpFontSettingsVersion()
 }
 
 internal fun ReaMicroSettingsHook.pendingDeleteFontState(): Any {

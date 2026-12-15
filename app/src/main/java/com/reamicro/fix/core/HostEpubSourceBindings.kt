@@ -33,12 +33,30 @@ internal object HostEpubSourceBindings {
         fun required(role: String, target: Any): Any = requireNotNull(value(role, target)) { "Missing EPUB $role" }
         fun imageMode(document: Any): Any? = if ("class:imageMode" in values)
             method("imageMode").invoke(null, value("document.imageModeSource", document)) else null
-        fun parseBody(node: Any, builder: Any, sheets: Any, directory: String, fullScreen: Boolean, imageMode: Any?): Any {
-            val args = listOf(node, builder, sheets, directory, fullScreen) +
-                if (method("body.parse").parameterCount == 6) listOf(requireNotNull(imageMode).also {
-                    require(type("imageMode").isInstance(it)) { "图片分页模式与宿主不匹配" }
-                }) else emptyList()
-            return requireNotNull(method("body.parse").invoke(null, *args.toTypedArray()))
+        fun textConverter(role: String, owner: Any): Any? =
+            if ("class:textConverter" in values) value("$role.textConverter", owner) else null
+        fun textAtSourceOffsets(original: String, converter: Any?): String? {
+            if (converter == null) return original
+            val displayed = method("textConverter.convert").invoke(converter, original) as String
+            // Source offsets remain valid only when UTF-16 length and surrogate boundaries match.
+            if (displayed == original) return original
+            return displayed.takeIf {
+                it.length == original.length && original.indices.all { i ->
+                    original[i].isHighSurrogate() == it[i].isHighSurrogate() &&
+                        original[i].isLowSurrogate() == it[i].isLowSurrogate()
+                }
+            }
+        }
+        fun parseBody(node: Any, builder: Any, sheets: Any, directory: String, fullScreen: Boolean,
+            imageMode: Any?, textConverter: Any?): Any {
+            val parse = method("body.parse")
+            val args = mutableListOf<Any?>(node, builder, sheets, directory, fullScreen)
+            if (parse.parameterCount >= 6) {
+                require(type("imageMode").isInstance(imageMode)) { "图片分页模式与宿主不匹配" }
+                args.add(imageMode)
+            }
+            if (parse.parameterCount == 7) args.add(textConverter)
+            return requireNotNull(parse.invoke(null, *args.toTypedArray()))
         }
         fun parse(source: String, baseUri: String): Any {
             val tree = constructor("htmlTree").newInstance()
@@ -180,8 +198,14 @@ internal object HostEpubSourceBindings {
         field("document.directory", "document", string); field("sheets.rules", "sheets", List::class.java)
         check(c.constructor("sheets").let { it.declaringClass == c.type("sheets") && it.parameterTypes.toList() == listOf(List::class.java) })
         val imageModes = if ("class:imageMode" in c.values) listOf(c.type("imageMode")) else emptyList()
+        val textConverters = if ("class:textConverter" in c.values) listOf(c.type("textConverter")) else emptyList()
+        if (textConverters.isNotEmpty()) {
+            check(imageModes.isNotEmpty() && !c.type("textConverter").isPrimitive)
+            field("document.textConverter", "document", c.type("textConverter"))
+            method("textConverter.convert", c.type("textConverter"), listOf(string), string)
+        }
         check(c.method("body.parse").let { Modifier.isStatic(it.modifiers) && it.parameterTypes.toList() ==
-            listOf(c.type("node"), c.type("builder"), c.type("sheets"), string, bool) + imageModes &&
+            listOf(c.type("node"), c.type("builder"), c.type("sheets"), string, bool) + imageModes + textConverters &&
             it.returnType == c.type("container") })
         method("document.fullScreen", c.type("document"), emptyList(), bool)
         if (imageModes.isNotEmpty()) {

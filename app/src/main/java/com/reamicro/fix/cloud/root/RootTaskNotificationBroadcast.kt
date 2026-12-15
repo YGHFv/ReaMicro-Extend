@@ -1,6 +1,7 @@
 package com.reamicro.fix.cloud.root
 
 import com.reamicro.fix.notification.CloudTaskNotifications
+import com.reamicro.fix.cloud.local.MerchantTransport
 
 internal data class RootTaskNotificationBroadcast(
     val id: String,
@@ -14,6 +15,7 @@ internal data class RootTaskNotificationBroadcast(
     val phase: String = "",
     val eventAt: Long = 0L,
     val accountGeneration: String = "",
+    val merchantTransportType: String = "",
 )
 
 /** 组件名必须是「包名/类名」，裸类名会让 am 直接抛 Bad component name。 */
@@ -64,4 +66,5 @@ private fun notificationExtras(message: RootTaskNotificationBroadcast): List<Pai
     CloudTaskNotifications.EXTRA_TASK_TYPE to message.taskType,
     CloudTaskNotifications.EXTRA_PHASE to message.phase,
     CloudTaskNotifications.EXTRA_EVENT_AT to message.eventAt.toString(),
-)
+) + if (message.taskType == "traveling_merchant" && message.merchantTransportType.isNotBlank())
+    listOf(MerchantTransport.TYPE to message.merchantTransportType) else emptyList()

@@ -7,11 +7,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Looper
-import android.util.Base64
 import android.util.Xml
 import androidx.core.content.ContextCompat
 import com.reamicro.fix.core.HookInstallReport
@@ -30,7 +27,6 @@ import java.io.FileInputStream
 import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -370,20 +366,6 @@ internal fun WebDavDriveHook.closeStorageForReload() {
 internal fun WebDavDriveHook.canUseCloudExtendedDisplay(): Boolean =
     settingsProvider().canUseCloudExtendedDisplay
 
-internal fun decodeOnlineDataImage(url: String): Bitmap? {
-    if (!url.startsWith("data:image/", ignoreCase = true)) return null
-    val commaIndex = url.indexOf(',')
-    if (commaIndex <= 0 || commaIndex >= url.length - 1) return null
-    val metadata = url.take(commaIndex).lowercase(Locale.ROOT)
-    val payload = url.substring(commaIndex + 1)
-    val bytes = if (metadata.contains(";base64")) {
-        Base64.decode(payload, Base64.DEFAULT)
-    } else {
-        URLDecoder.decode(payload, "UTF-8").toByteArray(Charsets.UTF_8)
-    }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-}
-
 internal fun WebDavDriveHook.setTrackedWorkState(
     tracker: Any,
     id: String,
@@ -450,20 +432,6 @@ internal fun WebDavDriveHook.findLocalBookById(
     checkCurrent()
     check(AccountHostRuntime.isCurrentStorage(storageIdentity, activityProvider())) { "账号已切换，请重新操作" }
     return book?.takeIf { it.callLong("getId") == bookId && it.callLong("getUid") == storageIdentity.accountId }
-}
-
-internal fun WebDavDriveHook.findLocalBookByUuid(uid: Long, uuid: String): Any? {
-    if (uid < 0L || uuid.isBlank()) return null
-    val identity = AccountHostRuntime.storageSnapshot(activityProvider()) ?: return null
-    if (identity.accountId != uid) return null
-    val host = requireNotNull(com.reamicro.fix.core.HostStorageBindings.library)
-    val shelf = currentBookshelfRepository() ?: return null
-    val method = host.method("findUuid")
-    val values = mapOf<Int, Any?>(host.value("findUuid.uid") to uid, host.value("findUuid.uuid") to uuid)
-    val args = method.parameterTypes.indices.filter { it != host.value("findUuid.continuation") }.map(values::getValue)
-    val book = invokeSuspendBlocking(method, host.field("repository.dao").get(shelf), *args.toTypedArray())
-    if (!AccountHostRuntime.isCurrentStorage(identity, activityProvider())) return null
-    return book?.takeIf { it.callLong("getUid") == uid && it.callString("getUuid") == uuid }
 }
 
 internal fun WebDavDriveHook.updateLocalBook(
@@ -620,8 +588,6 @@ internal fun exportFileName(book: Any): String =
 internal fun isBaiduTitle(title: String): Boolean =
     title.contains("百度") || title.contains("Baidu")
 
-internal fun WebDavDriveHook.newThirdLoginRoute(): Any =
-    requireNotNull(com.reamicro.fix.core.HostStorageBindings.routes).constructor("login").newInstance(BACKUP_TYPE_WEBDAV)
 internal fun WebDavDriveHook.newStorageRoute(type: Int = BACKUP_TYPE_WEBDAV): Any =
     requireNotNull(com.reamicro.fix.core.HostStorageBindings.routes).constructor("storage").newInstance(type)
 internal fun WebDavDriveHook.newHomeRoute(): Any =
@@ -652,27 +618,10 @@ internal fun popBackStack(navGraphScope: Any) {
 internal fun WebDavDriveHook.flowOf(value: Any): Any =
     com.reamicro.fix.core.HostPagingData(classLoader).singleFlow(value)
 
-internal fun WebDavDriveHook.emptyBaiduAuth(): Any =
-    newBaiduAuth(
-        "",
-        "time",
-        "1",
-        "",
-        0L,
-        0L,
-        "/",
-        "",
-    )
-
-internal fun WebDavDriveHook.emptyCloudUserInfo(): Any =
-    newCloudUserInfo("", "", "", "", "", null, 0L, 0L)
-
 internal fun WebDavDriveHook.emptyPagingData(): Any = pagingDataFrom(emptyList())
 
 internal fun WebDavDriveHook.pagingDataFrom(items: List<Any>): Any =
     com.reamicro.fix.core.HostPagingData(classLoader).from(items)
-
-
 
 internal fun WebDavDriveHook.emptyFlow(): Any = com.reamicro.fix.core.HostPagingData(classLoader).emptyFlow()
 
@@ -902,9 +851,6 @@ internal fun WebDavDriveHook.newOnlineCompletionLocalBook(path: String, result: 
     return host.create(values.filterKeys { it in host.properties })
 }
 
-internal fun WebDavDriveHook.emptyCloudBook(): Any =
-    requireNotNull(requireNotNull(com.reamicro.fix.core.HostStorageBindings.records).field("book.empty").get(null))
-
 internal fun isSupportedBookFile(name: String): Boolean =
     BOOK_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }
 
@@ -1110,21 +1056,6 @@ internal fun bookDirectorySize(bookDir: File): Long =
 
 internal fun onlineCompletionFailedLogFile(bookDir: File): File =
     File(bookDir, "OEBPS/$ONLINE_COMPLETION_FAILED_CHAPTER_LOG")
-
-internal fun WebDavDriveHook.findLocalBookByUrl(bookshelf: Any, url: String): Any? {
-    if (url.isBlank()) return null
-    val host = requireNotNull(com.reamicro.fix.core.HostStorageBindings.library)
-    val flow = requireNotNull(host.method("liveUri").invoke(bookshelf, url))
-    return firstFlowValue(flow)
-}
-
-internal fun currentOnlineCompletionBooksDir(bookshelf: Any): Any {
-    val host = requireNotNull(com.reamicro.fix.core.HostStorageBindings.library)
-    val storage = requireNotNull(host.field("repository.storage").get(bookshelf))
-    val uid = (host.field("storage.uid").get(storage) as? Number)?.toLong()?.takeIf { it > 0L }
-        ?: error("阅微书库目录不可用：当前用户 UID 未找到")
-    return requireNotNull(host.method("books").invoke(storage, uid)) { "阅微书库目录不可用" }
-}
 
 internal fun sendOnlineCompletionCancelBroadcastToModule(context: Context, id: Int, key: String): Boolean =
     runCatching {
@@ -1412,8 +1343,6 @@ internal fun nativeOpfMetadataText(opf: Any, role: String): String {
     val entry = host.read("metadata.$role", metadata)
     return host.read(if (role == "title") "title.value" else "identifier.value", entry)?.toString().orEmpty()
 }
-internal fun WebDavDriveHook.newKotlinPair(first: Any?, second: Any?): Any =
-    requireNotNull(com.reamicro.fix.core.HostStorageBindings.imports).constructor("pair").newInstance(first, second)
 internal fun WebDavDriveHook.platformFile(file: File): Any =
     requireNotNull(com.reamicro.fix.core.HostRuntimeBindings.files).from(file)
 
@@ -1432,10 +1361,6 @@ internal fun WebDavDriveHook.platformFileString(platformFile: Any, methodName: S
 internal fun WebDavDriveHook.invokeSuspendBlocking(method: Method, target: Any?, vararg args: Any?): Any? =
         com.reamicro.fix.core.HostCoroutines.invoke(classLoader, method, target, *args)
 
-internal fun WebDavDriveHook.emptyCoroutineContext(): Any =
-    com.reamicro.fix.core.HostCoroutines.emptyContext(classLoader)
-internal fun WebDavDriveHook.coroutineSuspended(): Any =
-    com.reamicro.fix.core.HostCoroutines.suspended(classLoader)
 internal fun WebDavDriveHook.newWorkHandle(id: String, state: Any): Any =
     newNativeWorkHandle(id, com.reamicro.fix.core.HostWorkBindings.requireCurrent().stateFlow(state))
 

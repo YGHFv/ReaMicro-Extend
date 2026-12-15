@@ -2,6 +2,9 @@ package com.reamicro.fix.cloud.api
 
 import com.reamicro.fix.settings.ModuleSettings
 import com.reamicro.fix.settings.ReaderHighlightStyle
+import com.reamicro.fix.settings.readerHighlightCssBackgroundPath
+import com.reamicro.fix.settings.restoreReaderHighlightStyleImages
+import com.reamicro.fix.settings.writeReaderHighlightStyleImages
 import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
@@ -16,17 +19,22 @@ internal fun readHighlightStylePayload(
     assetDir: File? = null,
 ): ReaderHighlightStyle {
     val id = styleRoot.optString("id").trim().ifBlank { fallbackId }
-    return ReaderHighlightStyle(
+    val style = ReaderHighlightStyle(
         id = id,
         name = styleRoot.optString("name").ifBlank { id },
         color = styleRoot.optString("color").ifBlank { ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_COLOR },
         fontFamily = styleRoot.optString("fontFamily"),
         css = styleRoot.optString("css"),
-        ninePatchPath = restoreHighlightStyleImage(styleRoot.optJSONObject("ninePatchFile"), assetDir)
-            ?: styleRoot.optString("ninePatchPath"),
+        ninePatchPath = styleRoot.optString("ninePatchPath"),
         ninePatchSlice = styleRoot.optString("ninePatchSlice"),
-
+        darkUsesLight = styleRoot.optBoolean("darkUsesLight", true),
+        darkColor = styleRoot.optString("darkColor"),
+        darkFontFamily = styleRoot.optString("darkFontFamily"),
+        darkCss = styleRoot.optString("darkCss"),
+        darkNinePatchPath = styleRoot.optString("darkNinePatchPath"),
+        darkNinePatchSlice = styleRoot.optString("darkNinePatchSlice"),
     )
+    return restoreReaderHighlightStyleImages(styleRoot, style) { restoreHighlightStyleImage(it, assetDir) }
 }
 
 internal fun writeHighlightStylePayload(style: ReaderHighlightStyle): ByteArray {
@@ -37,7 +45,14 @@ internal fun writeHighlightStylePayload(style: ReaderHighlightStyle): ByteArray 
         .put("fontFamily", style.fontFamily)
         .put("css", style.css)
         .put("ninePatchSlice", style.ninePatchSlice)
-    highlightStyleImageJson(style.ninePatchPath)?.let { styleJson.put("ninePatchFile", it) }
+        .put("darkUsesLight", style.darkUsesLight)
+        .put("darkColor", style.darkColor)
+        .put("darkFontFamily", style.darkFontFamily)
+        .put("darkCss", style.darkCss)
+        .put("darkNinePatchSlice", style.darkNinePatchSlice)
+    style.ninePatchPath.takeIf { it.startsWith("asset://") }?.let { styleJson.put("ninePatchPath", it) }
+    style.darkNinePatchPath.takeIf { it.startsWith("asset://") }?.let { styleJson.put("darkNinePatchPath", it) }
+    writeReaderHighlightStyleImages(styleJson, style, ::highlightStyleImageJson)
     return JSONObject()
         .put("schemaVersion", PAYLOAD_SCHEMA_VERSION)
         .put("style", styleJson)
@@ -46,7 +61,9 @@ internal fun writeHighlightStylePayload(style: ReaderHighlightStyle): ByteArray 
 }
 
 internal fun highlightStyleUsesLocalAssets(style: ReaderHighlightStyle): Boolean =
-    File(style.ninePatchPath).isFile
+    listOfNotNull(style.ninePatchPath, style.darkNinePatchPath,
+        readerHighlightCssBackgroundPath(style.css), readerHighlightCssBackgroundPath(style.darkCss))
+        .any { File(it).isFile }
 
 private fun highlightStyleImageJson(path: String): JSONObject? {
     val file = File(path)

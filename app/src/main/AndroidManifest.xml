@@ -1,11 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Effects are gated at API 33; older devices keep the app's solid-surface UI. -->
-    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur,top.yukonga.miuix.kmp.glass" />
+    <!-- Effects are gated at API 31/33/34; older devices keep the app's solid-surface UI. -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur,top.yukonga.miuix.kmp.glass,com.itos.coui,com.itos.coui.icons" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -14,6 +15,7 @@
         <package android:name="app.zhendong.reamicro" />
         <package android:name="app.zhendong.reamicro.fix" />
         <package android:name="com.reamicro.fix" />
+        <provider android:authorities="miui.statusbar.notification.public" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
@@ -28,6 +30,8 @@
         android:theme="@style/AppTheme"
         android:enableOnBackInvokedCallback="false"
         android:usesCleartextTraffic="true">
+
+        <meta-data android:name="android.vivo_nightmode_support" android:value="false" />
 
         <receiver android:name=".cloud.root.RootTaskSyncReceiver" android:exported="true"
             android:permission="android.permission.DUMP">
@@ -56,6 +60,8 @@
             android:authorities="com.reamicro.fix.api-settings"
             android:exported="true"
             android:grantUriPermissions="true" />
+
+        <receiver android:name=".notification.NotificationDismissalReceiver" android:exported="false" />
 
         <receiver
             android:name=".notification.OnlineCompletionNotificationReceiver"

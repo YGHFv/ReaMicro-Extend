@@ -158,22 +158,6 @@ internal fun ReaMicroSettingsHook.drawPreviewNineSlice(canvas: Canvas, bitmap: B
     }
 }
 
-internal fun ReaMicroSettingsHook.drawPreviewCoverBitmap(canvas: Canvas, bitmap: Bitmap, dst: Rect) {
-    if (dst.width() <= 0 || dst.height() <= 0 || bitmap.width <= 0 || bitmap.height <= 0) return
-    val srcAspect = bitmap.width.toFloat() / bitmap.height.toFloat()
-    val dstAspect = dst.width().toFloat() / dst.height().toFloat()
-    val src = if (srcAspect > dstAspect) {
-        val width = (bitmap.height * dstAspect).toInt().coerceIn(1, bitmap.width)
-        val left = (bitmap.width - width) / 2
-        Rect(left, 0, left + width, bitmap.height)
-    } else {
-        val height = (bitmap.width / dstAspect).toInt().coerceIn(1, bitmap.height)
-        val top = (bitmap.height - height) / 2
-        Rect(0, top, bitmap.width, top + height)
-    }
-    canvas.drawBitmap(bitmap, src, dst, null)
-}
-
 internal fun ReaMicroSettingsHook.drawPreviewCssBorder(canvas: Canvas, rect: Rect, box: PreviewBoxStyle) {
     if (box.borderWidthPx <= 0f || box.borderColor == null || rect.width() <= 0 || rect.height() <= 0) return
     val inset = box.borderWidthPx / 2f
@@ -194,12 +178,9 @@ internal fun ReaMicroSettingsHook.previewBoxStyle(css: String, density: Float): 
     val values = readerHighlightCssProperties(css)
     val padding = previewCssBoxEdges(values, "padding", density).scale(PREVIEW_REEDEN_BOX_EDGE_SCALE)
     val margin = previewCssBoxEdges(values, "margin", density).scale(PREVIEW_REEDEN_BOX_EDGE_SCALE)
-    val border = values["border"].orEmpty()
-    val borderWidth = values["border-width"]?.let { previewCssSizePx(it, density) }
-        ?: Regex("""(\d+(?:\.\d+)?)px""").find(border)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.let { it * density }
-        ?: 0f
-    val borderColor = parseSettingsColor(values["border-color"].orEmpty())
-        ?: Regex("""rgba?\([^)]+\)|#[0-9a-fA-F]{6,8}""").find(border)?.value?.let(::parseSettingsColor)
+    val border = com.reamicro.fix.reader.ReaderHighlightCss.border(values)
+    val borderWidth = border.first?.let { previewCssSizePx(it, density) } ?: 0f
+    val borderColor = border.second
     return PreviewBoxStyle(
         paddingLeftPx = padding.left,
         paddingTopPx = padding.top,
@@ -212,7 +193,6 @@ internal fun ReaMicroSettingsHook.previewBoxStyle(css: String, density: Float): 
         borderWidthPx = borderWidth,
         borderColor = borderColor,
         radiusPx = values["border-radius"]?.let { previewCssSizePx(it, density) } ?: 0f,
-        backgroundSize = values["background-size"].orEmpty(),
     )
 }
 
@@ -228,21 +208,13 @@ internal fun ReaMicroSettingsHook.previewCssBoxEdges(values: Map<String, String>
     return PreviewBoxEdges(left = left, top = top, right = right, bottom = bottom)
 }
 
-internal fun ReaMicroSettingsHook.previewCssSizePx(value: String, density: Float): Float {
-    val trimmed = value.trim().lowercase()
-    val number = Regex("""-?\d+(?:\.\d+)?""").find(trimmed)?.value?.toFloatOrNull() ?: return 0f
-    return when {
-        trimmed.endsWith("px") -> number * density
-        trimmed.endsWith("dp") -> number * density
-        trimmed.endsWith("em") -> number * 16f * density
-        trimmed.endsWith("rem") -> number * 16f * density
-        else -> number * density
-    }.coerceAtLeast(0f)
-}
+internal fun ReaMicroSettingsHook.previewCssSizePx(value: String, density: Float): Float =
+    com.reamicro.fix.reader.ReaderHighlightCss.boxPixels(value, density)
 
 internal fun ReaMicroSettingsHook.parseSettingsColor(value: String): Int? {
     val trimmed = value.trim()
     if (trimmed.isBlank()) return null
+    com.reamicro.fix.reader.ReaderHighlightCss.color(trimmed)?.let { return it }
     runCatching { Color.parseColor(trimmed) }.getOrNull()?.let { return it }
     val groups = Regex("""rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([0-9.]+))?\s*\)""")
         .find(trimmed)
@@ -1060,9 +1032,6 @@ internal fun ReaMicroSettingsHook.applyCurrentRotation() {
     RotationOrientationController.apply(activity, settings.snapshot())
 }
 
-internal fun ReaMicroSettingsHook.hasManualEditFeature(): Boolean =
-    com.reamicro.fix.core.HostManualEditBindings.publisher != null
-
 internal fun ReaMicroSettingsHook.applyYouShuSourceEnabled(groupId: String, updateChecked: (Boolean) -> Unit) {
     if (!saveSetting(groupId) { settings.setAssociationSearchSourceEnabled(groupId, true) }) return
     updateChecked(true)
@@ -1236,7 +1205,6 @@ internal fun ReaMicroSettingsHook.importExternalJson(activity: Activity, bytes: 
 }
 
 internal fun ReaMicroSettingsHook.detectExternalImportKind(bytes: ByteArray): ExternalImportKind {
-
     if (bytes.size >= 4 && bytes[0] == 'R'.code.toByte() && bytes[1] == 'E'.code.toByte() &&
         bytes[2] == 'D'.code.toByte() && bytes[3] == 1.toByte()
     ) {
@@ -1279,14 +1247,6 @@ internal fun ReaMicroSettingsHook.combinedClickableModifier(
 ): Any = nativeUi.combinedClickable(baseModifier,
     functionProxy("${name}LongClick", FUNCTION0_CLASS) { onLongClick(); targetUnit() },
     functionProxy("${name}Click", FUNCTION0_CLASS) { onClick(); targetUnit() })
-internal fun ReaMicroSettingsHook.listItemDefaultMask(hasSupporting: Boolean, hasTrailing: Boolean): Int {
-    var mask = 4 or 16 or 128 or 256
-    if (!hasSupporting) mask = mask or 8
-    if (!hasTrailing) mask = mask or 32
-    return mask
-}
-
-internal fun ReaMicroSettingsHook.switchModifier(): Any = nativeUi.height(modifierInstance(), udp(44))
 internal fun ReaMicroSettingsHook.dividerModifier(): Any = nativeUi.padding(modifierInstance(), udp(16), 0f, 0f, 0f)
 internal fun ReaMicroSettingsHook.transparentListItemColors(composer: Any): Any = nativeUi.listColors(composer)
 internal fun ReaMicroSettingsHook.switchColors(composer: Any): Any {
@@ -1301,26 +1261,6 @@ internal fun ReaMicroSettingsHook.rememberBooleanState(composer: Any, initialVal
     if (remembered !== ui.value("emptyRemembered")) return requireNotNull(remembered)
     return mutableBooleanState(initialValue).also { ui.instance("updateRemember", composer, it) }
 }
-internal fun ReaMicroSettingsHook.associationExpandedState(initialValue: Boolean): Any {
-    associationExpandedUiState?.let { return it }
-    return mutableBooleanState(initialValue).also { associationExpandedUiState = it }
-}
-
-internal fun ReaMicroSettingsHook.readerExpandedState(initialValue: Boolean): Any {
-    readerExpandedUiState?.let { return it }
-    return mutableBooleanState(initialValue).also { readerExpandedUiState = it }
-}
-
-internal fun ReaMicroSettingsHook.accountExpandedState(initialValue: Boolean): Any {
-    accountExpandedUiState?.let { return it }
-    return mutableBooleanState(initialValue).also { accountExpandedUiState = it }
-}
-
-internal fun ReaMicroSettingsHook.cloudExpandedState(initialValue: Boolean): Any {
-    cloudExpandedUiState?.let { return it }
-    return mutableBooleanState(initialValue).also { cloudExpandedUiState = it }
-}
-
 internal fun ReaMicroSettingsHook.accountSwitchExpandedState(initialValue: Boolean): Any {
     accountSwitchExpandedUiState?.let { return it }
     return mutableBooleanState(initialValue).also { accountSwitchExpandedUiState = it }
@@ -1329,11 +1269,6 @@ internal fun ReaMicroSettingsHook.accountSwitchExpandedState(initialValue: Boole
 internal fun ReaMicroSettingsHook.accountDataExportExpandedState(initialValue: Boolean): Any {
     accountDataExportExpandedUiState?.let { return it }
     return mutableBooleanState(initialValue).also { accountDataExportExpandedUiState = it }
-}
-
-internal fun ReaMicroSettingsHook.rotationExpandedState(initialValue: Boolean): Any {
-    rotationExpandedUiState?.let { return it }
-    return mutableBooleanState(initialValue).also { rotationExpandedUiState = it }
 }
 
 internal fun ReaMicroSettingsHook.accountListVersionState(): Any {
@@ -1386,13 +1321,9 @@ internal fun ReaMicroSettingsHook.setStateValue(state: Any, value: Any?) { requi
 internal fun ReaMicroSettingsHook.colorScheme(composer: Any): Any = nativeUi.theme(composer, "getColorScheme")
 internal fun ReaMicroSettingsHook.typography(composer: Any): Any = nativeUi.theme(composer, "getTypography")
 internal fun ReaMicroSettingsHook.spacedBy(value: Int): Any = nativeUi.spacedBy(udp(value))
-internal fun ReaMicroSettingsHook.arrangementStart(): Any = requireNotNull(com.reamicro.fix.core.HostUiBindings.current).value("rowStart")
 internal fun ReaMicroSettingsHook.arrangementTop(): Any = nativeUi.top()
 internal fun ReaMicroSettingsHook.alignmentStart(): Any = nativeUi.start()
-internal fun ReaMicroSettingsHook.alignmentCenter(): Any = nativeUi.center()
-internal fun ReaMicroSettingsHook.alignmentCenterVertically(): Any = nativeUi.centerVertically()
 internal fun ReaMicroSettingsHook.modifierInstance(): Any = nativeUi.modifier()
-internal fun ReaMicroSettingsHook.composerEmpty(): Any = requireNotNull(com.reamicro.fix.core.HostUiBindings.current).value("emptyRemembered")
 internal fun ReaMicroSettingsHook.udp(value: Int): Float = nativeUi.dp(value)
 internal fun ReaMicroSettingsHook.udp(value: Double): Float = nativeUi.dp(value)
 internal fun ReaMicroSettingsHook.composableLambda(key: Int, functionClassName: String, block: (Array<Any?>?) -> Any?): Any =

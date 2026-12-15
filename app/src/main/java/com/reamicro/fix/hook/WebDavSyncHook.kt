@@ -195,7 +195,7 @@ internal class WebDavSyncHook(
                     it.className == comparison.declaringClass.name && it.methodName == comparison.name
                 }
                 val caller = frames.getOrNull(comparisonIndex + 1)
-                if (comparisonIndex >= 0 && caller?.className == planner.declaringClass.name &&
+                if (comparisonIndex >= 0 && caller != null && caller.className == planner.declaringClass.name &&
                     caller.methodName == planner.name) param.result = true
             }
         })

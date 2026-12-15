@@ -70,14 +70,16 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.rememberCouiTextStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
+import top.yukonga.miuix.kmp.squircle.isSquircleEnabled
 import top.yukonga.miuix.kmp.squircle.addSquircleRect
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -119,7 +121,8 @@ internal fun LauncherIconPickerCard(
     iconChangeRequest: LauncherIconReturnToHome.Request?,
     onAnimationFinished: (LauncherIconReturnToHome.Request) -> Unit,
 ) {
-    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val coui = isModuleCouiStyle()
+    val isDark = modulePageBackgroundColor().luminance() < 0.5f
     val motion = remember { IconSwitchMotion(current, isDark) }
     val geometry = remember { IconGridGeometry() }
     val haptic = LocalHapticFeedback.current
@@ -134,11 +137,11 @@ internal fun LauncherIconPickerCard(
         onFinished(request)
     }
 
-    Card(
+    ModuleCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .padding(bottom = 12.dp),
+            .padding(horizontal = if (coui) CouiPageDefaults.horizontalMargin else 12.dp)
+            .padding(bottom = if (coui) CouiPageDefaults.groupSpacing else 12.dp),
         insideMargin = PaddingValues(0.dp),
     ) {
         Box {
@@ -419,9 +422,9 @@ private fun IconHero(motion: IconSwitchMotion) {
             HeroLayers(motion) { style ->
                 Text(
                     text = stringResource(style.labelRes),
-                    style = MiuixTheme.textStyles.title4,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    style = moduleTitleTextStyle(),
+                    fontWeight = if (isModuleCouiStyle()) FontWeight.Medium else FontWeight.SemiBold,
+                    color = moduleOnSurfaceColor(),
                     maxLines = 1,
                     modifier = Modifier.graphicsLayer { motion.labelLayer(this, style, travel * 0.4f) },
                 )
@@ -446,7 +449,7 @@ private fun IconGrid(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val squircle = LocalSquircleEnabled.current
+    val squircle = isSquircleEnabled()
     Layout(
         content = content,
         modifier = modifier
@@ -543,16 +546,21 @@ private fun LauncherIconTile(
                 .padding(TileInset),
         )
         Spacer(Modifier.height(8.dp))
+        val coui = isModuleCouiStyle()
         Text(
             text = stringResource(style.labelRes),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
+            style = if (coui) rememberCouiTextStyle(CouiTextKind.GroupTitle)
+                else MiuixTheme.textStyles.main.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            color = MiuixTheme.colorScheme.onSurface,
+            color = when {
+                !coui -> moduleOnSurfaceColor()
+                selected -> moduleAccentColor()
+                else -> moduleSecondaryTextColor()
+            },
             modifier = Modifier.graphicsLayer {
-                alpha = 0.56f + 0.44f * motion.focus(cell)
+                alpha = if (coui) 1f else 0.56f + 0.44f * motion.focus(cell)
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
         )
@@ -563,8 +571,8 @@ private fun LauncherIconTile(
 @Composable
 private fun LauncherIconGraphic(style: ModuleIconStyle, modifier: Modifier = Modifier) {
     val background = colorResource(style.background)
-    val squircle = LocalSquircleEnabled.current
-    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val squircle = isSquircleEnabled()
+    val isDark = modulePageBackgroundColor().luminance() < 0.5f
     Image(
         painter = painterResource(style.foreground),
         // The style name is always shown as text next to the icon.
@@ -604,7 +612,7 @@ private fun LauncherIconGraphic(style: ModuleIconStyle, modifier: Modifier = Mod
     )
 }
 
-private data class IconStagePalette(
+internal data class IconStagePalette(
     val primary: Color,
     val secondary: Color,
     val highlight: Color,
@@ -623,7 +631,7 @@ private fun lerpStagePalette(
 private val lightIconPalettes = ModuleIconStyle.entries.map { createIconStagePalette(it, false) }
 private val darkIconPalettes = ModuleIconStyle.entries.map { createIconStagePalette(it, true) }
 
-private fun iconStagePalette(style: ModuleIconStyle, isDark: Boolean): IconStagePalette =
+internal fun iconStagePalette(style: ModuleIconStyle, isDark: Boolean): IconStagePalette =
     (if (isDark) darkIconPalettes else lightIconPalettes)[style.ordinal]
 
 private fun createIconStagePalette(style: ModuleIconStyle, isDark: Boolean): IconStagePalette = when (style) {

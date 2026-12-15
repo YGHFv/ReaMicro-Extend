@@ -95,9 +95,16 @@ internal object HostEpubRuntimeBindings {
         check(s.method("chapterAnchor").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == s.type("vm") &&
             it.parameterTypes.toList() == listOf(s.type("chapter")) && it.returnType == string })
         check(s.field("chapter.cfi").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == s.type("chapter") && it.type == s.type("cfi") })
-        for (role in listOf("read", "readElements")) check(s.method(role).let { !Modifier.isStatic(it.modifiers) && it.declaringClass == s.type("epub") &&
-            it.returnType == any && it.parameterCount == (if (role == "read") 3 else 2) && it.parameterTypes.first() == int &&
-            s.type("continuation").isAssignableFrom(it.parameterTypes.last()) })
+        val conversion = if (s.method("read").parameterCount == 4) listOf(java.lang.Boolean.TYPE) else emptyList()
+        for (role in listOf("read", "readElements")) {
+            val read = s.method(role)
+            val firstOptional = if (role == "read") 2 else 1
+            check(!Modifier.isStatic(read.modifiers) && read.declaringClass == s.type("epub") &&
+                read.returnType == any && read.parameterTypes.first() == int &&
+                read.parameterTypes.drop(firstOptional).dropLast(1) == conversion &&
+                read.parameterCount == firstOptional + conversion.size + 1 &&
+                s.type("continuation").isAssignableFrom(read.parameterTypes.last()))
+        }
         check(s.method("read").parameterTypes[1].isAssignableFrom(s.type("io")))
         check(s.method("resolvePath").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == s.type("epub") &&
             it.parameterTypes.toList() == listOf(string) && it.returnType == s.field("epub.directory").type })

@@ -3,62 +3,29 @@ package com.reamicro.fix.hook
 import com.reamicro.fix.reload.runOnModuleUiThread
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
-import android.text.Editable
-import android.text.TextWatcher
 import android.util.Base64
-import android.view.View
-import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.TextView
 import com.reamicro.fix.settings.ModuleSettings
-import com.reamicro.fix.settings.ReaderHighlightBookContext
 import com.reamicro.fix.settings.ReaderHighlightSettingsSnapshot
 import com.reamicro.fix.settings.ReaderHighlightRule
 import com.reamicro.fix.settings.ReaderHighlightRuleType
 import com.reamicro.fix.settings.ReaderHighlightStyle
-import com.reamicro.fix.settings.READER_HIGHLIGHT_SELECTABLE_TYPES
+import com.reamicro.fix.settings.hasCustomDarkVariant
+import com.reamicro.fix.settings.restoreReaderHighlightStyleImages
+import com.reamicro.fix.settings.writeReaderHighlightStyleImages
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
 import java.util.zip.GZIPInputStream
-import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import com.reamicro.fix.hook.settings.*
-import com.reamicro.fix.hook.ReaMicroSettingsHook.ReaderHighlightPreviewTextView
-import com.reamicro.fix.hook.ReaMicroSettingsHook.SettingsDialogColors
-
-internal fun ReaMicroSettingsHook.insertHighlightScreenEntryItem(lazyListScope: Any) {
-    val onClick = highlightScreenEntryOnClick ?: run {
-        HookRuntime.log("$LOG_PREFIX highlight entry item skip: onClick null")
-        return
-    }
-    val bookKey = ReaderHighlightBookContext.bookKey
-    val bookTitle = ReaderHighlightBookContext.bookTitle
-    HookRuntime.log("$LOG_PREFIX highlight entry item inserting bookKey=$bookKey scope=${lazyListScope.javaClass.name}")
-    injectingModuleItem.set(true)
-    runCatching {
-        addLazyItem(lazyListScope, "reader_highlight_screen_entry_${bookKey.hashCode()}".hashCode()) { composer ->
-            renderReaderHighlightScreenEntryCard(
-                bookKey = bookKey,
-                bookTitle = bookTitle,
-                composer = composer,
-                onClick = onClick,
-            )
-        }
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX failed to insert highlight screen entry item: ${it.stackTraceToString()}")
-    }
-    injectingModuleItem.set(false)
-}
 
 internal fun ReaMicroSettingsHook.beginHighlightScreenBuild(onClick: () -> Unit) {
     highlightScreenEntryOnClick = onClick
@@ -443,7 +410,6 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightRulesSheetFromReader(
     composer: Any,
     onClose: () -> Unit,
 ) {
-
     val closeSheet: () -> Unit = {
         setReaderHighlightSheetSubPage(0)
         onClose()
@@ -755,8 +721,9 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightColorPickerContent(innerP
                 trailing = if (option.value.equals(current, ignoreCase = true)) "\u5f53\u524d" else null,
                 singleLineSubtitle = true,
                 onClick = {
-                    settings.setReaderDialogueHighlightColor(option.value)
-                    navigateBackFromInjectedRoute()
+                    if (saveSetting("highlight_color") { settings.setReaderDialogueHighlightColor(option.value) }) {
+                        navigateBackFromInjectedRoute()
+                    }
                 },
             )
         }
@@ -772,141 +739,7 @@ internal fun ReaMicroSettingsHook.openReaderHighlightStyleDialog(style: ReaderHi
     val activity = activityProvider() ?: return
     activity.runOnModuleUiThread {
         runCatching {
-            val colors = SettingsDialogColors(activity)
-            val dialog = settingsDialog(activity)
-            val card = settingsDialogCard(activity, colors)
-            val nameInput = settingsDialogInput(activity, "\u6837\u5f0f\u540d\u79f0", singleLine = true, colors = colors).apply {
-                setText(style.name)
-            }
-            val colorInput = settingsDialogInput(activity, "\u989c\u8272\uff0c\u4f8b\u5982 #FF9800", singleLine = true, colors = colors).apply {
-                setText(style.color)
-            }
-            var fontSelection = style.fontFamily
-            lateinit var syncFontStatus: () -> Unit
-            val fontStatus = settingsDialogFontChoiceRow(activity, "", null, fontSelection, colors) {
-                openSettingsFontSelectionDialog(
-                    activity = activity,
-                    title = "\u5b57\u4f53",
-                    currentSelection = fontSelection,
-                    clearTitle = "\u8ddf\u968f\u5168\u5c40\u5b57\u4f53",
-                ) { selection ->
-                    fontSelection = selection
-                    syncFontStatus.invoke()
-                }
-            }
-            val cssInput = settingsDialogInput(activity, "CSS\uff08\u652f\u6301 color/background-color/border/padding/margin/background-size\uff09", singleLine = false, colors = colors).apply {
-                setText(sanitizeReaderHighlightCss(style.css))
-                minLines = 2
-            }
-            val ninePatchInput = settingsDialogInput(activity, "\u56fe\u7247\u8def\u5f84\uff08\u4fdd\u7559\u914d\u7f6e\uff09", singleLine = true, colors = colors).apply {
-                setText(style.ninePatchPath)
-            }
-            val ninePatchSelectButton = settingsDialogButton(
-                activity,
-                if (style.ninePatchPath.isBlank()) "\u9009\u62e9\u56fe\u7247" else "\u66f4\u6362\u56fe\u7247",
-                colors,
-                SettingsDialogButtonRole.Neutral,
-            )
-            val setLightDefaultButton = settingsDialogButton(activity, "\u6d45\u8272\u9ed8\u8ba4", colors, SettingsDialogButtonRole.Neutral)
-            val setDarkDefaultButton = settingsDialogButton(activity, "\u6df1\u8272\u9ed8\u8ba4", colors, SettingsDialogButtonRole.Neutral)
-            val finishButton = settingsDialogButton(activity, "\u5b8c\u6210", colors)
-            val deleteButton = settingsDialogButton(activity, "\u5220\u9664", colors, SettingsDialogButtonRole.Destructive)
-            val cancelButton = settingsDialogButton(activity, "\u53d6\u6d88", colors, SettingsDialogButtonRole.Neutral)
-            val preview = readerHighlightStylePreview(activity, "\u9884\u89c8\uff1a\u201c\u5bf9\u8bdd\u9ad8\u4eae\u9884\u89c8\u201d", colors)
-            lateinit var syncPreviews: () -> Unit
-            fun syncImageButtons() {
-                ninePatchSelectButton.text = if (ninePatchInput.text?.toString()?.trim().isNullOrBlank()) {
-                    "\u9009\u62e9\u56fe\u7247"
-                } else {
-                    "\u66f4\u6362\u56fe\u7247"
-                }
-            }
-            syncFontStatus = {
-                fontStatus.text = "\u5b57\u4f53\uff1a${dialogueHighlightFontSummary(fontSelection)}"
-                fontStatus.typeface = androidTypefaceForFontSelection(fontSelection) ?: Typeface.DEFAULT
-            }
-            syncPreviews = {
-                syncReaderHighlightStylePreview(
-                    preview,
-                    colorInput.text?.toString().orEmpty(),
-                    cssInput.text?.toString().orEmpty(),
-                    ninePatchInput.text?.toString()?.trim().orEmpty(),
-                    style.ninePatchSlice,
-                    fontSelection,
-                    colors,
-                )
-            }
-            listOf(colorInput, cssInput).forEach { input ->
-                input.addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = syncPreviews.invoke()
-                    override fun afterTextChanged(s: Editable?) = Unit
-                })
-            }
-            ninePatchInput.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    syncImageButtons()
-                    syncPreviews.invoke()
-                }
-                override fun afterTextChanged(s: Editable?) = Unit
-            })
-            card.addView(settingsDialogTitle(activity, "\u9ad8\u4eae\u6837\u5f0f", colors))
-            card.addView(nameInput)
-            card.addView(colorInput)
-            syncFontStatus.invoke()
-            card.addView(fontStatus)
-            card.addView(cssInput)
-            syncPreviews.invoke()
-            card.addView(preview)
-            card.addView(ninePatchSelectButton, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = settingsDp(activity, 6) })
-            card.addView(settingsDialogButtonRow(activity, listOf(setLightDefaultButton, setDarkDefaultButton)))
-            syncImageButtons()
-            val buttons = if (style.id in setOf(
-                ModuleSettings.DEFAULT_READER_HIGHLIGHT_DARK_STYLE_ID,
-                ModuleSettings.BUILTIN_READER_HIGHLIGHT_RAINBOW_GLASS_STYLE_ID,
-            )) {
-                listOf(finishButton, cancelButton)
-            } else {
-                listOf(deleteButton, finishButton, cancelButton)
-            }
-            card.addView(settingsDialogButtonRow(activity, buttons))
-            ninePatchSelectButton.setOnClickListener {
-                openHighlightNinePatchPicker(activity, ninePatchInput)
-            }
-            setLightDefaultButton.setOnClickListener {
-                settings.setReaderHighlightDefaultLightStyle(style.id)
-                bumpReaderHighlightVersion()
-                showToast("\u5df2\u8bbe\u4e3a\u6d45\u8272\u9ed8\u8ba4")
-            }
-            setDarkDefaultButton.setOnClickListener {
-                settings.setReaderHighlightDefaultDarkStyle(style.id)
-                bumpReaderHighlightVersion()
-                showToast("\u5df2\u8bbe\u4e3a\u6df1\u8272\u9ed8\u8ba4")
-            }
-            finishButton.setOnClickListener {
-                settings.setReaderHighlightStyle(
-                    style.copy(
-                        name = nameInput.text?.toString()?.trim().orEmpty().ifBlank { style.name },
-                        color = colorInput.text?.toString()?.trim().orEmpty(),
-                        fontFamily = fontSelection,
-                        css = sanitizeReaderHighlightCss(cssInput.text?.toString().orEmpty()),
-                        ninePatchPath = ninePatchInput.text?.toString()?.trim().orEmpty(),
-                    ),
-                )
-                bumpReaderHighlightVersion()
-                dialog.dismiss()
-            }
-            deleteButton.setOnClickListener {
-                settings.removeReaderHighlightStyle(style.id)
-                bumpReaderHighlightVersion()
-                dialog.dismiss()
-            }
-            cancelButton.setOnClickListener { dialog.dismiss() }
-            showSettingsDialog(dialog, settingsDialogScroll(activity, card), activity)
+            showHostHighlightStyleSheet(activity, style)
         }.onFailure {
             HookRuntime.log("$LOG_PREFIX open highlight style dialog failed: ${it.stackTraceToString()}")
         }
@@ -925,126 +758,56 @@ internal fun ReaMicroSettingsHook.exportReaderHighlightStyle(style: ReaderHighli
     }
 }
 
-internal fun ReaMicroSettingsHook.readerHighlightStylePreview(
-    context: Context,
-    message: String,
-    colors: SettingsDialogColors,
-): TextView =
-    ReaderHighlightPreviewTextView(context).apply {
-        text = message
-        textSize = 15f
-        includeFontPadding = true
-        setPadding(
-            settingsDp(context, 12),
-            settingsDp(context, 10),
-            settingsDp(context, 12),
-            settingsDp(context, 10),
-        )
-        background = settingsRoundedRect(colors.field, settingsDp(context, 8), colors.border)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = settingsDp(context, 10) }
-    }
-
-internal fun ReaMicroSettingsHook.syncReaderHighlightStylePreview(
-    preview: TextView,
-    colorValue: String,
-    css: String,
-    ninePatchPath: String,
-    ninePatchSlice: String,
-    fontSelection: String,
-    colors: SettingsDialogColors,
-) {
-    val cssValues = readerHighlightCssProperties(css)
-    val textColor = parseSettingsColor(cssValues["color"].orEmpty())
-        ?: parseSettingsColor(colorValue)
-        ?: colors.title
-        val backgroundColor = parseSettingsColor(cssValues["background-color"].orEmpty())
-        ?: parseSettingsColor(cssValues["background"].orEmpty())
-        ?: colors.field
-    preview.setTextColor(textColor)
-    preview.background = settingsRoundedRect(colors.field, settingsDp(preview.context, 8), colors.border)
-    (preview as? ReaderHighlightPreviewTextView)?.setHighlightPreview(
-        css = css,
-        path = ninePatchPath,
-        slice = ninePatchSlice.ifBlank { reedenNineSlice(css) },
-        fallbackColor = backgroundColor,
-        hasFallbackFill = cssValues.containsKey("background-color") || cssValues.containsKey("background"),
-    )
-    preview.textSize = 15f
-    val baseTypeface = androidTypefaceForFontSelection(fontSelection) ?: Typeface.DEFAULT
-    preview.typeface = Typeface.create(baseTypeface, Typeface.NORMAL)
-    preview.paintFlags = preview.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
-}
-
 internal fun ReaMicroSettingsHook.readerHighlightCssProperties(css: String): Map<String, String> =
-    css.split(';')
-        .mapNotNull { part ->
-            val index = part.indexOf(':')
-            if (index <= 0) {
-                null
-            } else {
-                val key = part.substring(0, index).trim().lowercase()
-                val value = part.substring(index + 1).trim()
-                if (isSupportedReaderHighlightCssProperty(key, value)) key to value else null
-            }
-        }
-        .toMap()
+    com.reamicro.fix.reader.ReaderHighlightCss.properties(css)
 
 internal fun ReaMicroSettingsHook.sanitizeReaderHighlightCss(css: String): String =
-    css.split(';')
-        .mapNotNull { part ->
-            val index = part.indexOf(':')
-            if (index <= 0) return@mapNotNull null
-            val key = part.substring(0, index).trim().lowercase()
-            val value = part.substring(index + 1).trim()
-            if (key.isBlank() || value.isBlank() || !isSupportedReaderHighlightCssProperty(key, value)) {
-                null
-            } else {
-                "$key: $value"
-            }
-        }
-        .joinToString("; ")
+    com.reamicro.fix.reader.ReaderHighlightCss.sanitize(css)
 
-internal fun ReaMicroSettingsHook.isSupportedReaderHighlightCssProperty(key: String, value: String): Boolean {
-    if (value.isBlank()) return false
-    if (value.contains("url(", ignoreCase = true)) return false
-    return when (key) {
-        "color", "background", "background-color", "border-color" ->
-            parseSettingsColor(value) != null
-        "background-size" ->
-            isSupportedReaderHighlightBackgroundSize(value)
-        "border" ->
-            readerHighlightCssSizeRegex.containsMatchIn(value) || readerHighlightCssColorRegex.containsMatchIn(value)
-        "font-size" ->
-            isReaderHighlightFontSizeValue(value)
-        "border-width", "border-radius",
-        "padding-left", "padding-top", "padding-right", "padding-bottom",
-        "margin-left", "margin-top", "margin-right", "margin-bottom" ->
-            isReaderHighlightCssSizeValue(value)
-        "padding", "margin" ->
-            isReaderHighlightCssBoxValue(value)
-        "reeden-background-nine-slice", "--reeden-background-nine-slice" ->
-            Regex("""-?\d+(?:\.\d+)?""").findAll(value).count() >= 4
-        else -> false
+internal fun ReaMicroSettingsHook.applyReaderHighlightTextCss(
+    preview: TextView,
+    css: String,
+    baseTypeface: Typeface,
+    baseSizeSp: Float,
+) {
+    val values = readerHighlightCssProperties(css)
+    val textSize = values["font-size"]?.let { com.reamicro.fix.reader.ReaderHighlightCss.scalar(it, false) }
+    val sizeSp = textSize?.let { (n, unit) -> when (unit) {
+        "em", "rem" -> baseSizeSp * n
+        "pt" -> n * 96f / 72f
+        else -> n
+    } }?.coerceIn(1f, 200f) ?: baseSizeSp
+    preview.textSize = sizeSp
+    val cssTypeface = values["font-family"]?.let(com.reamicro.fix.reader.ReaderHighlightCss::fontFamily)
+        ?.let(::androidTypefaceForFontSelection) ?: baseTypeface
+    val weight = values["font-weight"]?.let(com.reamicro.fix.reader.ReaderHighlightCss::fontWeight) ?: 400
+    val italic = values["font-style"]?.let { !it.equals("normal", true) } ?: false
+    val desiredTypeface = if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(cssTypeface, weight, italic)
+        else Typeface.create(cssTypeface, when {
+            weight >= 600 && italic -> Typeface.BOLD_ITALIC
+            weight >= 600 -> Typeface.BOLD
+            italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        })
+    if (preview.typeface != desiredTypeface) {
+        preview.typeface = desiredTypeface
+        val hint = preview.hint
+        preview.hint = null
+        preview.hint = hint
+        preview.requestLayout()
     }
-}
-
-internal fun ReaMicroSettingsHook.isReaderHighlightCssSizeValue(value: String): Boolean =
-    value.trim().matches(Regex("""\d+(?:\.\d+)?(?:px|dp|em|rem)?""", RegexOption.IGNORE_CASE))
-
-internal fun ReaMicroSettingsHook.isReaderHighlightFontSizeValue(value: String): Boolean =
-    value.trim().matches(Regex("""\d+(?:\.\d+)?\s*(?:px|sp|em|rem|pt)?""", RegexOption.IGNORE_CASE))
-
-internal fun ReaMicroSettingsHook.isReaderHighlightCssBoxValue(value: String): Boolean {
-    val parts = value.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-    return parts.size in 1..4 && parts.all(::isReaderHighlightCssSizeValue)
-}
-
-internal fun ReaMicroSettingsHook.isSupportedReaderHighlightBackgroundSize(value: String): Boolean {
-    val normalized = value.trim().lowercase().replace(Regex("\\s+"), " ")
-    return normalized == "100% 100%" || normalized == "stretch"
+    val spacing = values["letter-spacing"]?.let { com.reamicro.fix.reader.ReaderHighlightCss.scalar(it, false) }
+    preview.letterSpacing = spacing?.let { (n, unit) -> when (unit) {
+        "em", "rem" -> n
+        "pt" -> n * 96f / 72f / sizeSp
+        else -> n / sizeSp
+    } } ?: 0f
+    val decoration = com.reamicro.fix.reader.ReaderHighlightCss.decoration(values) ?: 0
+    val clear = Paint.UNDERLINE_TEXT_FLAG or Paint.STRIKE_THRU_TEXT_FLAG
+    preview.paintFlags = (preview.paintFlags and clear.inv()) or
+        (if (decoration and 1 != 0) Paint.UNDERLINE_TEXT_FLAG else 0) or
+        (if (decoration and 2 != 0) Paint.STRIKE_THRU_TEXT_FLAG else 0)
+    preview.fontFeatureSettings = values["font-feature-settings"]?.takeUnless { it.equals("normal", true) }
 }
 
 internal fun ReaMicroSettingsHook.openReaderHighlightStyleImportPicker() {
@@ -1062,9 +825,13 @@ internal fun ReaMicroSettingsHook.openReaderHighlightStyleImportPicker() {
     }
 }
 
-internal fun ReaMicroSettingsHook.openHighlightNinePatchPicker(activity: Activity, input: EditText) {
+internal fun ReaMicroSettingsHook.openHighlightNinePatchPickerWithCallback(
+    activity: Activity,
+    onPicked: (String) -> Unit,
+) {
     runCatching {
-        pendingHighlightNinePatchInputRef = WeakReference(input)
+        pendingHighlightNinePatchInputRef = null
+        pendingHighlightNinePatchCallback = onPicked
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/png"
@@ -1072,6 +839,7 @@ internal fun ReaMicroSettingsHook.openHighlightNinePatchPicker(activity: Activit
         }
         activity.startActivityForResult(intent, HIGHLIGHT_NINE_PATCH_DOCUMENT_REQUEST_CODE)
     }.onFailure {
+        pendingHighlightNinePatchCallback = null
         showToast("\u6253\u5f00\u56fe\u7247\u9009\u62e9\u5931\u8d25")
         HookRuntime.log("$LOG_PREFIX open highlight image picker failed: ${it.stackTraceToString()}")
     }
@@ -1081,6 +849,7 @@ internal fun ReaMicroSettingsHook.importHighlightNinePatchFromUri(activity: Acti
     runCatching {
         val target = copyHighlightNinePatchUri(activity, uri)
         pendingHighlightNinePatchInputRef?.get()?.setText(target.absolutePath)
+        pendingHighlightNinePatchCallback?.invoke(target.absolutePath)
         showToast("\u5df2\u9009\u62e9\u56fe\u7247\uff1a${target.name}")
     }.onFailure {
         showToast(it.message ?: "\u9009\u62e9\u56fe\u7247\u5931\u8d25")
@@ -1146,8 +915,14 @@ internal fun ReaMicroSettingsHook.readerHighlightStyleJson(style: ReaderHighligh
         .put("css", sanitizeReaderHighlightCss(style.css))
         .put("ninePatchPath", style.ninePatchPath)
         .put("ninePatchSlice", style.ninePatchSlice)
+        .put("darkUsesLight", style.darkUsesLight)
+        .put("darkColor", style.darkColor)
+        .put("darkFontFamily", style.darkFontFamily)
+        .put("darkCss", sanitizeReaderHighlightCss(style.darkCss))
+        .put("darkNinePatchPath", style.darkNinePatchPath)
+        .put("darkNinePatchSlice", style.darkNinePatchSlice)
         .apply {
-            highlightNinePatchJson(style.ninePatchPath)?.let { put("ninePatchFile", it) }
+            writeReaderHighlightStyleImages(this, style, ::highlightNinePatchJson)
         }
 
 internal fun ReaMicroSettingsHook.readerHighlightStyleFromJson(activity: Activity, root: JSONObject): ReaderHighlightStyle {
@@ -1159,16 +934,22 @@ internal fun ReaMicroSettingsHook.readerHighlightStyleFromJson(activity: Activit
     } else {
         rawId
     }
-    return ReaderHighlightStyle(
+    val style = ReaderHighlightStyle(
         id = id,
         name = item.optString("name").ifBlank { "\u5bfc\u5165\u9ad8\u4eae\u6837\u5f0f" },
         color = item.optString("color").ifBlank { ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_COLOR },
         fontFamily = item.optString("fontFamily"),
-        css = sanitizeReaderHighlightCss(item.optString("css")),
-        ninePatchPath = restoreHighlightNinePatchFromJson(activity, item.optJSONObject("ninePatchFile"))
-            ?: item.optString("ninePatchPath"),
+        css = item.optString("css"),
+        ninePatchPath = item.optString("ninePatchPath"),
         ninePatchSlice = item.optString("ninePatchSlice"),
+        darkUsesLight = item.optBoolean("darkUsesLight", true),
+        darkColor = item.optString("darkColor"),
+        darkFontFamily = item.optString("darkFontFamily"),
+        darkCss = item.optString("darkCss"),
+        darkNinePatchPath = item.optString("darkNinePatchPath"),
+        darkNinePatchSlice = item.optString("darkNinePatchSlice"),
     )
+    return restoreReaderHighlightStyleImages(item, style) { restoreHighlightNinePatchFromJson(activity, it) }
 }
 
 internal fun ReaMicroSettingsHook.readerHighlightImportFromReedenRed(activity: Activity, bytes: ByteArray): ReaderHighlightImport {
@@ -1187,7 +968,7 @@ internal fun ReaMicroSettingsHook.readerHighlightImportFromReedenRed(activity: A
     for (index in 0 until data.length()) {
         val item = data.optJSONObject(index) ?: continue
         val rawCss = item.optString("styleCssText")
-        val css = sanitizeReaderHighlightCss(rawCss)
+        val css = com.reamicro.fix.reader.ReaderHighlightCss.sanitize(rawCss, restoreLegacyAlpha = true)
         val imageData = item.optString("backgroundImageData")
         if (css.isBlank() || imageData.isBlank()) continue
         val imageBytes = runCatching {
@@ -1225,6 +1006,8 @@ internal fun ReaMicroSettingsHook.readerHighlightImportFromReedenRed(activity: A
 }
 
 internal fun ReaMicroSettingsHook.readerHighlightStyleImportKey(style: ReaderHighlightStyle): String? {
+    if (!style.darkUsesLight || listOf(style.darkColor, style.darkFontFamily, style.darkCss,
+            style.darkNinePatchPath, style.darkNinePatchSlice).any(String::isNotBlank)) return null
     val path = style.ninePatchPath.trim()
     val css = sanitizeReaderHighlightCss(style.css)
     if (css.isBlank() || path.isBlank()) return null
@@ -1319,215 +1102,11 @@ internal fun ReaMicroSettingsHook.openReaderHighlightRuleDialog(rule: ReaderHigh
     val activity = activityProvider() ?: return
     activity.runOnModuleUiThread {
         runCatching {
-            val colors = SettingsDialogColors(activity)
-            val dialog = settingsDialog(activity)
-            val card = settingsDialogCard(activity, colors)
-            val highlight = settings.highlightSettings()
-            val styles = highlight.styles
-            val nameInput = settingsDialogInput(activity, "\u89c4\u5219\u540d\u79f0", singleLine = true, colors = colors).apply {
-                setText(rule.name)
-            }
-            val builtInRule = isDefaultReaderHighlightRule(rule.id)
-            var selectedType = if (builtInRule) {
-                rule.type
-            } else {
-
-                rule.type.takeIf { it in READER_HIGHLIGHT_SELECTABLE_TYPES } ?: ReaderHighlightRuleType.FixedText
-            }
-            var selectedStyleId = rule.styleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_LIGHT_DEFAULT_REFERENCE_ID }
-            var selectedDarkStyleId = rule.darkStyleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID }
-            val typeStatus = settingsDialogStatus(activity, "\u7c7b\u578b\uff1a${highlightRuleTypeTitle(rule)}", colors)
-            val patternInput = settingsDialogInput(activity, "\u5339\u914d\u5185\u5bb9", singleLine = false, colors = colors).apply {
-                setText(rule.pattern)
-                minLines = 2
-            }
-            lateinit var syncStyleSelection: () -> Unit
-            val lightStyleStatus = settingsDialogChoiceRow(
-                activity,
-                "",
-                colors,
-            ) {
-                openReaderHighlightStyleSelectionDialog(
-                    activity = activity,
-                    title = "\u9009\u62e9\u6d45\u8272\u6837\u5f0f",
-                    styles = styles,
-                    currentStyleId = selectedStyleId,
-                    colors = colors,
-                    defaultReferenceId = ModuleSettings.READER_HIGHLIGHT_LIGHT_DEFAULT_REFERENCE_ID,
-                    defaultLabel = "\u6d45\u8272\u9ed8\u8ba4",
-                ) { styleId ->
-                    selectedStyleId = styleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_LIGHT_DEFAULT_REFERENCE_ID }
-                    syncStyleSelection.invoke()
-                }
-            }
-            val darkStyleStatus = settingsDialogChoiceRow(
-                activity,
-                "",
-                colors,
-            ) {
-                openReaderHighlightStyleSelectionDialog(
-                    activity = activity,
-                    title = "\u9009\u62e9\u6df1\u8272\u6837\u5f0f",
-                    styles = styles,
-                    currentStyleId = selectedDarkStyleId,
-                    colors = colors,
-                    defaultReferenceId = ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID,
-                    defaultLabel = "\u6df1\u8272\u9ed8\u8ba4",
-                ) { styleId ->
-                    selectedDarkStyleId = styleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID }
-                    syncStyleSelection.invoke()
-                }
-            }
-            val finishButton = settingsDialogButton(activity, "\u5b8c\u6210", colors)
-            val deleteButton = settingsDialogButton(activity, "\u5220\u9664", colors, SettingsDialogButtonRole.Destructive)
-            val cancelButton = settingsDialogButton(activity, "\u53d6\u6d88", colors, SettingsDialogButtonRole.Neutral)
-
-            val typeChipRow = settingsDialogChipRow(activity)
-            val crossParagraphSwitch = settingsDialogSwitchRow(
-                activity,
-                "\u5141\u8bb8\u8de8\u6bb5",
-                rule.allowCrossParagraph,
-                colors,
-            )
-            lateinit var syncTypeSelection: () -> Unit
-            syncTypeSelection = {
-                val draft = rule.copy(type = selectedType)
-                typeStatus.text = "\u7c7b\u578b\uff1a${highlightRuleTypeTitle(draft)}"
-                typeChipRow.removeAllViews()
-                READER_HIGHLIGHT_SELECTABLE_TYPES.forEach { type ->
-                    typeChipRow.addView(
-                        settingsDialogChip(
-                            activity,
-                            highlightRuleTypeTitle(rule.copy(type = type)),
-                            selectedType == type,
-                            colors,
-                        ) {
-                            selectedType = type
-                            syncTypeSelection.invoke()
-                        },
-                    )
-                }
-                patternInput.visibility = if (draft.needsPattern) View.VISIBLE else View.GONE
-                patternInput.hint = when (selectedType) {
-                    ReaderHighlightRuleType.FixedText -> "\u56fa\u5b9a\u6587\u672c\uff0c\u4f8b\u5982\uff1a\u91cd\u8981"
-                    ReaderHighlightRuleType.Regex -> com.reamicro.fix.reader.ReaderHighlightRegex.HELP
-                    ReaderHighlightRuleType.Range -> "\u533a\u95f4\u754c\u5b9a\u7b26\uff0c\u4f8b\u5982\uff1a\u3010\u3011"
-                    else -> "\u5339\u914d\u5185\u5bb9"
-                }
-
-                crossParagraphSwitch.visibility = if (draft.supportsCrossParagraph) View.VISIBLE else View.GONE
-            }
-            syncStyleSelection = {
-                lightStyleStatus.text = "\u6d45\u8272\u6837\u5f0f\uff1a${readerHighlightLightStyleLabel(highlight, selectedStyleId)}"
-                darkStyleStatus.text = "\u6df1\u8272\u6837\u5f0f\uff1a${readerHighlightDarkStyleLabel(highlight, selectedDarkStyleId)}"
-            }
-            card.addView(settingsDialogTitle(activity, "\u9ad8\u4eae\u89c4\u5219", colors))
-            card.addView(settingsDialogHint(activity, "${highlightRuleTypeTitle(rule)}\uff1a${highlightRuleDescription(rule)}", colors))
-            if (builtInRule) {
-                card.addView(settingsDialogHint(activity, "\u5185\u7f6e\u89c4\u5219\u4ec5\u652f\u6301\u5207\u6362\u6837\u5f0f\uff0c\u5339\u914d\u6587\u672c\u7531\u6a21\u5757\u5185\u7f6e\u5904\u7406\u3002", colors))
-            } else {
-                card.addView(nameInput)
-                card.addView(typeStatus)
-                card.addView(typeChipRow)
-                card.addView(patternInput)
-                card.addView(crossParagraphSwitch)
-                syncTypeSelection.invoke()
-            }
-            syncStyleSelection.invoke()
-            card.addView(lightStyleStatus)
-            card.addView(darkStyleStatus)
-            val buttons = if (builtInRule) {
-                listOf(finishButton, cancelButton)
-            } else {
-                listOf(deleteButton, finishButton, cancelButton)
-            }
-            card.addView(settingsDialogButtonRow(activity, buttons))
-            finishButton.setOnClickListener {
-                val draft = rule.copy(type = selectedType)
-                if (selectedType == ReaderHighlightRuleType.Regex) {
-                    val error = com.reamicro.fix.reader.ReaderHighlightRegex.validationError(patternInput.text?.toString()?.trim().orEmpty())
-                    if (error != null) {
-                        showToast(error)
-                        return@setOnClickListener
-                    }
-                }
-                val updated = rule.copy(
-                        name = if (builtInRule) {
-                            rule.name
-                        } else {
-                            nameInput.text?.toString()?.trim().orEmpty().ifBlank { rule.name }
-                        },
-                        type = selectedType,
-                        styleId = selectedStyleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_LIGHT_DEFAULT_REFERENCE_ID },
-                        darkStyleId = selectedDarkStyleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID },
-                        pattern = if (draft.needsPattern) {
-                            patternInput.text?.toString()?.trim().orEmpty()
-                        } else {
-                            ""
-                        },
-
-                        allowCrossParagraph = draft.supportsCrossParagraph && crossParagraphSwitch.isChecked,
-                )
-                if (!saveSetting("highlight_rule") { settings.setReaderHighlightRule(updated) }) return@setOnClickListener
-                bumpReaderHighlightVersion()
-                dialog.dismiss()
-            }
-            deleteButton.setOnClickListener {
-                if (!saveSetting("highlight_rule") { settings.removeReaderHighlightRule(rule.id) }) return@setOnClickListener
-                bumpReaderHighlightVersion()
-                dialog.dismiss()
-            }
-            cancelButton.setOnClickListener { dialog.dismiss() }
-            showSettingsDialog(dialog, settingsDialogScroll(activity, card), activity)
+            showHostHighlightRuleSheet(activity, rule)
         }.onFailure {
             HookRuntime.log("$LOG_PREFIX open highlight rule dialog failed: ${it.stackTraceToString()}")
         }
     }
-}
-
-internal fun ReaMicroSettingsHook.openReaderHighlightStyleSelectionDialog(
-    activity: Activity,
-    title: String,
-    styles: List<ReaderHighlightStyle>,
-    currentStyleId: String,
-    colors: SettingsDialogColors,
-    defaultReferenceId: String,
-    defaultLabel: String,
-    onSelected: (String) -> Unit,
-) {
-    val dialog = settingsDialog(activity)
-    val card = settingsDialogCard(activity, colors)
-    card.addView(settingsDialogTitle(activity, title, colors))
-    val highlight = settings.highlightSettings()
-    val defaultStyleName = highlight.styleById(defaultReferenceId).name
-    card.addView(
-        settingsDialogChoiceRow(
-            activity,
-            if (currentStyleId == defaultReferenceId) {
-                "$defaultLabel\uff08$defaultStyleName\uff09  \u5f53\u524d"
-            } else {
-                "$defaultLabel\uff08$defaultStyleName\uff09"
-            },
-            colors,
-        ) {
-            onSelected(defaultReferenceId)
-            dialog.dismiss()
-        },
-    )
-    styles.forEach { style ->
-        val selected = style.id == currentStyleId
-        card.addView(
-            settingsDialogChoiceRow(
-                activity,
-                if (selected) "${style.name}  \u5f53\u524d" else style.name,
-                colors,
-            ) {
-                onSelected(style.id)
-                dialog.dismiss()
-            },
-        )
-    }
-    showSettingsDialog(dialog, settingsDialogScroll(activity, card), activity, 0.92f)
 }
 
 internal fun ReaMicroSettingsHook.dialogueHighlightFontSummary(value: String): String {
@@ -1557,15 +1136,26 @@ internal fun ReaMicroSettingsHook.readerHighlightBookGroups(highlight: ReaderHig
         }
     }.sortedBy { it.bookTitle }
 
-internal fun ReaMicroSettingsHook.highlightStyleSummary(style: ReaderHighlightStyle): String =
-    listOfNotNull(
-        dialogueHighlightColorSummary(style.color),
-        dialogueHighlightFontSummary(style.fontFamily),
-        style.css.takeIf { it.isNotBlank() }?.let { "CSS" },
-        style.ninePatchPath.takeIf { it.isNotBlank() }?.let {
-            if (style.ninePatchSlice.isNotBlank()) "Reeden \u4e5d\u5bab\u683c\u56fe" else "\u56fe\u7247\u80cc\u666f"
+internal fun ReaMicroSettingsHook.highlightStyleSummary(
+    style: ReaderHighlightStyle,
+    dark: Boolean? = null,
+): String {
+    val useDark = dark == true
+    val color = style.colorForTheme(useDark)
+    val font = style.fontFamilyForTheme(useDark)
+    val css = style.cssForTheme(useDark)
+    val path = style.ninePatchPathForTheme(useDark)
+    val slice = style.ninePatchSliceForTheme(useDark)
+    return listOfNotNull(
+        dialogueHighlightColorSummary(color).takeIf(String::isNotBlank),
+        dialogueHighlightFontSummary(font),
+        css.takeIf { it.isNotBlank() }?.let { "CSS" },
+        path.takeIf { it.isNotBlank() }?.let {
+            if (slice.isNotBlank()) "Reeden \u4e5d\u5bab\u683c\u56fe" else "\u56fe\u7247\u80cc\u666f"
         },
+        if (dark == null && style.hasCustomDarkVariant()) "\u542b\u6df1\u8272" else null,
     ).joinToString(" / ")
+}
 
 internal fun ReaMicroSettingsHook.readerHighlightStyleDefaultTrailing(
     highlight: ReaderHighlightSettingsSnapshot,

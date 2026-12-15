@@ -2,15 +2,7 @@ package com.reamicro.fix.hook.reader
 
 import com.reamicro.fix.online.search.decodeOnlineHtmlEntities
 import java.io.File
-import java.util.Locale
 import com.reamicro.fix.hook.reader.*
-
-internal fun List<String>.indexOfFirstIndexed(predicate: (Int, String) -> Boolean): Int {
-    forEachIndexed { index, value ->
-        if (predicate(index, value)) return index
-    }
-    return -1
-}
 
 internal fun Map<String, List<String>>.titlePathForHref(href: String): List<String> {
     if (href.isBlank()) return emptyList()
@@ -31,9 +23,6 @@ internal fun List<String>.dedupeAdjacent(): List<String> {
     }
     return result
 }
-
-internal fun File.isCoverImageFile(): Boolean =
-    isFile && extension.lowercase(Locale.ROOT) in COVER_IMAGE_EXTENSIONS
 
 internal fun String.normalizeChapterTitle(): String =
     replace(Regex("<[^>]+>"), " ")

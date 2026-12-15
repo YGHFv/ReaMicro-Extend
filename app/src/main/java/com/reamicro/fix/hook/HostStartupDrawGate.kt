@@ -8,59 +8,89 @@ import android.view.ViewTreeObserver
 import com.reamicro.fix.reload.ModuleResources
 import com.reamicro.fix.xposed.HookRuntime
 
-/** 首帧前等待后台安装；扫描弹窗可先显示，尚未补全的宿主页始终不绘制。 */
-internal class HostStartupDrawGate(activity: Activity) : AutoCloseable {
+internal enum class HostStartupDrawDecision { Wait, ScanWindow, HostPage }
+
+internal fun hostStartupDrawDecision(
+    bootstrapReady: Boolean,
+    scanWindowShowing: Boolean,
+): HostStartupDrawDecision = when {
+    bootstrapReady -> HostStartupDrawDecision.HostPage
+    scanWindowShowing -> HostStartupDrawDecision.ScanWindow
+    else -> HostStartupDrawDecision.Wait
+}
+
+/** 首帧等待绑定完成；扫描窗口可提前接管，结果弹窗不再延长首页门禁。 */
+internal class HostStartupDrawGate(private val activity: Activity) : AutoCloseable {
     private val main = ModuleResources.handler(Looper.getMainLooper())
     private val decor = activity.window.decorView
     private val content = activity.findViewById<View>(android.R.id.content)
     private val originalVisibility = content.visibility
     private val observer = decor.viewTreeObserver
-    private var closed = false
+    var isClosed = false
+        private set
+    private var bootstrapReady = false
     private var hiddenForScan = false
     private val splash = if (Build.VERSION.SDK_INT >= 31) activity.splashScreen else null
-    private val preDraw = ViewTreeObserver.OnPreDrawListener {
-        if (closed) true else if (DexKitUpdateScan.isStartupDialogShowing()) {
-            // 更新扫描使用独立窗口；允许背景首帧结束系统启动画面，但不露出原首页。
-            if (!hiddenForScan) {
-                hiddenForScan = true
-                content.visibility = View.INVISIBLE
-            }
-            true
-        } else {
-            // 正常缓存启动保留系统启动画面，主线程和后台查询仍可继续运行。
-            false
-        }
-    }
+    private val preDraw = ViewTreeObserver.OnPreDrawListener { update() }
     private val timeout = Runnable {
-        HookRuntime.logError("ReaMicro startup first frame wait timed out; releasing host window")
-        close()
+        if (!isClosed) {
+            HookRuntime.logError("ReaMicro startup first frame wait timed out; releasing host window")
+            close()
+        }
     }
 
     init {
         if (Build.VERSION.SDK_INT >= 31) splash?.setOnExitAnimationListener { view ->
-            // 首帧已经等待补全完成，直接移除启动层，避免系统退出动画再次遮住首页。
+            // 扫描窗口接管或绑定完成后，直接移除系统开屏。
             view.remove()
             splash?.clearOnExitAnimationListener()
         }
         observer.addOnPreDrawListener(preDraw)
-        main.postDelayed(timeout, 30_000)
+        main.postDelayed(timeout, 30_000L)
+    }
+
+    fun onBootstrapReady() {
+        if (isClosed) return
+        bootstrapReady = true
+        update()
+        decor.invalidate()
+    }
+
+    private fun update(): Boolean {
+        if (isClosed) return true
+        return when (hostStartupDrawDecision(
+            bootstrapReady = bootstrapReady,
+            scanWindowShowing = DexKitUpdateScan.isStartupDialogShowing(activity),
+        )) {
+            HostStartupDrawDecision.Wait -> false
+            HostStartupDrawDecision.ScanWindow -> {
+                // 扫描窗口先结束系统开屏，绑定未完成时不露出原首页。
+                if (!hiddenForScan) {
+                    hiddenForScan = true
+                    content.visibility = View.INVISIBLE
+                }
+                true
+            }
+            HostStartupDrawDecision.HostPage -> {
+                close()
+                true
+            }
+        }
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
+        if (isClosed) return
+        isClosed = true
         main.removeCallbacks(timeout)
         if (observer.isAlive) observer.removeOnPreDrawListener(preDraw)
         val current = decor.viewTreeObserver
         if (current !== observer && current.isAlive) current.removeOnPreDrawListener(preDraw)
         if (hiddenForScan) content.visibility = originalVisibility
+        // 系统可能已转交开屏 View、尚未分发退出回调；必须等回调移除 View 后再清监听器。
         // 新根页面完成测量和 Composition 后再绘制第一帧，不沿用旧页面的布局。
         decor.requestLayout()
         decor.invalidate()
     }
 
-    fun destroy() {
-        close()
-        if (Build.VERSION.SDK_INT >= 31) splash?.clearOnExitAnimationListener()
-    }
+    fun destroy() = close()
 }

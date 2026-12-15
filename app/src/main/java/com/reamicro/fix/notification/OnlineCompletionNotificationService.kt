@@ -19,9 +19,17 @@ import com.reamicro.fix.logging.ModuleAndroidLog
 import com.reamicro.fix.logging.ModuleLogState
 
 class OnlineCompletionNotificationService : Service() {
+    private data class DownloadProgress(
+        val key: String,
+        val issuedAt: Long,
+        val cancellable: Boolean,
+        val title: String,
+        val text: String,
+        val progress: Int,
+    )
+
     private var foregroundId: Int = 0
-    private val activeNotifications = linkedMapOf<Int, Notification>()
-    private val activeNotificationKeys = linkedMapOf<Int, String>()
+    private val activeNotifications = linkedMapOf<Int, DownloadProgress>()
     private val liveness = OnlineNotificationLiveness()
     private var latestStartId = 0
     private var acknowledgementRegistered = false
@@ -45,7 +53,7 @@ class OnlineCompletionNotificationService : Service() {
             if (foregroundId == 0) return
             liveness.expired(SystemClock.elapsedRealtime()).forEach { id ->
                 ModuleAndroidLog.legacy(LOG_TAG, "host task heartbeat expired id=$id")
-                cancelHostTask(id, activeNotificationKeys[id].orEmpty())
+                cancelHostTask(id, activeNotifications[id]?.key.orEmpty())
                 removeActiveNotification(id, latestStartId)
             }
             if (foregroundId == 0) return
@@ -67,16 +75,15 @@ class OnlineCompletionNotificationService : Service() {
         latestStartId = startId
         ModuleLogState.applyFromIntent(intent)
         val id = intent?.getIntExtra(EXTRA_ID, 0)?.takeIf { it > 0 } ?: FALLBACK_NOTIFICATION_ID
-        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { ONLINE_COMPLETION_TITLE }
-        val text = intent?.getStringExtra(EXTRA_TEXT).orEmpty()
         val key = intent?.getStringExtra(EXTRA_KEY).orEmpty()
-        val cancellable = intent?.getBooleanExtra(EXTRA_CANCELLABLE, false) == true
-        val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0)?.coerceIn(0, 100) ?: 0
-        val done = intent?.getBooleanExtra(EXTRA_DONE, false) == true
+        val issuedAt = intent?.getLongExtra(OnlineNotificationEventOrder.EXTRA_ISSUED_AT, 0L) ?: 0L
         runCatching {
             if (intent?.action == ACTION_ONLINE_COMPLETION_CANCEL) {
-                if (!OnlineNotificationEventOrder.matches(id, key)) return START_NOT_STICKY
-                removeActiveNotification(id, startId)
+                if (OnlineNotificationEventOrder.matches(id, key) && OnlineNotificationEventOrder.accept(id, issuedAt, key)) {
+                    removeActiveNotification(id, startId)
+                } else if (activeNotifications.isEmpty()) {
+                    stopSelf(startId)
+                }
                 return START_NOT_STICKY
             }
             if (intent?.action != ACTION_ONLINE_COMPLETION_NOTIFICATION) {
@@ -85,55 +92,30 @@ class OnlineCompletionNotificationService : Service() {
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
-            if (!OnlineNotificationEventOrder.accept(id,
-                    intent.getLongExtra(OnlineNotificationEventOrder.EXTRA_ISSUED_AT, 0L), key)) {
+            if (!OnlineNotificationEventOrder.accept(id, issuedAt, key)) {
                 if (activeNotifications.isEmpty()) stopSelf(startId)
                 return START_NOT_STICKY
             }
-            val notification = buildNotification(id, key, cancellable, title, text, progress, done)
-            val manager = notificationManager()
-            if (!done) {
-                activeNotifications[id] = notification
-                activeNotificationKeys[id] = key
-                liveness.track(id, key, SystemClock.elapsedRealtime())
-                if (foregroundId == 0) {
-                    foregroundId = id
-                    startForegroundCompat(id, notification)
-                    startWakeLockRenewal()
-                } else if (hasNotificationPermission()) {
-                    manager?.notify(id, notification)
-                }
-            } else {
-                if (foregroundId == 0) {
-                    foregroundId = id
-                    startForegroundCompat(id, notification)
-                }
-                activeNotifications.remove(id)
-                activeNotificationKeys.remove(id)
-                liveness.remove(id)
-                if (hasNotificationPermission()) manager?.notify(id, notification)
-                if (id == foregroundId) {
-                    val replacement = activeNotifications.entries.firstOrNull()
-                    if (replacement != null) {
-                        foregroundId = replacement.key
-                        startForegroundCompat(replacement.key, replacement.value)
-                    } else {
-                        stopForegroundNow(removeNotification = false)
-                        foregroundId = 0
-                        stopWakeLockRenewal()
-                    }
-                }
-                manager?.let { cancelOnlineCompletionNotificationIfDone(it, id, true, text) }
-                if (activeNotifications.isEmpty()) stopSelf(startId)
+            if (intent.getBooleanExtra(EXTRA_DONE, false)) {
+                val dismissed = NotificationDismissals.isDismissed(this, NotificationDismissals.downloadToken(id, key))
+                removeActiveNotification(id, startId, removeNotification = dismissed)
+                return START_NOT_STICKY
             }
-            if (!hasNotificationPermission()) {
-                ModuleAndroidLog.legacy(LOG_TAG, "module notification permission denied")
-            }
-            ModuleAndroidLog.legacy(
-                LOG_TAG,
-                "module service notification posted id=$id progress=$progress done=$done " +
-                    "active=${activeNotifications.size} title=$title",
+            // The receiver already posted this update. Only a new foreground owner needs a notification here.
+            val task = DownloadProgress(
+                key = key,
+                issuedAt = issuedAt,
+                cancellable = intent.getBooleanExtra(EXTRA_CANCELLABLE, false),
+                title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { ONLINE_COMPLETION_TITLE },
+                text = intent.getStringExtra(EXTRA_TEXT).orEmpty(),
+                progress = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 100),
             )
+            activeNotifications[id] = task
+            liveness.track(id, key, SystemClock.elapsedRealtime())
+            if (foregroundId == 0) {
+                startForegroundCompat(id, task)
+                startWakeLockRenewal()
+            }
         }.onFailure {
             ModuleAndroidLog.legacy(LOG_TAG, "module foreground notification failed", it)
             stopSelf(startId)
@@ -144,7 +126,6 @@ class OnlineCompletionNotificationService : Service() {
     override fun onDestroy() {
         foregroundId = 0
         activeNotifications.clear()
-        activeNotificationKeys.clear()
         liveness.clear()
         if (acknowledgementRegistered) {
             unregisterReceiver(acknowledgement)
@@ -156,12 +137,11 @@ class OnlineCompletionNotificationService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         // The OS data-sync budget is exhausted. Release the lock and ask the host to stop work.
-        activeNotificationKeys.toMap().forEach { (id, key) ->
-            cancelHostTask(id, key)
+        activeNotifications.toMap().forEach { (id, task) ->
+            cancelHostTask(id, task.key)
             notificationManager()?.cancel(id)
         }
         activeNotifications.clear()
-        activeNotificationKeys.clear()
         liveness.clear()
         foregroundId = 0
         stopWakeLockRenewal()
@@ -182,26 +162,29 @@ class OnlineCompletionNotificationService : Service() {
         }
     }
 
-    private fun removeActiveNotification(id: Int, startId: Int) {
+    private fun removeActiveNotification(id: Int, startId: Int, removeNotification: Boolean = true) {
         activeNotifications.remove(id)
-        activeNotificationKeys.remove(id)
         liveness.remove(id)
-        notificationManager()?.cancel(id)
         if (id == foregroundId) {
-            val replacement = activeNotifications.entries.firstOrNull()
+            // Detach a published result before changing IDs, otherwise Android removes the previous notification.
+            stopForegroundNow(removeNotification)
+            foregroundId = 0
+            val replacement = activeNotifications.entries.firstOrNull { (otherId, task) ->
+                // A newer progress or result may already be visible while its service command is queued.
+                task.issuedAt >= (OnlineNotificationEventOrder.version(otherId) ?: 0L)
+            }
             if (replacement != null) {
-                foregroundId = replacement.key
                 startForegroundCompat(replacement.key, replacement.value)
             } else {
-                stopForegroundNow(removeNotification = true)
-                foregroundId = 0
                 stopWakeLockRenewal()
             }
+        } else if (removeNotification) {
+            notificationManager()?.cancel(id)
         }
-        if (activeNotifications.isEmpty()) stopSelf(startId)
+        if (foregroundId == 0) stopSelf(startId)
         ModuleAndroidLog.legacy(
             LOG_TAG,
-            "module service notification cancelled id=$id active=${activeNotifications.size}",
+            "module service task finished id=$id removed=$removeNotification active=${activeNotifications.size}",
         )
     }
 
@@ -233,21 +216,21 @@ class OnlineCompletionNotificationService : Service() {
     }
 
     private fun sendHostHeartbeat() {
-        activeNotificationKeys.toMap().forEach { (id, key) ->
-        HOST_PACKAGES.forEach { packageName ->
-            runCatching {
-                val heartbeat = Intent(ACTION_ONLINE_COMPLETION_HEARTBEAT).apply {
-                    setPackage(packageName)
-                    addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-                    addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-                    putExtra(EXTRA_ID, id)
-                    putExtra(EXTRA_KEY, key)
+        activeNotifications.toMap().forEach { (id, task) ->
+            HOST_PACKAGES.forEach { packageName ->
+                runCatching {
+                    val heartbeat = Intent(ACTION_ONLINE_COMPLETION_HEARTBEAT).apply {
+                        setPackage(packageName)
+                        addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                        addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                        putExtra(EXTRA_ID, id)
+                        putExtra(EXTRA_KEY, task.key)
+                    }
+                    sendBroadcast(heartbeat)
+                }.onFailure {
+                    ModuleAndroidLog.legacy(LOG_TAG, "module download heartbeat failed package=$packageName", it)
                 }
-                sendBroadcast(heartbeat)
-            }.onFailure {
-                ModuleAndroidLog.legacy(LOG_TAG, "module download heartbeat failed package=$packageName", it)
             }
-        }
         }
     }
 
@@ -262,19 +245,19 @@ class OnlineCompletionNotificationService : Service() {
         wakeLock = null
     }
 
-    private fun hasNotificationPermission(): Boolean =
-        ModuleNotificationPermission.canPost(this, ONLINE_COMPLETION_NOTIFICATION_CHANNEL)
-
-    private fun startForegroundCompat(id: Int, notification: Notification) {
+    private fun startForegroundCompat(id: Int, task: DownloadProgress) {
+        val notification = buildNotification(id, task)
+        val foregroundNotification = NotificationDismissals.forForeground(this, notification, ONLINE_COMPLETION_NOTIFICATION_CHANNEL)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                startForeground(id, foregroundNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             }.getOrElse {
-                startForeground(id, notification)
+                startForeground(id, foregroundNotification)
             }
         } else {
-            startForeground(id, notification)
+            startForeground(id, foregroundNotification)
         }
+        foregroundId = id
     }
 
     private fun stopForegroundNow(removeNotification: Boolean) {
@@ -288,38 +271,46 @@ class OnlineCompletionNotificationService : Service() {
         }
     }
 
-    private fun buildNotification(
-        id: Int,
-        key: String,
-        cancellable: Boolean,
-        title: String,
-        text: String,
-        progress: Int,
-        done: Boolean,
-    ): Notification {
+    private fun buildNotification(id: Int, task: DownloadProgress): Notification {
         ensureChannel()
+        val manager = notificationManager()
+        if (manager != null) {
+            return LiveNotificationRenderer.buildOnlineCompletionNotification(
+                context = this,
+                manager = manager,
+                standardChannelId = ONLINE_COMPLETION_NOTIFICATION_CHANNEL,
+                id = id,
+                key = task.key,
+                cancellable = task.cancellable,
+                bookName = task.title,
+                status = task.text,
+                progress = task.progress,
+                done = false,
+                isForegroundService = true,
+            )
+        }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, ONLINE_COMPLETION_NOTIFICATION_CHANNEL)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         builder
             .setReaMicroSmallIcon()
-            .setContentTitle(onlineCompletionDownloadTitle(progress, text))
-            .setContentText(onlineCompletionDownloadText(title, text))
-            .setStyle(Notification.BigTextStyle().bigText(onlineCompletionDownloadBigText(title, text, progress)))
+            .setContentTitle(onlineCompletionDownloadTitle(task.progress, task.text))
+            .setContentText(onlineCompletionDownloadText(task.title, task.text))
+            .setStyle(Notification.BigTextStyle().bigText(onlineCompletionDownloadBigText(task.title, task.text, task.progress)))
+            .setContentIntent(LiveNotificationRenderer.openModuleIntent(this, requestCode = 4300 + (id and 0xFF)))
             .setOnlyAlertOnce(true)
-            .setOngoing(!done)
-            .setAutoCancel(done)
-            .setProgress(100, progress, false)
-        if (!done && cancellable) {
-            OnlineCompletionNotificationActions.addTo(builder, this, id, key)
+            .setOngoing(true)
+            .setProgress(100, task.progress, false)
+        if (task.cancellable) {
+            OnlineCompletionNotificationActions.addTo(builder, this, id, task.key)
         }
+        NotificationDismissals.attach(this, builder, NotificationDismissals.downloadToken(id, task.key))
         return builder.build()
     }
 

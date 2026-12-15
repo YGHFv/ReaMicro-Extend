@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.computedStateOf
@@ -23,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
@@ -42,8 +40,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Check
+import top.yukonga.miuix.kmp.icon.symbol.Next
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.layout.CascadingPopupDefaults
 import top.yukonga.miuix.kmp.material.EdgeStroke
 import top.yukonga.miuix.kmp.material.GlassDefaults
@@ -54,6 +52,9 @@ import top.yukonga.miuix.kmp.material.GlassShadow
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.GlassStyle
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.symbol.SymbolWeights
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 
@@ -106,10 +107,10 @@ object GlassPopupDefaults {
     val DividerThickness: Dp = 0.5.dp
 
     /** Selected item checkmark size. */
-    val ItemTickSize: Dp = 24.dp
+    val ItemTickSize: Dp = 16.dp
 
     /** Submenu chevron size. */
-    val ItemArrowSize: Dp = 16.dp
+    val ItemArrowSize: Dp = 32.dp
 
     /** Horizontal inset of the pressed item background. */
     val ItemPressInset: Dp = 7.dp
@@ -174,11 +175,7 @@ object GlassPopupDefaults {
     /** Opaque fallback color for the current theme. */
     @Composable
     @ReadOnlyComposable
-    fun containerColor(): Color = when {
-        MiuixTheme.isDynamicColor -> MiuixTheme.colorScheme.surfaceContainer
-        MiuixTheme.colorScheme.background.luminance() < 0.5f -> Color(0xFF2C2C2C)
-        else -> Color.White
-    }
+    fun containerColor(): Color = MiuixTheme.colorScheme.surfaceContainer
 }
 
 /**
@@ -358,7 +355,6 @@ fun GlassPopupItem(
     pressedColor: Color = GlassPopupDefaults.itemPressedColor(),
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val itemShape = remember { RoundedCornerShape(GlassPopupDefaults.ItemPressRadius) }
     val itemIndication = remember(pressedColor) {
         MiuixIndication(
             color = pressedColor.copy(alpha = 1f),
@@ -375,7 +371,7 @@ fun GlassPopupItem(
             .fillMaxWidth()
             .heightIn(min = GlassPopupDefaults.ItemMinHeight)
             .padding(horizontal = GlassPopupDefaults.ItemPressInset)
-            .clip(itemShape)
+            .squircleClip(GlassPopupDefaults.ItemPressRadius)
             .selectable(
                 selected = selected,
                 enabled = enabled,
@@ -421,7 +417,7 @@ fun GlassPopupItem(
             }
         }
         Icon(
-            imageVector = MiuixIcons.Basic.Check,
+            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok, weight = SymbolWeights.Max),
             contentDescription = null,
             modifier = Modifier
                 .padding(start = GlassPopupDefaults.ItemIconGap)
@@ -430,11 +426,11 @@ fun GlassPopupItem(
         )
         if (showArrow) {
             Icon(
-                imageVector = MiuixIcons.Basic.ArrowRight,
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Next),
                 contentDescription = null,
                 modifier = Modifier
                     .padding(start = GlassPopupDefaults.ItemIconGap)
-                    .size(GlassPopupDefaults.ItemArrowSize)
+                    .size(width = GlassPopupDefaults.ItemTickSize, height = GlassPopupDefaults.ItemArrowSize)
                     .graphicsLayer { rotationZ = arrowRotation() },
                 tint = summaryColor,
             )

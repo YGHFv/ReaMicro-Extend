@@ -13,7 +13,7 @@ internal class ReaderSearchScrollResolver {
     private val host get() = requireNotNull(HostEpubSourceBindings.current)
     private val dom get() = requireNotNull(HostHighlightDomBindings.current)
     private data class Span(val key: String, val from: Int, val until: Int)
-    private data class Flow(val id: Any, val point: SelectionCfiPoint, val text: String,
+    private data class Flow(val id: Any, val point: SelectionCfiPoint, val text: String, val sourceText: String,
         val spans: List<Span>, val content: Any, val element: Any, val structured: Boolean)
     private val cache = IdentityHashMap<Any, List<Flow>>()
     fun clear() = cache.clear()
@@ -50,7 +50,10 @@ internal class ReaderSearchScrollResolver {
         val pieces = flows.mapIndexed { i, f ->
             f.text.substring(if (i == 0) from else 0, if (i == flows.lastIndex) until else f.text.length)
         }
-        require(result.matchText == pieces.joinToString("") || result.matchText == pieces.joinToString("\n")) {
+        val originalPieces = flows.mapIndexed { i, f ->
+            f.sourceText.substring(if (i == 0) from else 0, if (i == flows.lastIndex) until else f.sourceText.length)
+        }
+        require(result.matchText == originalPieces.joinToString("") || result.matchText == originalPieces.joinToString("\n")) {
             "滚动渲染与搜索原文不一致，请重新搜索"
         }
         val ranges = flows.mapIndexed { i, f ->
@@ -68,7 +71,9 @@ internal class ReaderSearchScrollResolver {
         val lineHeight = ((host.method("scroll.lineBottom").invoke(geometry, line) as Number).toFloat() - y).toInt().coerceAtLeast(1)
         // Initial position only; arrival uses displayed glyph bounds. Structured layouts
         // obtain their exact paragraph offset from the native anchor callback.
-        return ResolvedSearchTarget(result.copy(cfi = start.toString(), startCfi = start.toString(), endCfi = finish.toString()),
+        val visibleMatch = pieces.joinToString(if (result.matchText == originalPieces.joinToString("")) "" else "\n")
+        return ResolvedSearchTarget(result.copy(cfi = start.toString(), startCfi = start.toString(), endCfi = finish.toString(),
+            matchText = visibleMatch),
             start, finish, ranges, 3, host.required("scroll.element.id", flows.first().element),
             if (flows.first().structured) 0 else y.toInt(), lineHeight)
     }
@@ -101,17 +106,21 @@ internal class ReaderSearchScrollResolver {
         val actual = requireNotNull(HostHighlightTextBindings.current).text(requireNotNull(dom.field("content").get(content)))
         require(projected.text == actual) { "滚动元素含特殊排版，不能猜测高亮位置" }
         val spans = arrayListOf<Span>()
+        val sourceText = StringBuilder(actual)
+        val converter = host.textConverter("scroll.element", element)
         for ((node, from, originalEnd) in nodes) {
             val end = minOf(originalEnd, actual.length)
             if (from >= end) continue
             val value = actual.substring(from, end)
             val sourceNode = host.required("parsed.source", node)
             val expected = host.text(sourceNode).trim(' ', '\n')
-            val start = value.indexOf(expected)
-            if (expected.isNotEmpty() && start >= 0 && start == value.lastIndexOf(expected)) {
+            val converted = host.textAtSourceOffsets(expected, converter) ?: continue
+            val start = value.indexOf(converted)
+            if (expected.isNotEmpty() && start >= 0 && start == value.lastIndexOf(converted)) {
                 spans += Span(path(sourceNode), from + start, from + start + expected.length)
+                sourceText.replace(from + start, from + start + expected.length, expected)
             }
         }
-        return Flow(id, point, actual, spans, content, element, structured)
+        return Flow(id, point, actual, sourceText.toString(), spans, content, element, structured)
     }
 }

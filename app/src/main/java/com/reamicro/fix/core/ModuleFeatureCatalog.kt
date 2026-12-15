@@ -2,7 +2,6 @@ package com.reamicro.fix.core
 
 /** Feature entries for the host's embedded completion-plan page. */
 object ModuleFeatureCatalog {
-    const val ACTION_OPEN_SETTINGS = "com.reamicro.fix.action.OPEN_COMPLETION_SETTINGS"
     const val EXTRA_OPEN_SETTINGS = "com.reamicro.fix.extra.OPEN_COMPLETION_SETTINGS"
     data class Feature(val id: String, val title: String, val description: String)
     val features = listOf(

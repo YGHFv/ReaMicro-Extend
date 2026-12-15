@@ -1,0 +1,5 @@
+<resources>
+    <string name="merchant_preview_transport">Preview transport</string>
+    <string name="merchant_preview_horse">Horse</string>
+    <string name="merchant_preview_boat">Boat</string>
+</resources>

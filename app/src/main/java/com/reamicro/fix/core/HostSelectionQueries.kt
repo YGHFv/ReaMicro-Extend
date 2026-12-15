@@ -23,7 +23,11 @@ internal object HostSelectionQueries {
         val controller = requireNotNull(begin.declaredClass)
         out["class:controller"] = controller.descriptor
         method("begin", begin)
-        out["constructor:controller"] = controller.methods.filter { it.isConstructor && it.paramCount == 0 }.one("controller constructor").descriptor
+        val render = requireNotNull(bridge.getMethodData(base.getValue(
+            "method:app.zhendong.reamicro.ui.reader.components.ScrollPagerKt#ScrollPagerElement")))
+        val controllerCtor = render.invokes.filter { it.isConstructor && it.declaredClassName == controller.name }
+            .one("controller constructor")
+        out["constructor:controller"] = controllerCtor.descriptor
         val action = type("action", "${P}SelectionMenuAction")
         val snapshot = type("snapshot", "${P}SelectionSnapshot")
         val payloadType = type("payload", "${P}EpubSelectionPayload")
@@ -56,6 +60,26 @@ internal object HostSelectionQueries {
             !Modifier.isStatic(it.modifiers) && it.paramCount == 0 && it.returnTypeName == "java.lang.String" }.one("selected text"))
         val setSelection = controller.methods.filter { !Modifier.isStatic(it.modifiers) &&
             it.paramTypeNames == listOf(snapshot.name) && it.returnTypeName == "void" }.one("snapshot setter")
+        if (controllerCtor.paramCount != 0) {
+            val state = controllerCtor.paramTypes.single()
+            check(state.name == render.paramTypeNames.first())
+            val creation = flow.calls(render.descriptor).single { it.descriptor == controllerCtor.descriptor }
+            check(creation.arguments[1] == HostDexCalls.Parameter(0))
+            val stateField = flow.writes(controllerCtor.descriptor).single {
+                it.receiver == HostDexCalls.Parameter(0) && it.value == HostDexCalls.Parameter(1)
+            }.field
+            check(setSelection.usingFields.any { it.field.descriptor == stateField })
+            // Setting a snapshot publishes this controller to the shared state. Clearing reads the same slot.
+            val calls = flow.calls(setSelection.descriptor)
+            val active = calls.single { it.arguments.size == 2 && it.arguments[1] == HostDexCalls.Parameter(0) }
+                .arguments.first() as HostDexCalls.Field
+            check(requireNotNull(bridge.getFieldData(active.descriptor)).declaredClassName == state.name)
+            val read = calls.single { it.arguments == listOf(active) }
+            out["class:controllerState"] = state.descriptor
+            out["field:controller.state"] = stateField
+            out["field:controllerState.active"] = active.descriptor
+            out["method:controllerState.get"] = read.descriptor
+        }
         val clear = controller.methods.filter { candidate ->
             candidate.isMethod && !Modifier.isStatic(candidate.modifiers) && candidate.paramCount == 0 && candidate.returnTypeName == "void" &&
                 flow.calls(candidate.descriptor).any { it.descriptor == setSelection.descriptor &&
@@ -74,7 +98,9 @@ internal object HostSelectionQueries {
         out["class:vector"] = vector.descriptor
         out["class:function0"] = function0.descriptor
         val bubble = body.methods.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
-            it.paramTypeNames == listOf("java.util.List", "boolean", "int", "boolean", modifier, composer, "int") }.one("bubble")
+            it.paramTypeNames.take(4) == listOf("java.util.List", "boolean", "int", "boolean") &&
+            it.paramTypeNames.drop(4) in listOf(listOf(modifier, composer, "int"),
+                listOf("java.lang.String", modifier, composer, "int")) }.one("bubble")
         method("bubble", bubble)
         val item = body.methods.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
             it.paramTypeNames == listOf("java.lang.String", vector.name, "long", function0.name, modifier, composer, "int") }.one("item")
@@ -86,7 +112,7 @@ internal object HostSelectionQueries {
         val constructors = bubble.invokes.filter { constructor -> constructor.isConstructor &&
             constructor.declaredClass!!.methods.any { m -> m.paramTypeNames == List(2) { "java.lang.Object" } &&
                 m.returnTypeName == "java.lang.Object" && m.invokes.any { it.descriptor == item.descriptor } } }.distinctBy { it.descriptor }
-        check(constructors.size == 2) { "Expected inline and floating selection content" }
+        check(constructors.size in 1..2) { "Expected shared or separate selection content" }
         val roles = HashSet<String>()
         for (constructor in constructors) {
             val construction = flow.calls(bubble.descriptor).filter { it.descriptor == constructor.descriptor }.single()
@@ -95,7 +121,7 @@ internal object HostSelectionQueries {
                 (write.value as? HostDexCalls.Parameter)?.let { construction.arguments[it.index] == source } == true
             }.single().field
             val floating = construction.arguments.contains(HostDexCalls.Parameter(1))
-            val role = if (floating) "floating" else "inline"
+            val role = if (constructors.size == 1) "shared" else if (floating) "floating" else "inline"
             check(roles.add(role)) { "Duplicate selection content role $role" }
             val content = constructor.declaredClass!!.methods.filter { !Modifier.isStatic(it.modifiers) &&
                 it.paramTypeNames == List(2) { "java.lang.Object" } && it.returnTypeName == "java.lang.Object" &&
@@ -108,6 +134,41 @@ internal object HostSelectionQueries {
                 ?: error("Selection $role tint has no field provenance")
             check(writes.any { it.field == out.getValue("field:$role.tint") && it.value is HostDexCalls.Parameter })
             if (floating) out["field:$role.arrow"] = captured(HostDexCalls.Parameter(1))
+            if (role == "shared") {
+                check(floating && bubble.paramCount == 8)
+                val captures = flow.capturedFields(bridge, construction)
+                out["field:shared.inline"] = captures.entries.single { (field, value) ->
+                    field.endsWith(":Z") && (value as? HostDexCalls.Call)?.descriptor == "Ljava/lang/Boolean;->booleanValue()Z"
+                }.key
+                val preview = content.usingFields.map { it.field }.distinctBy { it.descriptor }.single {
+                    it.declaredClassName == content.className && it.typeName == "java.lang.String" && it.descriptor in captures }
+                out["field:shared.preview"] = preview.descriptor
+                val previewCall = flow.calls(content.descriptor).single { it.descriptor == ui.getValue("method:text") &&
+                    it.arguments.firstOrNull() == HostDexCalls.Field(preview.descriptor) }
+                check(previewCall.arguments[2] == HostDexCalls.Field(out.getValue("field:shared.tint")))
+                out["field:shared.previewStyle"] = (previewCall.arguments[15] as HostDexCalls.Field).descriptor
+                out["value:preview.textMask"] = (previewCall.arguments.last() as HostDexCalls.Literal).value.toString()
+                val scroll = previewCall.arguments[1] as HostDexCalls.Call
+                val height = scroll.arguments[0] as HostDexCalls.Call
+                val state = scroll.arguments[1] as HostDexCalls.Call
+                val scrollMethod = requireNotNull(bridge.getMethodData(scroll.descriptor))
+                val stateMethod = requireNotNull(bridge.getMethodData(state.descriptor))
+                val heightMethod = requireNotNull(bridge.getMethodData(height.descriptor))
+                check(stateMethod.paramTypeNames == listOf(composer))
+                check(scrollMethod.paramTypeNames == listOf(modifier, stateMethod.returnTypeName, "int") && scrollMethod.returnTypeName == modifier)
+                check(heightMethod.paramTypeNames == listOf(modifier, "float", "float", "int") && heightMethod.returnTypeName == modifier)
+                method("preview.scroll", scrollMethod)
+                method("preview.state", stateMethod)
+                method("preview.height", heightMethod)
+                out["method:preview.typography"] = ui.getValue("method:typography")
+                out["value:preview.scrollMask"] = (scroll.arguments[2] as HostDexCalls.Literal).value.toString()
+                out["value:preview.heightMask"] = (height.arguments[3] as HostDexCalls.Literal).value.toString()
+                out["value:preview.maxHeightBits"] = (height.arguments[2] as HostDexCalls.Literal).value.toString()
+                val divider = flow.calls(content.descriptor).filter { it.descriptor == ui.getValue("method:background") }
+                    .mapNotNull { (it.arguments[1] as? HostDexCalls.Field)?.descriptor }.distinct().single()
+                check(divider in captures && divider != out.getValue("field:shared.tint"))
+                out["field:shared.dividerTint"] = divider
+            }
             val branchWrites = writes.filter { it.field.substringAfter(':') in setOf("B", "I") }
             check(branchWrites.size <= 1)
             out["value:$role.branchCount"] = branchWrites.size.toString()
@@ -121,6 +182,7 @@ internal object HostSelectionQueries {
                 out["value:$role.tag"] = value.value.toString()
             }
         }
+        check(roles == setOf("shared") || roles == setOf("inline", "floating"))
         return out
     }
 }

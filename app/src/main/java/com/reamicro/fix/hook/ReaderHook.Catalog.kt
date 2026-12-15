@@ -2,8 +2,6 @@ package com.reamicro.fix.hook
 
 import com.reamicro.fix.reload.runOnModuleUiThread
 
-
-
 import com.reamicro.fix.core.HostEpubRuntimeBindings
 import com.reamicro.fix.core.HostReaderWindowBindings
 import android.widget.Toast
@@ -75,8 +73,6 @@ internal fun ReaderHook.jumpToCfi(
     }
 }
 
-internal fun ReaderHook.isValidEpubCfi(cfi: String): Boolean = createEpubCfi(cfi) != null
-
 internal fun ReaderHook.catalogChapterItemMarkId(item: Any?): Long? =
     HostEpubRuntimeBindings.current?.value("catalogItem.mark", item)?.let(::transientHighlightMarkId)
 
@@ -120,35 +116,6 @@ internal fun ReaderHook.epubPageSignature(page: Any?): String? {
         host.text("page.end", page).takeIf { it.isNotBlank() }?.let { "e=$it" },
         host.anchor(page).takeIf { it.isNotBlank() }?.let { "a=$it" })
         .joinToString("|").takeIf { it.isNotBlank() }
-}
-
-internal fun ReaderHook.logCatalogDumpIfNeeded(
-    context: CatalogContext,
-    catalog: List<CatalogChapterEntry>,
-    root: File,
-    pathHitCount: Int,
-) {
-    val key = "${bookKey(context)}:${catalog.size}:${root.absolutePath}"
-    if (catalogDumpLoggedForKey == key) return
-    catalogDumpLoggedForKey = key
-    HookRuntime.log("$LOG_PREFIX catalog dump root=${root.absolutePath} count=${catalog.size} pathHits=$pathHitCount")
-    catalog.take(12).forEach { entry ->
-        val chapter = entry.chapter
-        HookRuntime.log(
-            "$LOG_PREFIX catalog dump #${entry.index} class=${chapter.javaClass.name} " +
-                "title=${catalogChapterTitle(chapter)} href=${requireNotNull(HostEpubRuntimeBindings.current).text("chapter.href", chapter)} " +
-                "id=${catalogChapterId(chapter)} parent=${HostEpubRuntimeBindings.current?.int("chapter.parentOrder", chapter)} " +
-                "level=${catalogChapterLevel(chapter, context.catalog)} path=${entry.titlePath} " +
-                "fields=${catalogChapterFields(chapter)}",
-        )
-    }
-}
-
-internal fun ReaderHook.catalogChapterFields(chapter: Any): String {
-    val host = requireNotNull(HostEpubRuntimeBindings.current)
-    return com.reamicro.fix.core.HostEpubRuntimeQueries.records.getValue("chapter").second.joinToString(";") { role ->
-        "$role=${host.value("chapter.$role", chapter)?.toString()?.take(80)}"
-    }
 }
 
 internal fun ReaderHook.indexedCatalogChapters(
@@ -201,12 +168,6 @@ internal fun ReaderHook.isVolumeCatalogTitle(value: String): Boolean {
     val compact = value.replace(Regex("\\s+"), "")
     return Regex("""^第[0-9一二三四五六七八九十百千万〇零两]+[卷部篇集].*""").matches(compact) ||
         compact in setOf("正文", "番外", "外传", "后日谈")
-}
-
-internal fun ReaderHook.isChapterCatalogTitle(value: String): Boolean {
-    val compact = value.replace(Regex("\\s+"), "")
-    return Regex("""^第[0-9一二三四五六七八九十百千万〇零两]+[章节回话幕].*""").matches(compact) ||
-        Regex("""^(序章|楔子|终章|尾声|后记).*""").matches(compact)
 }
 
 internal fun ReaderHook.catalogParentTitlePaths(catalog: List<Any>): Map<Long, List<String>> {
@@ -280,36 +241,6 @@ internal fun ReaderHook.publishOnlineReaderPage(page: Any) {
 
 internal fun ReaderHook.epubDirectory(epub: Any?): String =
     HostEpubRuntimeBindings.current?.text("epub.directory", epub).orEmpty()
-
-internal fun ReaderHook.coverUriFromEpubRoot(root: File): String {
-    findOpfCoverFile(root)?.let { return it.absolutePath }
-    val commonNames = listOf(
-        "cover.jpg",
-        "cover.jpeg",
-        "cover.png",
-        "cover.webp",
-        "Images/cover.jpg",
-        "Images/cover.jpeg",
-        "Images/cover.png",
-        "Images/cover.webp",
-        "OEBPS/cover.jpg",
-        "OEBPS/cover.jpeg",
-        "OEBPS/cover.png",
-        "OEBPS/cover.webp",
-        "OEBPS/Images/cover.jpg",
-        "OEBPS/Images/cover.jpeg",
-        "OEBPS/Images/cover.png",
-        "OEBPS/Images/cover.webp",
-    )
-    commonNames.forEach { path ->
-        File(root, path).takeIf { it.isFile && it.isCoverImageFile() }?.let { return it.absolutePath }
-    }
-    return root.walkTopDown()
-        .filter { it.isFile && it.isCoverImageFile() }
-        .firstOrNull { it.nameWithoutExtension.contains("cover", ignoreCase = true) }
-        ?.absolutePath
-        .orEmpty()
-}
 
 internal fun ReaderHook.catalogTextFiles(root: File, catalog: List<Any>, itemRefs: List<Any>): List<File> {
     val fromSpine = itemRefs
