@@ -8,6 +8,7 @@ import android.os.Looper
 import android.widget.Toast
 import com.reamicro.fix.core.HostHomeBindings
 import com.reamicro.fix.core.HostNativeUi
+import com.reamicro.fix.core.HostUiBindings
 import com.reamicro.fix.notification.BookshelfUpdateNotifications
 import com.reamicro.fix.notification.BookshelfUpdateReport
 import com.reamicro.fix.online.download.OnlineChapterUpdateOutcome
@@ -60,16 +61,20 @@ internal class BookshelfCompletionHook(
     private val dexKitScanGeneration = AtomicInteger()
     private val dexKitGateGeneration = AtomicInteger()
     private var headerHook: BookshelfHeaderHook? = null
-    // Fail installation before callbacks can run when the native UI contract is unavailable.
-    private val styleState = ui.mutableState(1)
-    private val settingsState = ui.mutableState(settingsProvider())
+    // 后台安装可能与宿主首页重组重叠。主线程接管页面后再一起发布两份状态。
+    private class HeaderState(ui: HostNativeUi, initialSettings: ModuleSettingsSnapshot, initialStyle: Int) {
+        val settings = ui.mutableState(initialSettings)
+        val style = ui.mutableState(initialStyle)
+    }
+    @Volatile private var headerState: HeaderState? = null
+    private var currentStyle = 1
     private var observedPreferences: SharedPreferences? = null
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == ModuleSettings.KEY_MODULE_ENABLED || key?.startsWith("shelf_") == true) {
             main.post {
                 val settings = settingsProvider()
                 if (!settings.moduleEnabled || !settings.shelfBatchUpdate) batchCancellation.get()?.cancel()
-                setState(settingsState, settings)
+                headerState?.let { setState(it.settings, settings) }
             }
         }
     }
@@ -99,7 +104,10 @@ internal class BookshelfCompletionHook(
                 }
             }
         }
-        setState(settingsState, settingsProvider())
+        val settings = settingsProvider()
+        val state = headerState
+        if (state == null) headerState = HeaderState(ui, settings, currentStyle)
+        else setState(state.settings, settings)
         scheduleStartup()
     }
 
@@ -114,6 +122,7 @@ internal class BookshelfCompletionHook(
     fun install() {
         val homeType = symbols.type("home")
         preferences
+        check(HostUiBindings.current?.loader === loader) { "书架界面绑定尚未就绪" }
         HookRuntime.hookAllConstructors(homeType, object : HookCallback() {
             override fun after(param: Call) {
                 home = WeakReference(param.thisObject)
@@ -147,25 +156,33 @@ internal class BookshelfCompletionHook(
             }
         })
         HookRuntime.deoptimize(shelfPage)
-        headerHook = BookshelfHeaderHook(
-            loader = loader,
-            drive = drive,
-            settings = { stateValue(settingsState) as ModuleSettingsSnapshot },
-            grid = { (stateValue(styleState) as Number).toInt() == 0 },
-            onPage = { showingShelf = it },
-            update = { startBatch("manual") },
-            toggleStyle = ::toggleStyle,
-        ).also { it.install() }
+        HookRuntime.withFeatureGate({ headerState != null }) {
+            headerHook = BookshelfHeaderHook(
+                loader = loader,
+                drive = drive,
+                settings = { stateValue(requireNotNull(headerState).settings) as ModuleSettingsSnapshot },
+                grid = { (stateValue(requireNotNull(headerState).style) as Number).toInt() == 0 },
+                onPage = { showingShelf = it },
+                update = { startBatch("manual") },
+                toggleStyle = ::toggleStyle,
+            ).also { it.install() }
+        }
     }
 
     private fun session(): Any? = home.get()?.let(symbols::session)
     private fun firstValue(flow: Any): Any? = preferences.first(flow)
     private fun readStyle(session: Any): Int = (preferences.read(session, "bookshelf_type") as? Number)?.toInt() ?: 0
+    private fun applyStyle(value: Int) {
+        // 偏好读取可能先于页面绑定完成，首帧应沿用已读到的布局。
+        currentStyle = value
+        headerState?.let { setState(it.style, value) }
+    }
+
     private fun refreshStyle() {
         val session = session() ?: return
         com.reamicro.fix.reload.ModuleResources.thread({
             runCatching { readStyle(session) }.onSuccess { value ->
-                main.post { setState(styleState, value) }
+                main.post { applyStyle(value) }
             }.onFailure { HookRuntime.logError("ReaMicro shelf style read failed: $it", it) }
         }, "ReaMicroShelfStyleRead").start()
     }
@@ -179,7 +196,7 @@ internal class BookshelfCompletionHook(
                 val next = if (current == 1) 0 else 1
                 preferences.update(session, "bookshelf_type", next)
                 check(readStyle(session) == next) { "书架样式回读不一致" }
-                main.post { setState(styleState, next) }
+                main.post { applyStyle(next) }
                 HookRuntime.logAlways("ReaMicro shelf style changed=$next")
             }.onFailure { HookRuntime.logError("ReaMicro shelf style failed: $it", it); toast("切换书架样式失败") }
                 .also { styleChanging.set(false) }
