@@ -118,7 +118,8 @@
 ### 5. EPUB 文件编辑
 
 - 直接在阅微的图书详情里打开「图书结构」，无需导出到第三方工具就能修改 EPUB 内部文件与元数据（书名、作者、标识等）。
-- 内置基于 Scripta 的代码编辑器，流畅编辑 `xhtml`、`html`、`xml`、`opf`、`ncx`、`css` 等文本文件，支持文件内搜索跳转、批量替换与退出前未保存提醒。
+- 内置 Scripta 编辑器，可修改章节文件（`xhtml`、`html`、`htm`）和目录文件（`ncx`），支持按行号跳转、查找和批量替换。退出时会提醒保存修改。
+- 使用外接键盘时，按 `Ctrl+G` 跳到指定行，按 `Ctrl+F` 或 `Ctrl+H` 打开查找与替换面板。按 `F3` 查看下一处匹配，按 `Shift+F3` 返回上一处。
 - 支持预览内部图片与字体文件，支持替换封面、把内部图片一键设为阅微横图（自动按规则命名并刷新缓存），以及新增、重命名、删除内部文件。
 
 ---
@@ -216,7 +217,7 @@ ReaMicro-Extend/
 ├── module/             # 配套通用 Root 模块（KernelSU / Magisk / APatch）
 ├── server/             # 可选的自托管 API 服务端与管理后台（FastAPI + Docker）
 ├── source-files/       # 内置书源源码与打包资源
-└── third_party/        # 随项目集成的界面与编辑器组件（Miuix、COUI-Kit、Scripta）
+└── third_party/        # 随项目集成的开源组件（Miuix、COUI-Kit、Scripta、KavaRef）
 ```
 
 ---

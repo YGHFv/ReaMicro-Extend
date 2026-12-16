@@ -226,7 +226,7 @@ object HostCoroutines {
                 val type = dexLoader.loadClass("ReaMicroContinuationCarrier")
                 require(parent.isAssignableFrom(type)) { "Continuation bridge parent differs from queried contract" }
                 HookRuntime.logAlways("ReaMicro coroutine carrier parent=${parent.name}")
-                type.getConstructor(host.type("continuation"))
+                type.publicHostConstructor(host.type("continuation"))
             }
         }
         return constructor.newInstance(completion)

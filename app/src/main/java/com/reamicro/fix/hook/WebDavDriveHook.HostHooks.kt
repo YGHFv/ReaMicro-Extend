@@ -28,7 +28,6 @@ internal fun WebDavDriveHook.hookOnlineCompletionBookLocalSheet() {
 internal fun WebDavDriveHook.hookWebDavCleartextPolicy() {
     val hooked = mutableListOf<String>()
     fun hookPolicy(method: Method) {
-        method.isAccessible = true
         val label = "${method.declaringClass.name}/${method.name}/${method.parameterTypes.size}"
         HookRuntime.hookMethod(method, object : HookCallback() {
             override fun before(param: Call) {
@@ -59,7 +58,6 @@ internal fun WebDavDriveHook.hookWebDavCleartextPolicy() {
                     it.parameterTypes.size == 1 &&
                     URL::class.java.isAssignableFrom(it.parameterTypes[0])
             }.forEach { method ->
-                method.isAccessible = true
                 HookRuntime.hookMethod(method, object : HookCallback() {
                     override fun before(param: Call) {
                         if (shouldAllowCleartext(param.args)) {
@@ -256,7 +254,6 @@ internal fun WebDavDriveHook.hookLocalLibraryFolderPickerResult() {
                 it.parameterTypes[1] == java.lang.Integer.TYPE &&
                 it.parameterTypes[2] == Intent::class.java
         }.forEach { method ->
-            method.isAccessible = true
             HookRuntime.hookMethod(method, object : HookCallback() {
                 override fun before(param: Call) {
                     val requestCode = (param.args?.getOrNull(0) as? Number)?.toInt() ?: return
@@ -754,7 +751,6 @@ internal fun WebDavDriveHook.hookCloudStorageWebDavStrings() {
         val methods = listOf(dynamic.method("string"))
         check(methods.isNotEmpty()) { "No native string resource methods" }
         methods.forEach { method ->
-            method.isAccessible = true
             handles += HookRuntime.hookMethod(method, object : HookCallback() {
                 override fun before(param: Call) {
                     when {

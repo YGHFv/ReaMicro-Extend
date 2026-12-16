@@ -26,6 +26,9 @@ dependencyResolutionManagement {
 rootProject.name = "阅微补全"
 include(":app")
 
+include(":kavaref")
+project(":kavaref").projectDir = file("third_party/kavaref")
+
 include(":scripta-editor")
 project(":scripta-editor").projectDir = file("third_party/scripta/editor")
 project(":scripta-editor").buildFileName = "reamicro.android.gradle"

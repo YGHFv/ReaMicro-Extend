@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -51,6 +51,7 @@ import top.yukonga.scripta.editor.text.BracketPair
 import top.yukonga.scripta.editor.text.TextPosition
 import top.yukonga.scripta.editor.text.TextRange
 import kotlin.math.PI
+import kotlin.math.TAU
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -92,7 +93,7 @@ private fun buildTeardropPath(tipX: Float, tipY: Float, ux: Float, uy: Float, r:
         moveTo(tipX, tipY)
         lineTo(t1x, t1y)
 
-        arcTo(bounds, (t1 * rad2deg).toFloat(), ((2 * PI - 2 * gamma) * rad2deg).toFloat(), forceMoveTo = false)
+        arcTo(bounds, (t1 * rad2deg).toFloat(), ((TAU - 2 * gamma) * rad2deg).toFloat(), forceMoveTo = false)
         close()
     }
 }
@@ -120,7 +121,6 @@ fun EditorCanvas(
     charW: Float,
     isGridLine: (Int) -> Boolean,
     gridRefBaseline: Float,
-    gridRefCursorTop: Float,
     gridRefCursorBottom: Float,
 
     bracketMatch: () -> BracketPair? = { null },
@@ -140,6 +140,7 @@ fun EditorCanvas(
     val caretTeardrop = remember(handleRadiusPx) { buildTeardropPath(0f, 0f, 0f, 1f, handleRadiusPx, handleRadiusPx * 1.4f) }
     val startTeardrop = remember(handleRadiusPx) { buildTeardropPath(0f, 0f, -diag, diag, handleRadiusPx, handleRadiusPx * 1.4f) }
     val endTeardrop = remember(handleRadiusPx) { buildTeardropPath(0f, 0f, diag, diag, handleRadiusPx, handleRadiusPx * 1.4f) }
+    val deferredNumbers = remember { DeferredLineNumbers() }
     Canvas(modifier) {
 
         val sX = scrollX()
@@ -160,7 +161,8 @@ fun EditorCanvas(
 
         drawRect(colors.background, topLeft = Offset.Zero, size = size)
 
-        val deferredNumbers = ArrayList<Pair<Int, Float>>()
+        deferredNumbers.clear()
+        val matchedBrackets = bracketMatch()
 
         withTransform({ translate(hTranslateText, vTranslate); scale(s, s, Offset.Zero) }) {
             val sel = engine.selection
@@ -169,7 +171,7 @@ fun EditorCanvas(
             val lineCount = engine.buffer.lineCount
 
             fun drawLineNumber(line: Int, top: Float) {
-                deferredNumbers.add(line to top)
+                deferredNumbers.add(line, top)
             }
 
             var line = firstVisibleLine(preTop).coerceIn(0, (lineCount - 1).coerceAtLeast(0))
@@ -187,7 +189,7 @@ fun EditorCanvas(
                             drawRect(colors.currentLine, topLeft = Offset(hlLeft, top), size = Size(hlWidth, h))
                         }
 
-                        bracketMatch()?.let { bm ->
+                        matchedBrackets?.let { bm ->
                             if (bm.open.line == line && bm.open.column < lineLen) {
                                 drawRect(colors.bracketMatch, topLeft = Offset(textX + bm.open.column * charW, top), size = Size(charW, h))
                             }
@@ -248,7 +250,7 @@ fun EditorCanvas(
                         drawRect(colors.currentLine, topLeft = Offset(hlLeft, top), size = Size(hlWidth, h))
                     }
 
-                    bracketMatch()?.let { bm ->
+                    matchedBrackets?.let { bm ->
                         val lineLen = engine.buffer.lineLength(line)
                         fun drawBracketAt(col: Int) {
                             if (col < lineLen) {
@@ -349,7 +351,9 @@ fun EditorCanvas(
         val gutterHTranslate = if (pinnedToScreen) 0f else hTranslateText
         withTransform({ translate(gutterHTranslate, vTranslate); scale(s, s, Offset.Zero) }) {
             drawRect(colors.gutterBackground, topLeft = Offset(-gutterScroll, preTop), size = Size(gutterWidthPx, preBottom - preTop))
-            for ((line, top) in deferredNumbers) {
+            for (i in 0 until deferredNumbers.count) {
+                val line = deferredNumbers.lines[i]
+                val top = deferredNumbers.tops[i]
                 val num = numberLayoutCache.getOrPut(line) { textMeasurer.measure((line + 1).toString(), numberStyle) }
                 val numTop = top + (refBaselinePx - num.firstBaseline)
                 drawText(
@@ -420,6 +424,32 @@ private val MAGNIFIER_GAP = 22.dp
 private val MAGNIFIER_MARGIN = 8.dp
 private val MAGNIFIER_POPUP_PAD = 30.dp
 private val MAGNIFIER_BORDER = 1.dp
+private val MAGNIFIER_SHAPE = RoundedCornerShape(percent = 50)
+
+private class DeferredLineNumbers {
+    var count = 0
+        private set
+    var lines = IntArray(64)
+        private set
+    var tops = FloatArray(64)
+        private set
+
+    fun clear() {
+        count = 0
+    }
+
+    fun add(line: Int, top: Float) {
+        if (count == lines.size) {
+            val newCap = lines.size * 2
+            lines = lines.copyOf(newCap)
+            tops = tops.copyOf(newCap)
+        }
+        lines[count] = line
+        tops[count] = top
+        count++
+    }
+}
+
 private const val MAGNIFIER_SCALE = 1.4f
 
 private val MAGNIFIER_DROP_RADIUS = 14.dp
@@ -481,7 +511,7 @@ fun MagnifierOverlay(
         label = "magnifierAlpha",
     )
 
-    val visible by remember { derivedStateOf { alpha.value > 0.001f } }
+    val visible by remember { computedStateOf { alpha.value > 0.001f } }
 
     val lastRef = remember { floatArrayOf(Float.NaN, Float.NaN) }
 
@@ -501,6 +531,18 @@ fun MagnifierOverlay(
                 depthEffect = MAGNIFIER_DEPTH_EFFECT,
                 chromaticAberration = MAGNIFIER_DISPERSION,
             )
+        }
+    }
+
+    val loupeClipPath = remember(density) {
+        with(density) {
+            val pad = MAGNIFIER_POPUP_PAD.toPx()
+            val wl = MAGNIFIER_WIDTH.toPx()
+            val hl = MAGNIFIER_HEIGHT.toPx()
+            val radius = hl / 2f
+            Path().apply {
+                addRoundRect(RoundRect(Rect(pad, pad, pad + wl, pad + hl), CornerRadius(radius, radius)))
+            }
         }
     }
 
@@ -581,7 +623,7 @@ fun MagnifierOverlay(
                             .offset(MAGNIFIER_POPUP_PAD, MAGNIFIER_POPUP_PAD)
                             .size(MAGNIFIER_WIDTH, MAGNIFIER_HEIGHT)
                             .dropShadow(
-                                shape = RoundedCornerShape(percent = 50),
+                                shape = MAGNIFIER_SHAPE,
                                 shadow = Shadow(
                                     radius = MAGNIFIER_DROP_RADIUS,
                                     spread = 0.dp,
@@ -608,8 +650,7 @@ fun MagnifierOverlay(
                         val sel = engine.selection
                         val loupeRect = Rect(pad, pad, pad + wl, pad + hl)
 
-                        val clip = Path().apply { addRoundRect(RoundRect(loupeRect, CornerRadius(radius, radius))) }
-                        clipPath(clip) {
+                        clipPath(loupeClipPath) {
                             drawRect(colors.background, topLeft = loupeRect.topLeft, size = loupeRect.size)
 
                             withTransform({
@@ -724,7 +765,7 @@ fun MagnifierOverlay(
                             .offset(MAGNIFIER_POPUP_PAD, MAGNIFIER_POPUP_PAD)
                             .size(MAGNIFIER_WIDTH, MAGNIFIER_HEIGHT)
                             .innerShadow(
-                                shape = RoundedCornerShape(percent = 50),
+                                shape = MAGNIFIER_SHAPE,
                                 shadow = Shadow(
                                     radius = 14.dp,
                                     spread = 0.dp,

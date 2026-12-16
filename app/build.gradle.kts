@@ -267,7 +267,5 @@ dependencies {
     implementation(libs.dexkit)
     // Resolve record properties from StringBuilder register flow, not field order.
     implementation("com.android.tools.smali:smali-dexlib2:3.0.10")
-    implementation("com.highcapable.kavaref:kavaref-core:1.1.1")
-    implementation("com.highcapable.kavaref:kavaref-android:1.1.1")
-
+    implementation(project(":kavaref"))
 }

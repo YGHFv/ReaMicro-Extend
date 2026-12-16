@@ -283,7 +283,7 @@ internal object HostStorageBindings {
                 for (role in listOf("first", "second")) field("detail.$role", m.type("detail"), string)
                 field("detail.tag", m.type("detail"), byte)
                 check(m.value("detail.tag") in Byte.MIN_VALUE..Byte.MAX_VALUE)
-                check(m.type("detail").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet() ==
+                check(m.type("detail").hostInstanceFields() ==
                     listOf("first", "second", "tag").map { m.field("detail.$it") }.toSet())
                 method("duration", args = listOf(string, java.lang.Long.TYPE, java.lang.Long.TYPE, composer, int), returns = void, static = true)
                 method("bookInfo", args = listOf(m.type("bookScope"), m.type("entity"), composer, int), returns = void, static = true)

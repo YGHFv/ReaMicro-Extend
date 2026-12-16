@@ -72,7 +72,8 @@ internal object HostDiscoverBindings {
         if (s.hasGrid) {
             val community = s.method("community")
             shape("community", listOf(community.parameterTypes.first(), int, modifier, java.lang.Boolean.TYPE, composer, int), Void.TYPE)
-            shape("grid", listOf(long, long, modifier, loader.loadClass(HostClasses.Kotlin.FUNCTION1), composer, int), Void.TYPE)
+            val function = HostQuerySession.bindingMembers().namedClass(HostClasses.Kotlin.FUNCTION1, loader)
+            shape("grid", listOf(long, long, modifier, function, composer, int), Void.TYPE)
             val painter = s.method("painter").returnType
             val cellPainter = s.method("gridRow").parameterTypes[3]
             check(!painter.isPrimitive && cellPainter.isAssignableFrom(painter))

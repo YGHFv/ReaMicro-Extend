@@ -1,5 +1,6 @@
 package com.reamicro.fix.core
 
+import com.highcapable.kavaref.condition.type.Modifiers
 import com.reamicro.fix.xposed.HookRuntime
 import java.lang.reflect.Modifier
 
@@ -144,7 +145,7 @@ internal object HostSyncBindings {
         check(m.constructor("transport").declaringClass == transport && m.constructor("transport").parameterTypes.count { it == config } == 1)
         instanceField("transportConfig", transport, config, assignable = true)
         val operations = OPERATIONS.map(m::method)
-        val contracts = api.declaredMethods.filter { Modifier.isAbstract(it.modifiers) }
+        val contracts = api.declaredHostMethods { modifiers(Modifiers.ABSTRACT) }
         check(contracts.size == OPERATIONS.size && operations.distinct().size == OPERATIONS.size)
         for (method in operations) {
             check(method.declaringClass == transport && !Modifier.isStatic(method.modifiers) && method.returnType == any &&
@@ -195,9 +196,11 @@ internal object HostSyncBindings {
             it.parameterTypes.toList() == listOf(m.type("function0"), m.type("composer"), int) })
         val function0 = m.type("function0")
         val composer = m.type("composer")
-        check(function0.isInterface && function0.declaredMethods.count {
-            !Modifier.isStatic(it.modifiers) && it.parameterCount == 0 && it.returnType == any
-        } == 1)
+        check(function0.isInterface && function0.declaredHostMethods {
+            modifiersNot(Modifiers.STATIC)
+            emptyParameters()
+            returnType(any)
+        }.size == 1)
         check(m.method("providerChoices").let {
             Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
                 it.parameterTypes.count { parameter -> parameter == function0 } in 1..2 &&
@@ -228,9 +231,12 @@ internal object HostSyncBindings {
             Modifier.isStatic(method.modifiers) && method.parameterTypes.toList() == listOf(m.type("configurationModifier")) &&
                 method.returnType == m.type("configurationModifier")
         })
-        check(m.type("configurationFunction1").isInterface && m.type("configurationFunction1").declaredMethods.count {
-            !Modifier.isStatic(it.modifiers) && it.parameterTypes.toList() == listOf(any) && it.returnType == any
-        } == 1)
+        val function1 = m.type("configurationFunction1")
+        check(function1.isInterface && function1.declaredHostMethods {
+            modifiersNot(Modifiers.STATIC)
+            parameters(any)
+            returnType(any)
+        }.size == 1)
         check(m.method("configurationTopBar").let { Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
             it.parameterCount in 10..11 && it.parameterTypes[0] == string && it.parameterTypes[it.parameterCount - 3] == composer &&
             it.parameterTypes.takeLast(2) == listOf(int, int) })

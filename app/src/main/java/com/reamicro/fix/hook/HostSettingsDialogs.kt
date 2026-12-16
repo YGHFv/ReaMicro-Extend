@@ -20,6 +20,7 @@ import com.reamicro.fix.core.HostDialogBindings
 import com.reamicro.fix.core.HostDialogCancellation
 import com.reamicro.fix.core.HostTypographyBindings
 import com.reamicro.fix.core.HostUiBindings
+import com.reamicro.fix.core.declaredHostMethods
 import com.reamicro.fix.reload.ModuleResources
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
@@ -193,11 +194,11 @@ internal object HostSettingsDialogs {
                     }
                 })
                 // 宿主在每次重组时重新写入窗口参数，必须在该入口后统一覆盖系统栏与遮罩。
-                val updateWindow = native.type("window").declaredMethods.single {
-                    it.returnType == Void.TYPE && it.parameterTypes.toList() ==
-                        native.constructor("window").parameterTypes.take(2) +
-                        native.constructor("window").parameterTypes[3]
-                }
+                val windowTypes = native.constructor("window").parameterTypes
+                val updateWindow = native.type("window").declaredHostMethods {
+                    returnType(Void.TYPE)
+                    parameters(windowTypes[0], windowTypes[1], windowTypes[3])
+                }.single()
                 handles += HookRuntime.hookMethod(updateWindow, object : HookCallback() {
                     override fun after(param: Call) {
                         val dialog = param.thisObject as? Dialog ?: return

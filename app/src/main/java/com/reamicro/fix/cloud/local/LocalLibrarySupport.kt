@@ -3,6 +3,7 @@ package com.reamicro.fix.cloud.local
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.reamicro.fix.core.currentHostApplication
 import com.reamicro.fix.hook.webdav.*
 import com.reamicro.fix.reload.TaskCancellation
 import com.reamicro.fix.reload.cancellableQuery
@@ -11,12 +12,7 @@ internal fun localLibraryBookUrl(path: String): String =
     LOCAL_LIBRARY_SOURCE_PREFIX + path
 
 internal fun localLibraryPrefs(context: Context?): android.content.SharedPreferences? {
-    val appContext = context ?: runCatching {
-        Class.forName("android.app.ActivityThread")
-            .getDeclaredMethod("currentApplication")
-            .apply { isAccessible = true }
-            .invoke(null) as? Context
-    }.getOrNull()?.applicationContext
+    val appContext = context ?: currentHostApplication()?.applicationContext
     return appContext?.getSharedPreferences(LOCAL_LIBRARY_PREFS, Context.MODE_PRIVATE)
 }
 

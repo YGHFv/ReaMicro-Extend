@@ -801,7 +801,7 @@ internal fun WebDavDriveHook.updateWebDavStorageTree(viewModel: Any, path: Strin
     runCatching {
         val tree = webDavDirTree(path)
         val updateMethod = requireNotNull(com.reamicro.fix.core.HostStorageBindings.data).method("update")
-        updateMethod.apply { isAccessible = true }.invoke(
+        updateMethod.invoke(
             viewModel,
             functionProxy("WebDavStorageTreeState", FUNCTION1_CLASS, fallback = { args -> args?.firstOrNull() }) { args ->
                 val state = args?.getOrNull(0) ?: return@functionProxy args?.getOrNull(0)

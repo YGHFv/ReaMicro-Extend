@@ -1,6 +1,6 @@
 package com.reamicro.fix.hook
 
-import com.reamicro.fix.core.hostMethod
+import com.reamicro.fix.core.currentHostApplication
 
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -1222,12 +1222,7 @@ internal fun WebDavDriveHook.currentContext(): Context? =
     activityProvider() ?: currentApplicationContext()
 
 internal fun currentApplicationContext(): Context? =
-    runCatching {
-        Class.forName("android.app.ActivityThread")
-            .hostMethod("currentApplication")
-            .apply { isAccessible = true }
-            .invoke(null) as? Context
-    }.getOrNull()?.applicationContext
+    currentHostApplication()?.applicationContext
 
 internal fun isDescendingOrder(direction: String): Boolean =
     direction == "1" || direction.equals("DESC", ignoreCase = true) || direction.equals("desc", ignoreCase = true)

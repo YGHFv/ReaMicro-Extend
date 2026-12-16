@@ -148,7 +148,6 @@ internal fun ReaderHook.hookScrollPagerCrashGuard() {
         val host = requireNotNull(HostReaderLifecycleBindings.current)
         val methods = listOf(host.method("scroll"))
         methods.forEach { method ->
-            method.isAccessible = true
             HookRuntime.hookMethod(method, object : HookCallback() {
                 override fun before(param: Call) {
                     val session = currentSessionRef?.get()
@@ -173,7 +172,6 @@ internal fun ReaderHook.hookContentDomRenderTextWidthFallback() {
         val host = requireNotNull(HostReaderLifecycleBindings.current)
         val methods = listOf(host.method("width"))
         methods.forEach { method ->
-            method.isAccessible = true
             HookRuntime.hookMethod(method, object : HookCallback() {
                 override fun after(param: Call) {
                     val error = param.throwable ?: return
@@ -206,7 +204,6 @@ internal fun ReaderHook.hookReaderCatalog() {
         val symbols = requireNotNull(com.reamicro.fix.core.HostReaderMenuBindings.current) { "Reader catalog contract unavailable" }
         val methods = listOf(symbols.method("catalog"))
         methods.forEach { method ->
-            method.isAccessible = true
             HookRuntime.hookMethod(method, object : HookCallback() {
                 override fun before(param: Call) {
                     val status = param.args?.getOrNull(1)
@@ -263,7 +260,6 @@ internal fun ReaderHook.hookReaderBottomBar() {
         val symbols = requireNotNull(com.reamicro.fix.core.HostReaderMenuBindings.current) { "Reader bottom bar contract unavailable" }
         val methods = listOf(symbols.method("bottomBar"))
         methods.forEach { method ->
-            method.isAccessible = true
             val composerIndex = method.parameterTypes.indexOf(symbols.method("icon").parameterTypes[4])
             val function0 = symbols.method("clickable").parameterTypes[4]
             val backIndex = method.parameterTypes.indexOf(function0)
@@ -518,7 +514,6 @@ internal fun ReaderHook.hookCurrentEpub() {
     HookInstallReport.install(FEATURE_ID, "hookCurrentEpub") {
         val host = requireNotNull(HostReaderLifecycleBindings.current)
         listOf(host.method("read"), host.method("readElements")).forEach { method ->
-                method.isAccessible = true
                 HookRuntime.hookMethod(method, object : HookCallback() {
                     override fun before(param: Call) {
                         val previousEpub = currentEpubRef?.get()

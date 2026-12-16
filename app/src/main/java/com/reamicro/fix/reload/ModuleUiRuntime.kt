@@ -4,6 +4,7 @@ import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.snapshots.ObserverHandle
 import androidx.compose.runtime.snapshots.Snapshot
+import com.highcapable.kavaref.condition.type.Modifiers
 import com.reamicro.fix.core.HostMembers
 import com.reamicro.fix.core.HostMethodParameters
 import com.reamicro.fix.xposed.HookRuntime
@@ -220,7 +221,7 @@ internal object ModuleUiRuntime {
         }
         // These are the only callers of the adapter's primary constructor in the shipped library.
         val resolver = Class.forName("androidx.compose.ui.text.font.FontFamilyResolverImpl", false, loader)
-        for (caller in adapter.declaredConstructors + resolver.declaredConstructors) {
+        for (caller in members.declaredConstructors(adapter) + members.declaredConstructors(resolver)) {
             check(HookRuntime.deoptimize(caller)) { "Cannot deoptimize module font constructor" }
         }
     }
@@ -253,9 +254,10 @@ internal object ModuleUiRuntime {
             })
         }
         check(HookRuntime.deoptimize(constructor)) { "Cannot deoptimize module text-classifier constructor" }
-        val callers = factory.declaredMethods.filter {
-            Modifier.isStatic(it.modifiers) && it.returnType == implementation &&
-                it.parameterTypes.toList() == parameters
+        val callers = members.declaredMethods(factory) {
+            modifiers(Modifiers.STATIC)
+            returnType(implementation)
+            parameters(*parameters.toTypedArray())
         }
         check(callers.size == 1) { "Module text-classifier factory is ambiguous" }
         check(HookRuntime.deoptimize(callers.single())) { "Cannot deoptimize module text-classifier factory" }

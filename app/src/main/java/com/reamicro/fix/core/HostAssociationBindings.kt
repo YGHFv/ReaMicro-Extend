@@ -27,14 +27,6 @@ internal object HostAssociationBindings {
         fun field(role: String) = members.field(role)
         fun constructor(role: String) = members.constructor(role)
         fun vmConstructors() = values.keys.filter { it.startsWith("constructor:vm.") }.map { constructor(it.removePrefix("constructor:")) }
-        fun bookshelfRepository(vm: Any): Any {
-            require(type("vm").isInstance(vm))
-            val repository = requireNotNull(field("vm.repository").get(vm))
-            check(type("repository").isInstance(repository))
-            return requireNotNull(field("repository.shelf").get(repository)).also {
-                check(type("shelf").isInstance(it))
-            }
-        }
         fun property(role: String, name: String, record: Any): Any? {
             require(type(role).isInstance(record))
             return field("$role#$name").get(record)
@@ -88,7 +80,7 @@ internal object HostAssociationBindings {
             "group" to "publisher books")
         for ((role, names) in schemas) {
             val schema = names.split(' ').map { s.field("$role#$it") }
-            check(schema.toSet() == s.type(role).declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet())
+            check(schema.toSet() == s.type(role).hostInstanceFields())
             check(schema.all { Modifier.isFinal(it.modifiers) && it.declaringClass == s.type(role) })
             val ctor = s.constructor(role)
             check(ctor.declaringClass == s.type(role))

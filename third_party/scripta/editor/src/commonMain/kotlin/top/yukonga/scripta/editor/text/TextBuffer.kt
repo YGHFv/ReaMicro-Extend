@@ -54,6 +54,15 @@ class TextBuffer(initialText: String = "") {
     fun positionAt(offset: Int): TextPosition = tree.positionAt(offset)
     fun totalLength(): Int = tree.length
 
+    internal fun codePointPosition(offset: Int): TextPosition {
+        val index = offset.coerceIn(0, tree.length)
+        if (index > 0 && index < tree.length) {
+            val pair = tree.substring(index - 1, 2)
+            if (pair[0].isHighSurrogate() && pair[1].isLowSurrogate()) return positionAt(index - 1)
+        }
+        return positionAt(index)
+    }
+
     fun replace(range: TextRange, replacement: String): TextPosition {
         val r = range.normalized()
         val s = tree.offsetAt(clamp(r.start))

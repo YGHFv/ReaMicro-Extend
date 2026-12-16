@@ -1,6 +1,7 @@
 package com.reamicro.fix.cloud.webdav
 
 import android.content.Context
+import com.reamicro.fix.core.currentHostApplication
 import java.net.URI
 import java.net.URL
 import java.util.Locale
@@ -68,12 +69,7 @@ internal fun hasWebDavLogin(context: Context?): Boolean {
 }
 
 internal fun webDavPrefs(context: Context?): android.content.SharedPreferences? {
-    val appContext = context ?: runCatching {
-        Class.forName("android.app.ActivityThread")
-            .getDeclaredMethod("currentApplication")
-            .apply { isAccessible = true }
-            .invoke(null) as? Context
-    }.getOrNull()?.applicationContext
+    val appContext = context ?: currentHostApplication()?.applicationContext
     return appContext?.getSharedPreferences(WEBDAV_PREFS, Context.MODE_PRIVATE)
 }
 

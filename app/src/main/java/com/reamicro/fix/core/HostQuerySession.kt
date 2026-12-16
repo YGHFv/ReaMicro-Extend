@@ -33,6 +33,9 @@ internal object HostQuerySession {
         checkNotNull(local.get()?.takeIf { it.apk == apk }) { "No active query session for this host APK" }.dexIndex()
     val registeredKeys: Set<String> get() = HostQueryRegistry.keys
 
+    /** 安装和重扫时共用本轮查询的缓存，结束后只保留已验证的成员。 */
+    internal fun bindingMembers(): HostMembers = local.get()?.members ?: hostMembers()
+
     data class Result(val values: Map<String, String>, val cached: Boolean)
 
     class Session internal constructor(
@@ -46,6 +49,11 @@ internal object HostQuerySession {
         private var bridge: DexKitBridge? = null
         private var bridgeFailure: IllegalStateException? = null
         private val descriptorMembers = lazy(LazyThreadSafetyMode.NONE) { HostMembers() }
+        internal val members: HostMembers
+            get() {
+                check(!closed) { "Query session has been released" }
+                return descriptorMembers.value
+            }
         private var index: HostDexIndex? = null
         private var closed = false
         private val failed = linkedMapOf<String, Throwable>()
@@ -136,15 +144,8 @@ internal object HostQuerySession {
         }
 
         internal fun validateDescriptors(values: Map<String, String>) {
-            val members = descriptorMembers.value
-            values.forEach { (key, descriptor) ->
-                when {
-                    key.startsWith("class:") -> members.describedClass(descriptor, loader)
-                    key.startsWith("method:") -> members.describedMethod(descriptor, loader)
-                    key.startsWith("constructor:") -> members.describedConstructor(descriptor, loader)
-                    key.startsWith("field:") -> members.describedField(descriptor, loader)
-                }
-            }
+            check(!closed) { "Query session has been released" }
+            values.forEach { (key, descriptor) -> members.bind(key, descriptor, loader) }
         }
         fun cached(key: String): Map<String, String>? {
             check(!closed) { "Query session has been released" }

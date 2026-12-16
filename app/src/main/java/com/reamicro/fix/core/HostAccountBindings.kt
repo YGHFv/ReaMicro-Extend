@@ -115,7 +115,7 @@ internal object HostAccountBindings {
             check(ctor.declaringClass == s.type(role) && ctor.parameterCount == names.size)
             check(names.map { s.index("$role.$it") }.toSet() == names.indices.toSet())
             val fields = names.map { s.field("$role.$it") }
-            check(fields.toSet() == s.type(role).declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet())
+            check(fields.toSet() == s.type(role).hostInstanceFields())
             names.forEach { check(ctor.parameterTypes[s.index("$role.$it")] == s.field("$role.$it").type) }
         }
         when (group) {

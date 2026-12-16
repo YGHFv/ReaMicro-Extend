@@ -1,6 +1,5 @@
 package com.reamicro.fix.core
 
-import android.app.Application
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
 import org.luckypray.dexkit.DexKitBridge
@@ -82,7 +81,7 @@ object HostDexKit {
                 return File(base, LIB_DIR_NAME).apply { mkdirs() }
             }
         }
-        val context = hostApplication()
+        val context = currentHostApplication()
         val base = context?.codeCacheDir ?: context?.cacheDir
         if (base != null) {
             return File(base, LIB_DIR_NAME).apply { mkdirs() }
@@ -91,13 +90,6 @@ object HostDexKit {
         fallback.mkdirs()
         return fallback
     }
-
-    private fun hostApplication(): Application? = runCatching {
-        Class.forName("android.app.ActivityThread")
-            .getDeclaredMethod("currentApplication")
-            .apply { isAccessible = true }
-            .invoke(null) as? Application
-    }.getOrNull()
 
     private fun moduleApkFile(): File? {
         val path = InjectedModuleContext.sourceDirOrNull()?.takeIf { it.isNotBlank() }

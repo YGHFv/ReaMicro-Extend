@@ -2,6 +2,7 @@ package com.reamicro.fix.hook
 
 import android.app.Activity
 import android.content.Intent
+import com.reamicro.fix.core.declaredHostMethods
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
 import com.reamicro.fix.hook.settings.*
@@ -81,7 +82,11 @@ internal fun ReaMicroSettingsHook.hookExternalSourceImportIntent() {
 internal fun ReaMicroSettingsHook.hookModuleSettingsIntent() {
     // 热重载后宿主已编译的 super 调用可能绕过 Activity 基类，直接观察实际入口。
     val activityClass = requireNotNull(com.reamicro.fix.core.HostIntegrationBindings.activity).type("activity")
-    val method = activityClass.getDeclaredMethod("onNewIntent", Intent::class.java)
+    val method = activityClass.declaredHostMethods {
+        name("onNewIntent")
+        parameters(Intent::class.java)
+        returnType(Void.TYPE)
+    }.single()
     HookRuntime.hookMethod(method, object : HookCallback() {
         override fun after(param: Call) {
             val activity = param.thisObject as? Activity ?: return

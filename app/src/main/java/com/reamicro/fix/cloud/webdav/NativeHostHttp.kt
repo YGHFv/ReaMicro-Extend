@@ -2,6 +2,7 @@ package com.reamicro.fix.cloud.webdav
 
 import com.reamicro.fix.core.HostRuntimeBindings
 import com.reamicro.fix.core.HostRuntimeBridge
+import com.reamicro.fix.core.publicHostConstructor
 import com.reamicro.fix.reload.TaskCancellation
 import dalvik.system.InMemoryDexClassLoader
 import java.io.ByteArrayOutputStream
@@ -23,7 +24,7 @@ internal class NativeHostHttp(private val loader: ClassLoader, private val clear
         val bridge = InMemoryDexClassLoader(ByteBuffer.wrap(HostRuntimeBridge.httpBody(semantic)), loader)
             .loadClass("ReaMicroDynamicRequestBody")
         check(semantic.type("requestBody").isAssignableFrom(bridge))
-        bridge.getConstructor(File::class.java, semantic.type("media"), java.util.function.Consumer::class.java)
+        bridge.publicHostConstructor(File::class.java, semantic.type("media"), java.util.function.Consumer::class.java)
     }
     private fun mediaType(value: String): Any =
         requireNotNull(semantic.method("media").invoke(null, value)) { "宿主无法解析 MIME 类型：$value" }

@@ -1,6 +1,8 @@
 package com.reamicro.fix.xposed
 
 import android.util.Log
+import com.reamicro.fix.core.accessible
+import com.reamicro.fix.core.declaredHostConstructors
 import com.reamicro.fix.core.hostMethodsNamed
 import com.reamicro.fix.logging.ModuleLogBuffer
 import com.reamicro.fix.logging.ModuleLogLevel
@@ -94,7 +96,7 @@ object HookRuntime {
 
     fun hookMethod(method: Executable, callback: HookCallback): XposedInterface.HookHandle =
         ModuleResources.withRegistration {
-            method.isAccessible = true
+            method.accessible()
             val framework = frameworkRef.get()
                 ?: throw IllegalStateException("LibXposed framework is not attached")
             val handle = framework.hook(method)
@@ -116,7 +118,7 @@ object HookRuntime {
         id: String,
         previous: XposedInterface.HookHandle? = null,
     ): XposedInterface.HookHandle = ModuleResources.withRegistration {
-        method.isAccessible = true
+        method.accessible()
         check(id.isNotBlank()) { "A process guard requires a stable hook id" }
         val interceptor = interceptor(callback, generationBound = false, featureBound = false)
         if (previous != null) {
@@ -161,7 +163,7 @@ object HookRuntime {
     }
 
     fun hookAllConstructors(clazz: Class<*>, callback: HookCallback): List<XposedInterface.HookHandle> {
-        return hookBatch(clazz.declaredConstructors.asSequence(), callback)
+        return hookBatch(clazz.declaredHostConstructors().asSequence(), callback)
     }
 
     private fun hookBatch(methods: Sequence<Executable>, callback: HookCallback): List<XposedInterface.HookHandle> {

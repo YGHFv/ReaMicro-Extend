@@ -30,6 +30,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 
+private val SYMBOL_KEY_SHAPE = RoundedCornerShape(6.dp)
+
 @Immutable
 data class EditorSymbol(val label: String, val value: String = label)
 
@@ -58,6 +60,9 @@ internal fun SymbolBar(
     modifier: Modifier = Modifier,
 ) {
     val divider = colors.symbolBarForeground.copy(alpha = 0.12f)
+    val keyTextStyle = remember(controlTextStyle, colors.symbolBarForeground) {
+        controlTextStyle.copy(color = colors.symbolBarForeground)
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -69,22 +74,22 @@ internal fun SymbolBar(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        symbols.forEach { symbol -> SymbolKey(symbol, colors, controlTextStyle, onSymbol) }
+        symbols.forEach { symbol -> SymbolKey(symbol, colors.symbolBarPressed, keyTextStyle, onSymbol) }
     }
 }
 
 @Composable
 private fun SymbolKey(
     symbol: EditorSymbol,
-    colors: EditorColors,
-    controlTextStyle: TextStyle,
+    pressedColor: Color,
+    textStyle: TextStyle,
     onSymbol: (EditorSymbol) -> Unit,
 ) {
     var pressed by remember { mutableStateOf(false) }
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (pressed) colors.symbolBarPressed else Color.Transparent)
+            .clip(SYMBOL_KEY_SHAPE)
+            .drawBehind { if (pressed) drawRect(pressedColor) }
             .pointerInput(symbol) {
                 detectTapGestures(
                     onPress = {
@@ -101,7 +106,7 @@ private fun SymbolKey(
     ) {
         BasicText(
             text = symbol.label,
-            style = controlTextStyle.copy(color = colors.symbolBarForeground),
+            style = textStyle,
         )
     }
 }

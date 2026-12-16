@@ -55,7 +55,7 @@ internal object HostBrowserBindings {
             check(constructor("source").let {
                 it.declaringClass == type("source") && it.parameterTypes.toList() == List(3) { String::class.java }
             })
-            check(type("source").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.let {
+            check(type("source").hostInstanceFields().let {
                 it.size == 3 && it.all { field -> Modifier.isFinal(field.modifiers) && field.type == String::class.java }
             })
             check(constructor("haze").let {

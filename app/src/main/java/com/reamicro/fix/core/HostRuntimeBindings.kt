@@ -152,14 +152,9 @@ internal object HostRuntimeBindings {
     }
 
     internal class Members(values: Map<String, String>, loader: ClassLoader) {
-        private val resolver = HostMembers()
-        private val bound = values.mapValues { (key, value) -> when {
-            key.startsWith("class:") -> resolver.describedClass(value, loader)
-            key.startsWith("method:") -> resolver.describedMethod(value, loader)
-            key.startsWith("constructor:") -> resolver.describedConstructor(value, loader)
-            key.startsWith("field:") -> resolver.describedField(value, loader)
-            else -> value
-        } }
+        private val bound = HostQuerySession.bindingMembers().let { resolver ->
+            values.mapValues { (key, value) -> resolver.bind(key, value, loader) }
+        }
         fun type(key: String) = bound.getValue("class:$key") as Class<*>
         fun method(key: String) = bound.getValue("method:$key") as Method
         fun constructor(key: String) = bound.getValue("constructor:$key") as Constructor<*>
@@ -289,8 +284,8 @@ internal object HostRuntimeBindings {
         }
         check(m.method("cachedEvent").parameterCount == 0)
         check(listOf("flow", "collector", "uiReceiver", "hintReceiver", "function0", "continuation").all { m.type(it).isInterface })
-        check(m.type("uiReceiver").declaredMethods.all { it.parameterCount == 0 && it.returnType == Void.TYPE })
-        check(m.type("hintReceiver").declaredMethods.all { it.parameterCount == 1 && it.returnType == Void.TYPE })
+        check(m.type("uiReceiver").declaredHostMethods().all { it.parameterCount == 0 && it.returnType == Void.TYPE })
+        check(m.type("hintReceiver").declaredHostMethods().all { it.parameterCount == 1 && it.returnType == Void.TYPE })
         check(m.field("flow").declaringClass == m.type("paging") && m.field("flow").type == m.type("flow"))
         check(m.field("pages").declaringClass == m.type("insert") && m.field("items").declaringClass == m.type("page"))
         check(listOf("pages", "items").all { m.field(it).type == List::class.java })

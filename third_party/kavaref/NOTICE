@@ -1,0 +1,12 @@
+KavaRef 1.2.0
+Upstream: https://github.com/HighCapable/KavaRef
+Upstream commit: 821dec28edb82dd595be6e4c740262e82f110c2a
+License: Apache-2.0 (see LICENSE).
+
+The Android library builds the core (main and share), Android and extension
+sources together. The local build supplies the name and version constants
+and uses the extension's TypeRef rules as consumer rules. JavaMember.kt uses
+the Android accessibility path directly.
+The condition and resolution code calls Android API 24 and 26 methods directly
+because the app requires API 26. This avoids the BetterAndroid dependency and
+its transitive UI libraries. AndroidX annotations are compile-only.

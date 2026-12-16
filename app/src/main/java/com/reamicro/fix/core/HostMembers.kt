@@ -1,14 +1,19 @@
 package com.reamicro.fix.core
 
 import com.highcapable.kavaref.KavaRef.Companion.resolve
+import com.highcapable.kavaref.condition.FieldCondition
+import com.highcapable.kavaref.condition.MethodCondition
+import com.highcapable.kavaref.condition.base.ExecutableCondition
+import com.highcapable.kavaref.condition.type.Modifiers
+import com.highcapable.kavaref.extension.makeAccessible
 import com.highcapable.kavaref.resolver.processor.MemberProcessor
 import org.luckypray.dexkit.wrap.DexClass
-import org.luckypray.dexkit.wrap.DexMethod
 import org.luckypray.dexkit.wrap.DexField
+import org.luckypray.dexkit.wrap.DexMethod
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
+import java.lang.reflect.Member
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -82,6 +87,36 @@ internal class HostMembers {
         check(!retired) { "Host reflection belongs to a retired module generation" }
     }
 
+    private fun Class<*>.scope() = resolve().processor(processor).optional(silent = true)
+
+    // KavaRef 的空参数列表不限制签名，显式指定无参才能区分同名重载。
+    private fun ExecutableCondition<*, *, *>.exactParameters(types: List<Class<*>>) {
+        if (types.isEmpty()) emptyParameters() else parameters(*types.toTypedArray())
+    }
+
+    fun declaredMethods(type: Class<*>, condition: MethodCondition<*>.() -> Unit): List<Method> = synchronized(lock) {
+        requireActive()
+        type.scope().method(condition).map { it.self }
+    }
+
+    fun declaredFields(type: Class<*>, condition: FieldCondition<*>.() -> Unit): List<Field> = synchronized(lock) {
+        requireActive()
+        type.scope().field(condition).map { it.self }
+    }
+
+    fun declaredConstructors(type: Class<*>): List<Constructor<*>> = synchronized(lock) {
+        requireActive()
+        type.scope().constructor {}.map { it.self }
+    }
+
+    fun bind(key: String, value: String, loader: ClassLoader): Any = when {
+        key.startsWith("class:") -> describedClass(value, loader)
+        key.startsWith("method:") -> describedMethod(value, loader)
+        key.startsWith("constructor:") -> describedConstructor(value, loader)
+        key.startsWith("field:") -> describedField(value, loader)
+        else -> value
+    }
+
     /** Only successful lookups are cached: a missing class can become available in a later split. */
     fun namedClass(name: String, loader: ClassLoader?): Class<*> = synchronized(lock) {
         requireActive()
@@ -126,15 +161,13 @@ internal class HostMembers {
             require(dex.isMethod) { "Expected host method descriptor: $descriptor" }
             val owner = namedClass(dex.className, loader)
             val expected = dex.paramTypeNames.map { namedClass(it, owner.classLoader) }
-            val returnType = namedClass(dex.returnTypeName, owner.classLoader)
-            val candidates = owner.resolve().processor(processor).optional(silent = true).method {
+            val expectedReturn = namedClass(dex.returnTypeName, owner.classLoader)
+            val candidates = declaredMethods(owner) {
                 name(dex.name)
-                parameters(*expected.toTypedArray())
-                parameterCount(expected.size)
-                returnType(returnType)
-            }.map { it.self }
-            unique(candidates, descriptor)?.apply { isAccessible = true }
-                ?: throw NoSuchMethodException(descriptor)
+                exactParameters(expected)
+                returnType(expectedReturn)
+            }
+            unique(candidates, descriptor)?.accessible() ?: throw NoSuchMethodException(descriptor)
         }
     }
 
@@ -144,8 +177,11 @@ internal class HostMembers {
             val dex = DexField(descriptor)
             val owner = namedClass(dex.className, loader)
             val expected = namedClass(dex.typeName, owner.classLoader)
-            unique(declaredFields(owner, dex.name).filter { it.type == expected }, descriptor)
-                ?.apply { isAccessible = true } ?: throw NoSuchFieldException(descriptor)
+            val candidates = declaredFields(owner) {
+                name(dex.name)
+                type(expected)
+            }
+            unique(candidates, descriptor)?.accessible() ?: throw NoSuchFieldException(descriptor)
         }
     }
 
@@ -170,27 +206,22 @@ internal class HostMembers {
         requireActive()
         val key = MethodKey(type, methodName, query, staticOnly, returnType)
         methodCache.getOrPut(key) {
+            // KavaRef 的 superclass 命中一层即返回。这里须收齐父类重载和接口，才能判断覆盖和歧义。
             val candidates = hierarchyOf(type).flatMap { owner ->
-                owner.resolve().processor(processor).optional(silent = true).method {
+                declaredMethods(owner) {
                     name(methodName)
-                    if (query is HostMethodParameters.Exact) {
-                        // Empty parameters() is unconstrained in KavaRef; count keeps () exact.
-                        // Static conditions also preserve accessor/linkage errors instead of
-                        // turning a thrown runtime predicate into a missing member.
-                        parameters(*query.types.toTypedArray())
-                        parameterCount(query.types.size)
+                    if (query is HostMethodParameters.Exact) exactParameters(query.types)
+                    key.returnType?.let { returnType(it) }
+                    if (staticOnly == true) modifiers(Modifiers.STATIC)
+                    if (staticOnly == false) modifiersNot(Modifiers.STATIC)
+                    if (owner != type && owner.isInterface) {
+                        modifiers(Modifiers.PUBLIC)
+                        modifiersNot(Modifiers.STATIC)
                     }
-                }.map { it.self }.filter { method ->
-                    (returnType == null || method.returnType == returnType) &&
-                    (staticOnly == null || Modifier.isStatic(method.modifiers) == staticOnly) &&
-                        // 接口的 static/private 方法不继承；直接查询该接口时仍可访问。
-                        (owner == type || !owner.isInterface ||
-                            (!Modifier.isStatic(method.modifiers) && Modifier.isPublic(method.modifiers)))
                 }
             }
             val selected = candidates.groupBy { MethodSignature(it.name, it.parameterTypes.toList()) }
-                .values.map { selectOverride(it, "${type.name}#$methodName") }
-                .onEach { it.isAccessible = true }
+                .values.map { selectOverride(it, "${type.name}#$methodName").accessible() }
             Collections.unmodifiableList(selected)
         }
     }
@@ -203,53 +234,37 @@ internal class HostMembers {
         returnType: Class<*>? = null,
     ): Method? = uniqueMethod(methods(type, name, parameters, staticOnly, returnType), "${type.name}#$name")
 
-    fun field(type: Class<*>, name: String): Field? = synchronized(lock) {
+    fun field(type: Class<*>, fieldName: String): Field? = synchronized(lock) {
         requireActive()
-        val key = type to name
+        val key = type to fieldName
         if (fieldCache.containsKey(key)) return@synchronized fieldCache[key]
-        val owners = hierarchyOf(type)
-        // 字段按声明层级隐藏；父类的 private/protected 字段也可以反射访问。
-        val classOwners = owners.filter { !it.isInterface || it == type }
-        var found: Field? = null
-        for (owner in classOwners) {
-            val fields = declaredFields(owner, name)
-            if (fields.isNotEmpty()) {
-                found = unique(fields, "${type.name}#$name")
-                break
-            }
-        }
-        if (found == null) {
-            val fields = owners.filter { it.isInterface && it != type }
-                .flatMap { declaredFields(it, name) }.distinct()
-            val nearest = fields.filter { candidate ->
+        // 类链取最近的声明。接口须比较全部候选，避免按声明顺序选择无关的同名常量。
+        val candidates = type.scope().field {
+            name(fieldName)
+            superclass()
+        }.map { it.self }.ifEmpty {
+            val fields = hierarchyOf(type).filter { it.isInterface && it != type }
+                .flatMap { owner -> declaredFields(owner) { name(fieldName) } }
+            fields.filter { candidate ->
                 fields.none { other ->
                     candidate.declaringClass != other.declaringClass &&
                         candidate.declaringClass.isAssignableFrom(other.declaringClass)
                 }
             }
-            found = unique(nearest, "${type.name}#$name")
         }
-        found?.isAccessible = true
-        fieldCache[key] = found
-        found
+        unique(candidates, "${type.name}#$fieldName")?.accessible().also { fieldCache[key] = it }
     }
 
     fun constructor(type: Class<*>, types: List<Class<*>>): Constructor<*>? = synchronized(lock) {
         requireActive()
         val key = ConstructorKey(type, types.toList())
         if (constructorCache.containsKey(key)) return@synchronized constructorCache[key]
-        val candidates = type.resolve().processor(processor).optional(silent = true).constructor {
-            parameters(*key.parameters.toTypedArray())
-            parameterCount(key.parameters.size)
+        val candidates = type.scope().constructor {
+            exactParameters(key.parameters)
         }.map { it.self }
-        unique(candidates, "${type.name}#<init>")?.apply { isAccessible = true }
+        unique(candidates, "${type.name}#<init>")?.accessible()
             .also { constructorCache[key] = it }
     }
-
-    private fun declaredFields(type: Class<*>, fieldName: String): List<Field> =
-        type.resolve().processor(processor).optional(silent = true).field {
-            name(fieldName)
-        }.map { it.self }
 
     companion object {
         /** 类链优先，再遍历接口；不依赖反射数组或接口声明顺序挑选成员。 */
@@ -330,28 +345,29 @@ internal class HostMembers {
     }
 }
 
-/** 不把缺失依赖等链接错误当作「成员不存在」后继续猜测别的成员。 */
+internal fun <T : Member> T.accessible(): T = apply {
+    makeAccessible { cause -> throw IllegalAccessException("Cannot access $this").initCause(cause) }
+}
+
+/** 只在 HostMembers 持锁时使用。保留缺失依赖等链接错误，让绑定立即失败。 */
 private class StrictMembers : MemberProcessor.Resolver() {
     private val methods = HashMap<Class<*>, List<Method>>()
     private val fields = HashMap<Class<*>, List<Field>>()
     private val constructors = HashMap<Class<*>, List<Constructor<*>>>()
 
     fun clear() {
-        synchronized(methods) { methods.clear() }
-        synchronized(fields) { fields.clear() }
-        synchronized(constructors) { constructors.clear() }
+        methods.clear()
+        fields.clear()
+        constructors.clear()
     }
 
-    override fun <T : Any> getDeclaredMethods(declaringClass: Class<T>): List<Method> = synchronized(methods) {
+    override fun <T : Any> getDeclaredMethods(declaringClass: Class<T>): List<Method> =
         methods.getOrPut(declaringClass) { declaringClass.declaredMethods.toList() }
-    }
 
-    override fun <T : Any> getDeclaredFields(declaringClass: Class<T>): List<Field> = synchronized(fields) {
+    override fun <T : Any> getDeclaredFields(declaringClass: Class<T>): List<Field> =
         fields.getOrPut(declaringClass) { declaringClass.declaredFields.toList() }
-    }
 
-    override fun <T : Any> getDeclaredConstructors(declaringClass: Class<T>): List<Constructor<T>> = synchronized(constructors) {
-        @Suppress("UNCHECKED_CAST")
-        (constructors.getOrPut(declaringClass) { declaringClass.declaredConstructors.toList() } as List<Constructor<T>>)
-    }
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : Any> getDeclaredConstructors(declaringClass: Class<T>): List<Constructor<T>> =
+        constructors.getOrPut(declaringClass) { declaringClass.declaredConstructors.toList() } as List<Constructor<T>>
 }

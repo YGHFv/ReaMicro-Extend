@@ -21,7 +21,7 @@ internal object HostRuntimeBridge {
         val sink = descriptor(contract.type("sink"))
         val file = "Ljava/io/File;"
         val consumer = "Ljava/util/function/Consumer;"
-        val parentCtor = parent.declaredConstructors.singleOrNull { it.parameterCount == 0 }
+        val parentCtor = HostQuerySession.bindingMembers().constructor(parent, emptyList())
         check(parentCtor == null || Modifier.isPublic(parentCtor.modifiers) || Modifier.isProtected(parentCtor.modifiers))
         // R8 removes RequestBody's empty constructor; native concrete bodies then invoke Object directly.
         val constructorOwner = if (parentCtor == null) "Ljava/lang/Object;" else base

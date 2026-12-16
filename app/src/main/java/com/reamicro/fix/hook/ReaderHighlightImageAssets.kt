@@ -3,6 +3,7 @@ package com.reamicro.fix.hook
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.reamicro.fix.core.currentHostApplication
 import com.reamicro.fix.reader.HighlightImageLimits
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
@@ -111,20 +112,13 @@ internal object ReaderHighlightImageAssets {
     }
 
     private fun moduleContext(context: Context?): Context? {
-        val base = context?.applicationContext ?: currentApplicationContext() ?: return null
+        val base = context?.applicationContext ?: currentHostApplication()?.applicationContext ?: return null
         if (base.packageName == MODULE_PACKAGE_NAME) return base
         return runCatching {
             base.createPackageContext(MODULE_PACKAGE_NAME, Context.CONTEXT_IGNORE_SECURITY)
         }.getOrNull()?.applicationContext
     }
 
-    private fun currentApplicationContext(): Context? =
-        runCatching {
-            Class.forName("android.app.ActivityThread")
-                .getDeclaredMethod("currentApplication")
-                .apply { isAccessible = true }
-                .invoke(null) as? Context
-        }.getOrNull()?.applicationContext
 
     private fun logFailure(key: String, message: String) {
         synchronized(loggedFailures) {

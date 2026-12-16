@@ -1,5 +1,6 @@
 package com.reamicro.fix.core
 
+import com.highcapable.kavaref.resolver.extension.createResolver
 import com.reamicro.fix.xposed.HookRuntime
 import java.lang.reflect.Modifier
 
@@ -23,6 +24,10 @@ internal object HostHighlightTextBindings {
             find = { HostHighlightTextQueries.query(it, session.apk, base) }).values.toMap()
 
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
+        private val spanBoxes = listOf("fontWeight", "fontStyle", "textDecoration").associateWith { role ->
+            field("span.$role").type.hostConstructor(Integer.TYPE).createResolver()
+        }
+
         fun method(role: String) = members.method(role)
         fun field(role: String) = members.field(role)
         fun type(role: String) = members.type(role)
@@ -54,10 +59,7 @@ internal object HostHighlightTextBindings {
             args[index("span.foreground")] = constructor("foreground").newInstance(color)
             args[index("span.fontSize")] = fontSize ?: 0L
             args[index("span.fontFamily")] = family
-            fun boxedInt(role: String, value: Int?): Any? = value?.let {
-                field("span.$role").type.getDeclaredConstructor(java.lang.Integer.TYPE)
-                    .apply { isAccessible = true }.newInstance(it)
-            }
+            fun boxedInt(role: String, value: Int?): Any? = value?.let { spanBoxes.getValue(role).create(it) }
             args[index("span.fontWeight")] = boxedInt("fontWeight", fontWeight)
             args[index("span.fontStyle")] = boxedInt("fontStyle", italic?.let { if (it) 1 else 0 })
             args[index("span.textDecoration")] = boxedInt("textDecoration", decoration)
@@ -101,8 +103,6 @@ internal object HostHighlightTextBindings {
         check(c.field("annotated.text").type == String::class.java && c.field("annotated.annotations").type == List::class.java)
         for (name in listOf("fontSize", "letterSpacing", "background")) check(c.field("span.$name").type == java.lang.Long.TYPE)
         check(HostHighlightTextQueries.spanProperties.filterNot { it in setOf("fontSize", "letterSpacing", "background") }.all { !c.field("span.$it").type.isPrimitive })
-        for (name in listOf("fontWeight", "fontStyle", "textDecoration"))
-            c.field("span.$name").type.getDeclaredConstructor(java.lang.Integer.TYPE)
         check(c.field("span.fontFeatureSettings").type == String::class.java)
         check(c.constructor("foreground").let { it.declaringClass == c.type("foreground") && it.parameterTypes.toList() == listOf(java.lang.Long.TYPE) })
         check(c.field("span.foreground").type.isAssignableFrom(c.type("foreground")))

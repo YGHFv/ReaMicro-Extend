@@ -34,7 +34,6 @@ interface SyntaxHighlighter {
 
     fun highlightLine(text: String, entryState: LineState?): LineHighlight
 
-    // 超长行可以只扫描状态；默认仍保证跨行语法状态正确。
-    fun stateAfterLine(text: String, entryState: LineState?): LineState? =
-        highlightLine(text, entryState).exitState
+    // 超长行默认跳过分词。需要跟踪跨行注释等状态的高亮器可单独扫描状态。
+    fun stateAfterLine(text: String, entryState: LineState?): LineState? = entryState
 }

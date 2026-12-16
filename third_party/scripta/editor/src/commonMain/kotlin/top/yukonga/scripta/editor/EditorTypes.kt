@@ -26,9 +26,6 @@ data class EditorColors(
     val symbolBarForeground: Color = Color(0xFFCFCFCF),
     val symbolBarPressed: Color = Color(0x33FFFFFF),
 
-    val findMatch: Color = Color(0x4DFFC107),
-    val findMatchActive: Color = Color(0x80FF6F00),
-
     val currentLine: Color = Color(0xFF252526),
 
     val bracketMatch: Color = Color(0x4D909090),

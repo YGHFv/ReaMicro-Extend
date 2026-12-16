@@ -52,8 +52,6 @@ internal object StructureScriptaChrome {
             symbolBarBackground = palette.content,
             symbolBarForeground = palette.text,
             symbolBarPressed = palette.primary.copy(alpha = .14f),
-            findMatch = palette.primary.copy(alpha = .16f),
-            findMatchActive = palette.primary.copy(alpha = .35f),
         )
 }
 

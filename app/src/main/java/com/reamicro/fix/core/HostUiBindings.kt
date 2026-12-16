@@ -39,19 +39,11 @@ internal object HostUiBindings {
 
     class Symbols internal constructor(descriptors: Map<String, String>, val loader: ClassLoader) {
         private val values = descriptors.toMap()
-        private val resolver = HostMembers()
-        private val methods: Map<String, Method> = values.filterKeys { it.startsWith("method:") }.mapKeys { it.key.removePrefix("method:") }
-            .mapValues { resolver.describedMethod(it.value, loader) }
-        private val fields: Map<String, Field> = values.filterKeys { it.startsWith("field:") }.mapKeys { it.key.removePrefix("field:") }
-            .mapValues { resolver.describedField(it.value, loader) }
-        private val constructors = values.filterKeys { it.startsWith("constructor:") }.mapKeys { it.key.removePrefix("constructor:") }
-            .mapValues { resolver.describedConstructor(it.value, loader) }
-        private val types = values.filterKeys { it.startsWith("class:") }.mapKeys { it.key.removePrefix("class:") }
-            .mapValues { resolver.describedClass(it.value, loader) }
-        fun method(key: String): Method = methods.getValue(key)
-        fun constructor(key: String) = constructors.getValue(key)
-        fun field(key: String): Field = fields.getValue(key)
-        fun type(key: String): Class<*> = types.getValue(key)
+        private val members = HostRuntimeBindings.Members(values, loader)
+        fun method(key: String): Method = members.method(key)
+        fun constructor(key: String) = members.constructor(key)
+        fun field(key: String): Field = members.field(key)
+        fun type(key: String): Class<*> = members.type(key)
         fun number(key: String): Int = values.getValue("value:$key").toInt()
         fun decimal(key: String): Double = values.getValue("value:$key").toDouble()
         fun value(key: String): Any = requireNotNull(field(key).get(null))
@@ -218,8 +210,12 @@ internal object HostUiBindings {
             for (key in listOf("backgroundAuto", "backgroundBright", "backgroundDim", "borderVariant", "onBackgroundVariant")) {
                 shape(key, 1, long).params(color)
             }
-            fields.filterKeys { it.startsWith("color.") }.forEach { (key, _) -> fieldType(key, long, false, color) }
-            fields.filterKeys { it.startsWith("typography.") }.forEach { (key, _) -> fieldType(key, text.parameterTypes[15], false, typography) }
+            for (key in values.keys) {
+                when {
+                    key.startsWith("field:color.") -> fieldType(key.removePrefix("field:"), long, false, color)
+                    key.startsWith("field:typography.") -> fieldType(key.removePrefix("field:"), text.parameterTypes[15], false, typography)
+                }
+            }
             val list = shape("listItem", 10, void)
             list.at(1 to modifier, 6 to float, 7 to composer, 8 to int, 9 to int)
             list.slots(function2, 0, 2, 3, 4)

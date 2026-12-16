@@ -1,5 +1,10 @@
 package com.reamicro.fix.core
 
+import android.app.Application
+import com.highcapable.kavaref.condition.FieldCondition
+import com.highcapable.kavaref.condition.MethodCondition
+import com.highcapable.kavaref.condition.type.Modifiers
+import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -10,11 +15,39 @@ import java.lang.reflect.Modifier
  * 业务代码始终写未混淆的逻辑名；动态查询命中时改写为真实名，未命中或宿主未混淆时
  * 原样透传。已经解析的契约缺失、歧义或链接失败时终止该次绑定，不猜测其他成员。
  */
-
 private val sharedHostMembers by lazy { HostMembers() }
 
 /** 缓存实际 Class 与成员；逻辑映射仍在每次调用时解析，热重载释放旧代际缓存。 */
 internal fun hostMembers(): HostMembers = sharedHostMembers
+
+/** 结构校验只检查当前类的声明，不能混入继承的成员或逻辑名映射。 */
+internal fun Class<*>.declaredHostMethods(condition: MethodCondition<*>.() -> Unit = {}): List<Method> =
+    HostQuerySession.bindingMembers().declaredMethods(this, condition)
+
+internal fun Class<*>.declaredHostFields(condition: FieldCondition<*>.() -> Unit): List<Field> =
+    HostQuerySession.bindingMembers().declaredFields(this, condition)
+
+internal fun Class<*>.hostInstanceFields(): Set<Field> =
+    declaredHostFields { modifiersNot(Modifiers.STATIC) }.toSet()
+
+internal fun Class<*>.declaredHostConstructors(): List<Constructor<*>> =
+    HostQuerySession.bindingMembers().declaredConstructors(this)
+
+internal fun Class<*>.hostConstructor(vararg types: Class<*>): Constructor<*> =
+    HostQuerySession.bindingMembers().constructor(this, types.toList())
+        ?: throw NoSuchMethodException("$name#<init>${types.contentToString()}")
+
+internal fun Class<*>.publicHostConstructor(vararg types: Class<*>): Constructor<*> =
+    hostConstructor(*types).takeIf { Modifier.isPublic(it.modifiers) }
+        ?: throw NoSuchMethodException("$name#<init>${types.contentToString()}")
+
+/** 启动初期可能还没有 Application，只缓存方法，按需读取当前实例。 */
+internal fun currentHostApplication(): Application? = runCatching {
+    val members = hostMembers()
+    val thread = members.namedClass("android.app.ActivityThread", Application::class.java.classLoader)
+    members.method(thread, "currentApplication", HostMethodParameters.Exact(emptyList()),
+        staticOnly = true, returnType = Application::class.java)?.invoke(null) as? Application
+}.getOrNull()
 
 /** 未登记的稳定名称原样加载；显式映射失效时保留 ClassNotFoundException。 */
 fun ClassLoader.hostClass(name: String): Class<*> =
@@ -43,31 +76,15 @@ fun Method.hostNameMatches(logicalName: String): Boolean =
 fun Field.hostNameMatches(logicalName: String): Boolean =
     name == HostSymbols.resolveFieldName(declaringClass, logicalName)
 
-/** 精确参数类型优先；继承、接口和 bridge 的消歧统一由 HostMembers 处理。 */
-fun Class<*>.hostMethod(name: String, vararg types: Class<*>): Method =
-    findHostMethod(name, HostMethodParameters.Exact(types.toList()), hostMembers())
-        ?: throw NoSuchMethodException("${this.name}#$name")
-
-/** DEX 允许仅返回类型不同的重载；没有描述符的调用点也可指定完整签名。 */
-fun Class<*>.hostMethodReturning(name: String, returnType: Class<*>, vararg types: Class<*>): Method =
-    findHostMethod(name, HostMethodParameters.Exact(types.toList()), hostMembers(), returnType)
+/** 按完整签名定位，区分参数相同但返回值不同的桥接方法。 */
+fun Class<*>.hostMethodReturning(name: String, returnType: Class<*>, vararg types: Class<*>): Method {
+    val methods = findHostMethods(name, HostMethodParameters.Exact(types.toList()), returnType)
+    return HostMembers.uniqueMethod(methods, "${this.name}#$name")
         ?: throw NoSuchMethodException("${this.name}#$name -> ${returnType.name}")
-
-/** 返回真正的同名重载；映射名命中后不混入原名或旧门面的无关短名。 */
-fun Class<*>.hostMethodsNamed(name: String): List<Method> {
-    val members = hostMembers()
-    HostSymbols.methodDescriptor(this, name)?.let { descriptor ->
-        return listOf(requireNotNull(members.describedMethod(descriptor, classLoader)
-            .matchHostContract(HostMethodParameters.All, receiver = this)))
-    }
-    val relocated = relocatedMethods(name, HostMethodParameters.All, members)
-    if (relocated != null) return HostMembers.distinctOverloads(relocated, "${this.name}#$name")
-    val names = mappedMethodNames(name)
-    if (names.isNotEmpty()) {
-        return HostMembers.distinctOverloads(names.flatMap { members.methods(this, it) }, "${this.name}#$name")
-    }
-    return members.methods(this, name)
 }
+
+fun Class<*>.hostMethodsNamed(name: String): List<Method> =
+    HostMembers.distinctOverloads(findHostMethods(name, HostMethodParameters.All), "${this.name}#$name")
 
 fun Class<*>.hostField(name: String): Field = findHostField(name, hostMembers())
     ?: throw NoSuchFieldException("${this.name}#$name")
@@ -84,39 +101,33 @@ fun Any?.hostField(name: String): Field? {
 }
 
 /** 映射必须在缓存之外解析，以便新安装的 DexKit 描述符立刻生效。 */
-private fun Class<*>.findHostMethod(
+private fun Class<*>.findHostMethods(
     name: String,
     parameters: HostMethodParameters,
-    members: HostMembers,
     returnType: Class<*>? = null,
-): Method? {
+): List<Method> {
+    val members = hostMembers()
     HostSymbols.methodDescriptor(this, name)?.let { descriptor ->
-        return members.describedMethod(descriptor, classLoader).matchHostContract(
-            parameters, receiver = this, expectedReturnType = returnType,
-        )
+        val method = members.describedMethod(descriptor, classLoader)
+        method.checkHostReceiver(this)
+        if (!parameters.matches(method.parameterTypes.toList())) return emptyList()
+        if (returnType != null && method.returnType != returnType) return emptyList()
+        return listOf(method)
     }
-    relocatedMethods(name, parameters, members, returnType)?.let {
-        return HostMembers.uniqueMethod(it, "${this.name}#$name")
-    }
-    return findRawHostMethod(mappedMethodNames(name), name, parameters, members, returnType)
+    relocatedMethods(name, parameters, members, returnType)?.let { return it }
+    val names = mappedMethodNames(name).ifEmpty { listOf(name) }
+    return names.flatMap { members.methods(this, it, parameters, returnType = returnType) }
 }
 
-private fun Method.matchHostContract(
-    parameters: HostMethodParameters,
-    receiver: Class<*>? = null,
-    expectedReturnType: Class<*>? = null,
-): Method? {
+private fun Method.checkHostReceiver(receiver: Class<*>) {
     val isStatic = Modifier.isStatic(modifiers)
-    require(isStatic || receiver == null || declaringClass.isAssignableFrom(receiver)) {
-        "Host method owner ${declaringClass.name} is incompatible with ${receiver?.name}: $this"
+    require(isStatic || declaringClass.isAssignableFrom(receiver)) {
+        "Host method owner ${declaringClass.name} is incompatible with ${receiver.name}: $this"
     }
-    if (receiver != null && declaringClass != receiver && declaringClass.isInterface && declaringClass.isAssignableFrom(receiver)) {
+    if (declaringClass != receiver && declaringClass.isInterface && declaringClass.isAssignableFrom(receiver)) {
         require(!isStatic && Modifier.isPublic(modifiers)) {
             "Interface static/private method is not inherited by ${receiver.name}: $this"
         }
-    }
-    return takeIf {
-        parameters.matches(parameterTypes.toList()) && (expectedReturnType == null || returnType == expectedReturnType)
     }
 }
 
@@ -148,21 +159,6 @@ private fun Class<*>.mappedMethodNames(name: String): List<String> {
             addAll(candidates)
         }
     }.filter { it != name }
-}
-
-private fun Class<*>.findRawHostMethod(
-    resolvedNames: List<String>,
-    logicalName: String,
-    parameters: HostMethodParameters,
-    members: HostMembers,
-    returnType: Class<*>?,
-): Method? {
-    val mapped = resolvedNames.distinct().filter { it != logicalName }.flatMap {
-        members.methods(this, it, parameters, returnType = returnType)
-    }
-    return if (resolvedNames.any { it != logicalName }) {
-        HostMembers.uniqueMethod(mapped, "${this.name}#$logicalName")
-    } else members.method(this, logicalName, parameters, returnType = returnType)
 }
 
 /** null 表示无重定位；空集合表示已有重定位但该签名缺失，不允许回旧门面猜短名。 */

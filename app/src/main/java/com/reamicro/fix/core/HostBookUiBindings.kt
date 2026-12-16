@@ -131,7 +131,7 @@ internal object HostBookUiBindings {
                 check(s.field("key.0") != s.field("key.1"))
                 check(s.method("update").let { it.declaringClass == s.type("painter") && !Modifier.isStatic(it.modifiers) &&
                     it.returnType == void && it.parameterCount == 1 })
-                check(s.constructors("publisher.").toSet() == s.type("publisher").declaredConstructors.toSet())
+                check(s.constructors("publisher.").toSet() == s.type("publisher").declaredHostConstructors().toSet())
                 check(s.field("publisherCover").let { !Modifier.isStatic(it.modifiers) && it.declaringClass == s.type("publisher") && it.type == String::class.java })
                 check(s.method("oldCover").let { Modifier.isStatic(it.modifiers) && it.returnType == void &&
                     it.parameterTypes[s.number("coverSource")] == String::class.java })
@@ -152,7 +152,7 @@ internal object HostBookUiBindings {
                 } }
                 val tag = s.field("tag")
                 check(tag.declaringClass == s.type("content") && !Modifier.isStatic(tag.modifiers) && tag.type in setOf(Byte::class.javaPrimitiveType, int))
-                check((fields + tag).toSet() == s.type("content").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet())
+                check((fields + tag).toSet() == s.type("content").hostInstanceFields())
                 check(fields.distinct().size == 7)
                 for ((role, type) in listOf("provider" to java.lang.Integer::class.java, "yun115State" to s.type("state"),
                     "authorize" to s.type("function1"), "setup" to s.type("function1"), "pick" to s.type("function2"))) {
@@ -168,7 +168,7 @@ internal object HostBookUiBindings {
                     rowCtor.parameterTypes.toList() == listOf(s.type("function1"), int, Byte::class.javaPrimitiveType))
                 for ((role, type) in listOf("callback" to s.type("function1"), "provider" to int, "tag" to Byte::class.javaPrimitiveType))
                     check(s.field("row.$role").let { it.declaringClass == s.type("row") && !Modifier.isStatic(it.modifiers) && it.type == type })
-                check(s.type("row").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet() ==
+                check(s.type("row").hostInstanceFields() ==
                     listOf("callback", "provider", "tag").map { s.field("row.$it") }.toSet())
                 val click = s.method("rowClickable")
                 check(Modifier.isStatic(click.modifiers) && click.returnType == s.type("modifier") && click.parameterCount == 6 &&
@@ -209,7 +209,7 @@ internal object HostBookUiBindings {
                         stateCtor.parameterTypes[s.number("state.$role")] == f.type)
                     props[role]?.let { check(f.type == it) }
                 }
-                check(s.type("state").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet() == properties.map { s.field("state.$it") }.toSet())
+                check(s.type("state").hostInstanceFields() == properties.map { s.field("state.$it") }.toSet())
                 check(s.method("stateFactory").let { it.declaringClass == s.type("vm") && !Modifier.isStatic(it.modifiers) &&
                     it.parameterCount == 0 && it.returnType.isAssignableFrom(s.type("state")) })
                 check(s.method("content").let { content ->
@@ -282,7 +282,7 @@ internal object HostBookUiBindings {
                 check(s.method("books").declaringClass == s.type("storage") && s.method("toFile").declaringClass == s.type("path"))
                 val storage = s.field("repository.storage")
                 check(storage.declaringClass == s.type("repository") && storage.type == s.type("storage") && !Modifier.isStatic(storage.modifiers))
-                check(s.constructors("repository.").isNotEmpty() && s.constructors("repository.").toSet() == s.type("repository").declaredConstructors.toSet())
+                check(s.constructors("repository.").isNotEmpty() && s.constructors("repository.").toSet() == s.type("repository").declaredHostConstructors().toSet())
                 signature("alignName", listOf(int), String::class.java)
                 check(s.method("alignName").declaringClass == s.type("align") && s.constructor("align").declaringClass == s.type("align") &&
                     s.constructor("align").parameterTypes.toList() == listOf(int))

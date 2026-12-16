@@ -8,7 +8,6 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import org.luckypray.dexkit.result.MethodData
-import org.luckypray.dexkit.wrap.DexClass
 
 /** Settings entry queries follow the state/VM/lazy-content graph, never a merged-lambda branch number. */
 internal object HostSettingsFeatures {
@@ -187,14 +186,13 @@ internal object HostSettingsFeatures {
             "field:builder.viewModel", "field:builder.navigation", "class:entry.wrapper", "class:entry.callback",
             "field:entry.key", "field:entry.callback", "value:entry.key", "method:defaultHome",
             "constructor:entry.wrapper", "constructor:entry.callback"))
-        val resolver = HostMembers()
-        fun method(key: String) = resolver.describedMethod(values.getValue("method:$key"), loader)
-        val root = method("root")
-        val body = method("body")
-        val builder = method("builder")
-        val item = method("item")
-        val navigation = DexClass(values.getValue("class:navigation")).getInstance(loader)
-        val vm = DexClass(values.getValue("class:vm")).getInstance(loader)
+        val members = HostRuntimeBindings.Members(values, loader)
+        val root = members.method("root")
+        val body = members.method("body")
+        val builder = members.method("builder")
+        val item = members.method("item")
+        val navigation = members.type("navigation")
+        val vm = members.type("vm")
         check(Modifier.isStatic(root.modifiers) && root.parameterCount == 3 && root.parameterTypes[0] == navigation &&
             root.parameterTypes.last() == Int::class.javaPrimitiveType && root.returnType == Void.TYPE)
         check(!Modifier.isStatic(body.modifiers) && body.parameterTypes.toList() == List(3) { Any::class.java } && body.returnType == Any::class.java)
@@ -202,28 +200,28 @@ internal object HostSettingsFeatures {
         check(!Modifier.isStatic(item.modifiers) && item.parameterCount == 3 &&
             item.parameterTypes.take(2) == listOf(Any::class.java, Any::class.java) &&
             item.parameterTypes[2].name == "kotlin.jvm.functions.Function3" && item.returnType == Void.TYPE)
-        check(vm.declaredFields.any { it.type.name == "app.zhendong.reamicro.data.db.AppDatabase" })
+        check(vm.declaredHostFields { type { it.name == "app.zhendong.reamicro.data.db.AppDatabase" } }.isNotEmpty())
         val fields = listOf("viewModel", "navigation").map { role ->
-            resolver.describedField(values.getValue("field:builder.$role"), loader).also {
+            members.field("builder.$role").also {
                 check(!Modifier.isStatic(it.modifiers) && it.declaringClass == builder.declaringClass && it.type == Any::class.java)
             }
         }
         check(fields[0] != fields[1])
-        val wrapper = DexClass(values.getValue("class:entry.wrapper")).getInstance(loader)
-        val callback = DexClass(values.getValue("class:entry.callback")).getInstance(loader)
+        val wrapper = members.type("entry.wrapper")
+        val callback = members.type("entry.callback")
         val entryFields = listOf("key", "callback").map { role ->
-            resolver.describedField(values.getValue("field:entry.$role"), loader).also {
+            members.field("entry.$role").also {
                 check(it.declaringClass == wrapper && !Modifier.isStatic(it.modifiers))
             }
         }
         check(entryFields[0].type == Int::class.javaPrimitiveType && entryFields[1].type == Any::class.java)
         check(Modifier.isFinal(entryFields[0].modifiers))
-        check(resolver.describedConstructor(values.getValue("constructor:entry.wrapper"), loader).let {
+        check(members.constructor("entry.wrapper").let {
             it.declaringClass == wrapper && it.parameterTypes.toList() == listOf(Integer.TYPE, java.lang.Boolean.TYPE, Any::class.java)
         })
-        check(resolver.describedConstructor(values.getValue("constructor:entry.callback"), loader).declaringClass == callback)
+        check(members.constructor("entry.callback").declaringClass == callback)
         check(item.parameterTypes[2].isAssignableFrom(wrapper) && item.parameterTypes[2].isAssignableFrom(callback))
-        val defaultHome = method("defaultHome")
+        val defaultHome = members.method("defaultHome")
         check(Modifier.isStatic(defaultHome.modifiers) && defaultHome.returnType == Void.TYPE &&
             defaultHome.parameterTypes.contains(root.parameterTypes[1]))
         return Symbols(root, body, builder, item, vm, navigation, fields[0], fields[1],

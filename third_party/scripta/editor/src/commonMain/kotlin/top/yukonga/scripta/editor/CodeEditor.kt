@@ -33,6 +33,7 @@ import androidx.compose.foundation.overscroll
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -89,7 +90,6 @@ import top.yukonga.scripta.editor.highlight.highlightedText
 import top.yukonga.scripta.editor.input.EditorKeyCommand
 import top.yukonga.scripta.editor.input.editorRightEdgeGestureExclusion
 import top.yukonga.scripta.editor.input.editorTextInput
-import top.yukonga.scripta.editor.input.insertTypedCharacter
 import top.yukonga.scripta.editor.input.resolveEditorKeyCommand
 import top.yukonga.scripta.editor.menu.EditorClipboardActions
 import top.yukonga.scripta.editor.menu.EditorContextAction
@@ -271,8 +271,7 @@ fun CodeEditor(
     engine.buffer.version
     val lineCount = engine.buffer.lineCount
 
-    val resolvedHighlighter = highlighter
-    val highlightCache = remember(resolvedHighlighter, engine) { resolvedHighlighter?.let { HighlightCache(it) } }
+    val highlightCache = remember(highlighter, engine) { highlighter?.let { HighlightCache(it) } }
 
     val highlightSeenVersion = remember(highlightCache) { intArrayOf(-1) }
     fun ensureHighlightFresh() {
@@ -308,7 +307,7 @@ fun CodeEditor(
     }
     drainRowSplices()
 
-    val layoutCache = remember(engine, softWrap, widthBucket, fontSizeSp, colors, resolvedHighlighter) {
+    val layoutCache = remember(engine, softWrap, widthBucket, fontSizeSp, colors, highlighter) {
         LruCache<Int, CachedLayout>(4096)
     }
 
@@ -362,7 +361,7 @@ fun CodeEditor(
 
     fun pageLines(): Int = ((viewportHeight / lineHeightPx).toInt() - 1).coerceAtLeast(1)
 
-    val scrollLine by remember(rowIndex, lineHeightPx, softWrap, lineCount) { derivedStateOf { lineAtPx(scrollY) } }
+    val scrollLine by remember(rowIndex, lineHeightPx, softWrap, lineCount) { computedStateOf { lineAtPx(scrollY) } }
 
     val firstVisibleLine = (scrollLine - 3).coerceAtLeast(0)
     val approxRows = (viewportHeight / lineHeightPx).toInt() + 8
@@ -982,12 +981,9 @@ fun CodeEditor(
                             EditorKeyCommand.Undo -> clipboardActions.perform(EditorContextAction.Undo)
                             EditorKeyCommand.Redo -> clipboardActions.perform(EditorContextAction.Redo)
 
-                            EditorKeyCommand.Find -> {
-                                gotoSession.close(); onFindRequested()
-                            }
-
-                            EditorKeyCommand.Replace -> {
-                                gotoSession.close(); onFindRequested()
+                            EditorKeyCommand.Find, EditorKeyCommand.Replace -> {
+                                gotoSession.close()
+                                onFindRequested()
                             }
 
                             EditorKeyCommand.FindNext -> onFindNext()
@@ -997,9 +993,9 @@ fun CodeEditor(
                             }
 
                             EditorKeyCommand.ToggleComment -> if (!readOnlyLive.value) {
-                                val linePrefix = resolvedHighlighter?.lineCommentPrefix
+                                val linePrefix = highlighter?.lineCommentPrefix
                                 if (linePrefix != null) engine.toggleLineComment(linePrefix)
-                                else resolvedHighlighter?.blockComment?.let { engine.toggleBlockComment(it.open, it.close) }
+                                else highlighter?.blockComment?.let { engine.toggleBlockComment(it.open, it.close) }
                             }
 
                             EditorKeyCommand.WordLeft -> engine.moveCaretByWord(-1, shift)
@@ -1062,7 +1058,7 @@ fun CodeEditor(
                             true
                         }
 
-                        else -> insertTypedCharacter(engine, ev, readOnly)
+                        else -> false
                     }
                 }
                 .focusRequester(focusRequester)
@@ -1444,7 +1440,6 @@ fun CodeEditor(
                 charW = charWpx,
                 isGridLine = ::isGridLine,
                 gridRefBaseline = gridRefBaseline,
-                gridRefCursorTop = gridRefCursor.top,
                 gridRefCursorBottom = gridRefCursor.bottom,
 
                 bracketMatch = { bracketMatchState.value },

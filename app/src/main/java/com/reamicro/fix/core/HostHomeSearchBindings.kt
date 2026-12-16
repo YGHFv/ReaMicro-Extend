@@ -105,7 +105,7 @@ internal object HostHomeSearchBindings {
         val stateCtor = c.constructor("state")
         check(stateCtor.declaringClass == c.type("state") && stateCtor.parameterCount == c.properties.size)
         check(c.properties.map { c.slot("state.$it") }.toSet() == stateCtor.parameterTypes.indices.toSet())
-        check(c.properties.map { c.field("state.$it") }.toSet() == c.type("state").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet())
+        check(c.properties.map { c.field("state.$it") }.toSet() == c.type("state").hostInstanceFields())
         for (name in c.properties) field("state.$name", "state", stateCtor.parameterTypes[c.slot("state.$name")])
         check(c.field("state.cloudSearchResults").type in setOf(Map::class.java, LinkedHashMap::class.java))
         check(c.field("state.localSearchResults").type == List::class.java && c.field("state.searching").type == java.lang.Boolean.TYPE)
@@ -125,7 +125,7 @@ internal object HostHomeSearchBindings {
         val builderCtor = c.constructor("builder")
         check(builderCtor.declaringClass == c.type("builder") && builderCtor.parameterCount == 5)
         check(builderCtor.parameterTypes.indices.map { c.field("builder.$it") }.toSet() ==
-            c.type("builder").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet())
+            c.type("builder").hostInstanceFields())
         val tag = c.slot("builder.tag")
         check(tag in builderCtor.parameterTypes.indices && builderCtor.parameterTypes[tag] in setOf(Byte::class.javaPrimitiveType, int))
         check(builderCtor.parameterTypes.indices.filter { it != tag }.map { c.slot("builder.root.$it") }.toSet() == (0..3).toSet())

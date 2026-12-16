@@ -130,7 +130,7 @@ internal object HostReaderExtrasBindings {
                 val clear = s.method("clear"); check(clear.declaringClass.isAssignableFrom(vm) && clear.parameterCount == 0 && clear.returnType == Void.TYPE && !Modifier.isStatic(clear.modifiers))
                 constructor("tap", s.type("tap"), listOf(long)); method("close", s.type("close"), emptyList(), any)
                 check(s.type("close").isInterface)
-                check(s.constructors("vm.").toSet() == vm.declaredConstructors.toSet())
+                check(s.constructors("vm.").toSet() == vm.declaredHostConstructors().toSet())
                 for (key in listOf("play", "pause")) { val icon = s.method(key); check(icon.parameterCount == 0 && Modifier.isStatic(icon.modifiers) && !icon.returnType.isPrimitive) }
                 check(s.method("play").returnType == s.method("pause").returnType)
                 method("stateGet", s.type("mutableState"), emptyList(), any); method("stateSet", s.type("mutableState"), listOf(any), Void.TYPE)
@@ -208,7 +208,7 @@ internal object HostReaderExtrasBindings {
             }
             "importOverwrite" -> {
                 val repository = s.type("repository"); val dao = s.type("dao"); val book = s.type("book"); val path = s.type("path"); val opf = s.type("opf")
-                check(s.constructors("repository.").toSet() == repository.declaredConstructors.toSet() && s.constructors("worker.").toSet() == s.type("worker").declaredConstructors.toSet())
+                check(s.constructors("repository.").toSet() == repository.declaredHostConstructors().toSet() && s.constructors("worker.").toSet() == s.type("worker").declaredHostConstructors().toSet())
                 field("worker.repository", s.type("worker"), repository); field("repository.dao", repository, dao)
                 field("repository.userFlow", repository, s.type("flow"), subtype = true); field("user.id", s.type("user"), long)
                 for (name in "uuid title uri publisher backupId backupCode".split(' ')) field("book.$name", book, String::class.java)

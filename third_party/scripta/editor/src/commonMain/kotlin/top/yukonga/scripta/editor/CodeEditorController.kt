@@ -79,14 +79,8 @@ class CodeEditorController internal constructor(initialText: String = "") {
         engine.requestReveal()
     }
 
-    private fun snapToCodePoint(p: TextPosition): TextPosition {
-        val clamped = engine.buffer.clamp(p)
-        val t = engine.buffer.lineText(clamped.line)
-        val c = clamped.column
-        return if (c in 1 until t.length && t[c].isLowSurrogate() && t[c - 1].isHighSurrogate()) {
-            TextPosition(clamped.line, c - 1)
-        } else clamped
-    }
+    private fun snapToCodePoint(p: TextPosition): TextPosition =
+        engine.buffer.codePointPosition(engine.buffer.offsetAt(p))
 
     fun setDocument(text: String) {
         lineEnding = detectLineEnding(text)

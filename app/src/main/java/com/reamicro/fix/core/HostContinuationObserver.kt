@@ -47,7 +47,7 @@ internal object HostContinuationObserver {
                 val bytes = HostContinuationDex.generate(host.constructor("parent"), continuation, host.method("resume"))
                 val type = InMemoryDexClassLoader(ByteBuffer.wrap(bytes), loader).loadClass("ReaMicroContinuationCarrier")
                 check(parent.isAssignableFrom(type)) { "Continuation bridge parent differs from queried contract" }
-                type.getConstructor(continuation)
+                type.publicHostConstructor(continuation)
             }
         }
         return constructor.newInstance(observed)

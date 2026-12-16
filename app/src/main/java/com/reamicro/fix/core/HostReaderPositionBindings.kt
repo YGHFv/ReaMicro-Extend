@@ -79,7 +79,7 @@ internal object HostReaderPositionBindings {
         for (role in listOf("book", "state")) {
             val constructor = c.constructor(role)
             val fields = c.properties(role).values.toSet()
-            val all = c.type(role).declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet()
+            val all = c.type(role).hostInstanceFields()
             val ordered = constructor.parameterTypes.indices.map { c.field("$role.copy.$it") }
             check(constructor.declaringClass == c.type(role) && constructor.parameterCount == fields.size && fields == all)
             check(ordered.toSet() == fields && ordered.map { it.type } == constructor.parameterTypes.toList())

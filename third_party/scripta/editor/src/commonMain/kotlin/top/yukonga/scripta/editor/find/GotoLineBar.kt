@@ -20,7 +20,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import top.yukonga.scripta.editor.EditorColors
 import top.yukonga.scripta.editor.GotoLineSession
@@ -53,10 +52,8 @@ internal fun GotoLineBar(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        FindField(
-            value = session.input,
-            onValueChange = { session.input = it.filter(Char::isDigit) },
-            placeholder = "跳转到行",
+        LineNumberField(
+            state = session.inputState,
             colors = colors, controlTextStyle = controlTextStyle,
             modifier = Modifier
                 .weight(1f)
@@ -75,12 +72,14 @@ internal fun GotoLineBar(
                         else -> false
                     }
                 },
-            keyboardType = KeyboardType.Number,
             onImeSearch = { jumpAndRefocus() },
         )
+        val counterStyle = remember(controlTextStyle, colors.symbolBarForeground) {
+            controlTextStyle.copy(color = colors.symbolBarForeground.copy(alpha = 0.75f))
+        }
         BasicText(
             text = "共 $lineCount 行",
-            style = controlTextStyle.copy(color = colors.symbolBarForeground.copy(alpha = 0.75f)),
+            style = counterStyle,
             maxLines = 1,
         )
         ActionChip("跳转", colors, controlTextStyle) { jumpAndRefocus() }

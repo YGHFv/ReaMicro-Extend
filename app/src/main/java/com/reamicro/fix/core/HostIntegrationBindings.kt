@@ -72,7 +72,7 @@ internal object HostIntegrationBindings {
         }
         val render = m.method("render")
         if (group == "androidView") {
-            val function = Class.forName("kotlin.jvm.functions.Function1", false, loader)
+            val function = HostQuerySession.bindingMembers().namedClass(HostClasses.Kotlin.FUNCTION1, loader)
             check(Modifier.isStatic(render.modifiers) && render.returnType == Void.TYPE &&
                 render.parameterTypes.toList() == listOf(function, m.type("modifier"), function, function, function,
                     m.type("composer"), Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))

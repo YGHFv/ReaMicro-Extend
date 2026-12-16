@@ -10,7 +10,9 @@ import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import com.highcapable.kavaref.condition.type.Modifiers
 import com.reamicro.fix.core.HostCompositionBindings
+import com.reamicro.fix.core.declaredHostMethods
 import com.reamicro.fix.xposed.HookRuntime
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
@@ -145,10 +147,12 @@ internal object HostCompositionReload {
         val api = host
         val composer = requireNotNull(com.reamicro.fix.core.HostUiBindings.current).composerClass
         val methods = listOf(api.type("callback"), api.type("wrapper")).flatMap { type ->
-            type.declaredMethods.filter { method ->
-                !Modifier.isStatic(method.modifiers) && method.parameterTypes.let { parameters ->
-                    parameters.size == 2 &&
-                        parameters[0] in listOf(Any::class.java, composer) &&
+            type.declaredHostMethods {
+                modifiersNot(Modifiers.STATIC)
+                parameterCount(2)
+            }.filter { method ->
+                method.parameterTypes.let { parameters ->
+                    parameters[0] in listOf(Any::class.java, composer) &&
                         parameters[1] in listOf(Any::class.java, Integer.TYPE)
                 }
             }

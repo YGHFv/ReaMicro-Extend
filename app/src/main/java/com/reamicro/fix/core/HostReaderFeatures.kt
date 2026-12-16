@@ -1,5 +1,6 @@
 package com.reamicro.fix.core
 
+import com.highcapable.kavaref.condition.type.Modifiers
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
 import java.lang.reflect.Method
@@ -26,6 +27,7 @@ internal object HostReaderFeatures {
 
     class Symbols(private val members: Map<String, Method>, private val fields: Map<String, Field>,
         private val constructors: Map<String, Constructor<*>>, val loader: ClassLoader) {
+        val methodCount get() = members.size
         operator fun get(key: String): Method = members.getValue(key)
         fun optional(key: String): Method? = members[key]
         fun field(key: String): Field = fields.getValue(key)
@@ -40,19 +42,19 @@ internal object HostReaderFeatures {
         var bound: Map<String, String>? = null
         current = runCatching {
             HostQuerySession.use(loader, apkPath, dataDir) { session ->
-                var restored: Map<String, Method>? = null
+                var restored: Symbols? = null
                 val result = session.query("reader.controls",
                     validate = { values -> restored = restore(values, loader) },
                     find = ::query)
-                val methods = requireNotNull(restored)
+                val symbols = requireNotNull(restored)
                 runCatching {
                     val obsolete = File(dataDir, "files/reamicro_reader_features.json")
                     check(!obsolete.exists() || obsolete.delete()) { "Cannot remove obsolete reader feature cache" }
                 }.onFailure { HookRuntime.logError("ReaMicro obsolete reader cache cleanup failed", it) }
                 val source = if (result.cached) "cached" else "resolved"
-                HookRuntime.log("ReaMicro reader features $source: ${methods.size} methods")
+                HookRuntime.log("ReaMicro reader features $source: ${symbols.methodCount} methods")
                 bound = result.values.toMap()
-                Symbols(methods, restoreFields(result.values, loader), restoreConstructors(result.values, loader), loader)
+                symbols
             }
         }.onFailure {
             HookRuntime.logError("ReaMicro reader feature resolution failed", it)
@@ -279,67 +281,61 @@ internal object HostReaderFeatures {
         }
         return result
     }
-    private fun restoreFields(values: Map<String, String>, loader: ClassLoader): Map<String, Field> {
-        val resolver = HostMembers()
-        return values.filterKeys { it.startsWith("field:") }.mapKeys { it.key.removePrefix("field:") }
-            .mapValues { resolver.describedField(it.value, loader) }
-    }
 
-    private fun restoreConstructors(values: Map<String, String>, loader: ClassLoader): Map<String, Constructor<*>> {
-        val resolver = HostMembers()
-        return values.filterKeys { it.startsWith("constructor:") }.mapKeys { it.key.removePrefix("constructor:") }
-            .mapValues { resolver.describedConstructor(it.value, loader) }
-    }
-
-    internal fun restore(values: Map<String, String>, loader: ClassLoader): Map<String, Method> {
-        val resolver = HostMembers()
-        return values.filterKeys { !it.startsWith("field:") && !it.startsWith("constructor:") }.mapValues { (_, descriptor) ->
-            resolver.describedMethod(descriptor, loader)
-        }.also { methods ->
-            check(methods.keys.containsAll(required)) { "Reader feature cache is incomplete" }
-            validateShapes(methods)
-            val fields = restoreFields(values, loader)
-            val constructors = restoreConstructors(values, loader)
-            for (role in listOf("voiceBody", "voiceLabel", "voiceSemantics")) {
-                check(constructors.getValue(role).declaringClass == methods.getValue(role).declaringClass) {
-                    "Listening ruler callback constructor mismatch: $role"
-                }
-            }
-            check(constructors.getValue("voiceBody").parameterTypes.let { p -> p.size == 9 &&
-                p.take(4) == List(4) { Float::class.javaPrimitiveType } && p[4] == String::class.java &&
-                p[5] == Float::class.javaPrimitiveType && p[6] == methods.getValue("voice").parameterTypes[2] &&
-                p[8] == Int::class.javaPrimitiveType })
-            check(constructors.getValue("voiceLabel").parameterTypes.let { p -> p.size == 3 &&
-                p[0] == Int::class.javaPrimitiveType && p[1] == Any::class.java &&
-                p[2] == Byte::class.javaPrimitiveType })
-            check(constructors.getValue("voiceSemantics").parameterTypes.toList() ==
-                listOf(String::class.java, Byte::class.javaPrimitiveType))
-            fun field(role: String, owner: Class<*>, type: Class<*>, static: Boolean = false) {
-                val f = fields.getValue(role)
-                check(f.declaringClass == owner && f.type == type && Modifier.isStatic(f.modifiers) == static)
-            }
-            val groupLambda = methods.getValue("settingsGroup").parameterTypes[1]
-            check(constructors.getValue("settingsGroupContent").let {
-                it.declaringClass == groupLambda && it.parameterTypes.toList() ==
-                    listOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Any::class.java)
-            }) { "Native settings group content constructor mismatch" }
-            field("settingsGroupCallback", groupLambda, Any::class.java)
-            for (role in listOf("unit", "modifier")) {
-                val owner = methods.getValue(role).declaringClass
-                field(role, owner, owner, true)
-            }
-            if ("swipeFling" in methods) field("swipeFlingSpec", methods.getValue("swipeFling").declaringClass,
-                methods.getValue("swipeAnimate").parameterTypes[1])
-            if ("extraCurlDispatch" in methods) {
-                val owner = methods.getValue("extraCurlDispatch").declaringClass
-                check(constructors.getValue("extraCurlOwner").let {
-                    it.declaringClass == owner && it.parameterTypes.toList() == listOf(android.content.Context::class.java)
-                }) { "Curl owner constructor mismatch" }
-                field("extraCurlChild", owner, methods.getValue("extraCurlDuration").declaringClass)
-                for (role in listOf("First", "Finish", "Maintenance"))
-                    field("extraCurl${role}Owner", methods.getValue("extraCurl$role").declaringClass, owner)
+    internal fun restore(values: Map<String, String>, loader: ClassLoader): Symbols {
+        val resolver = HostQuerySession.bindingMembers()
+        val methods = mutableMapOf<String, Method>()
+        val fields = mutableMapOf<String, Field>()
+        val constructors = mutableMapOf<String, Constructor<*>>()
+        for ((key, descriptor) in values) {
+            when {
+                key.startsWith("field:") -> fields[key.removePrefix("field:")] = resolver.describedField(descriptor, loader)
+                key.startsWith("constructor:") -> constructors[key.removePrefix("constructor:")] = resolver.describedConstructor(descriptor, loader)
+                else -> methods[key] = resolver.describedMethod(descriptor, loader)
             }
         }
+        check(methods.keys.containsAll(required)) { "Reader feature cache is incomplete" }
+        validateShapes(methods)
+        for (role in listOf("voiceBody", "voiceLabel", "voiceSemantics")) {
+            check(constructors.getValue(role).declaringClass == methods.getValue(role).declaringClass) {
+                "Listening ruler callback constructor mismatch: $role"
+            }
+        }
+        check(constructors.getValue("voiceBody").parameterTypes.let { p -> p.size == 9 &&
+            p.take(4) == List(4) { Float::class.javaPrimitiveType } && p[4] == String::class.java &&
+            p[5] == Float::class.javaPrimitiveType && p[6] == methods.getValue("voice").parameterTypes[2] &&
+            p[8] == Int::class.javaPrimitiveType })
+        check(constructors.getValue("voiceLabel").parameterTypes.let { p -> p.size == 3 &&
+            p[0] == Int::class.javaPrimitiveType && p[1] == Any::class.java &&
+            p[2] == Byte::class.javaPrimitiveType })
+        check(constructors.getValue("voiceSemantics").parameterTypes.toList() ==
+            listOf(String::class.java, Byte::class.javaPrimitiveType))
+        fun field(role: String, owner: Class<*>, type: Class<*>, static: Boolean = false) {
+            val f = fields.getValue(role)
+            check(f.declaringClass == owner && f.type == type && Modifier.isStatic(f.modifiers) == static)
+        }
+        val groupLambda = methods.getValue("settingsGroup").parameterTypes[1]
+        check(constructors.getValue("settingsGroupContent").let {
+            it.declaringClass == groupLambda && it.parameterTypes.toList() ==
+                listOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Any::class.java)
+        }) { "Native settings group content constructor mismatch" }
+        field("settingsGroupCallback", groupLambda, Any::class.java)
+        for (role in listOf("unit", "modifier")) {
+            val owner = methods.getValue(role).declaringClass
+            field(role, owner, owner, true)
+        }
+        if ("swipeFling" in methods) field("swipeFlingSpec", methods.getValue("swipeFling").declaringClass,
+            methods.getValue("swipeAnimate").parameterTypes[1])
+        if ("extraCurlDispatch" in methods) {
+            val owner = methods.getValue("extraCurlDispatch").declaringClass
+            check(constructors.getValue("extraCurlOwner").let {
+                it.declaringClass == owner && it.parameterTypes.toList() == listOf(android.content.Context::class.java)
+            }) { "Curl owner constructor mismatch" }
+            field("extraCurlChild", owner, methods.getValue("extraCurlDuration").declaringClass)
+            for (role in listOf("First", "Finish", "Maintenance"))
+                field("extraCurl${role}Owner", methods.getValue("extraCurl$role").declaringClass, owner)
+        }
+        return Symbols(methods, fields, constructors, loader)
     }
 
     /** Verify the contracts used by hooks without invoking host code or relying on obfuscated names. */
@@ -368,7 +364,10 @@ internal object HostReaderFeatures {
             validate()
         }
         fun singleton(type: Class<*>) {
-            check(type.declaredFields.count { Modifier.isStatic(it.modifiers) && it.type == type } == 1) {
+            check(type.declaredHostFields {
+                modifiers(Modifiers.STATIC)
+                type(type)
+            }.size == 1) {
                 "Reader singleton field mismatch: ${type.name}"
             }
         }
@@ -429,7 +428,7 @@ internal object HostReaderFeatures {
         send.params(dispatch.parameterTypes.single())
         check(Modifier.isFinal(send.modifiers) && send.declaringClass.isAssignableFrom(dispatch.declaringClass))
         val tap = shape("tap", 0, string, false).declaringClass
-        tap.getConstructor(long)
+        tap.publicHostConstructor(long)
         check(send.parameterTypes.single().isAssignableFrom(tap))
         val clear = shape("clear", 0, void, false)
         check(Modifier.isFinal(clear.modifiers) && clear.declaringClass.isAssignableFrom(dispatch.declaringClass))
@@ -458,7 +457,7 @@ internal object HostReaderFeatures {
             check(factory.parameterTypes[0].isAssignableFrom(effects.parameterTypes[effects.parameterCount - 3]))
             val fling = shape("swipeFling", 3, any, false).also { it.at(1 to float, 2 to animate.parameterTypes[2]) }
             check(factory.returnType == fling.declaringClass &&
-                fling.declaringClass.declaredFields.count { it.type == animate.parameterTypes[1] } == 1)
+                fling.declaringClass.declaredHostFields { type(animate.parameterTypes[1]) }.size == 1)
             shape("swipeLayout", 3, any, false)
         }
         optional("extraCurlDuration", "extraCurlDispatch", "extraCurlTouch", "extraCurlCleanup", "extraCurlFirst",
@@ -467,14 +466,14 @@ internal object HostReaderFeatures {
             val dispatchTouch = shape("extraCurlDispatch", 1, boolean, false)
             check(dispatchTouch.parameterTypes.single().name == "android.view.MotionEvent")
             val owner = dispatchTouch.declaringClass
-            check(owner.declaredFields.count { it.type == child } == 1)
+            check(owner.declaredHostFields { type(child) }.size == 1)
             shape("extraCurlTouch", 4, void, false).also { it.params(float, float, int, long); check(it.declaringClass == owner) }
             for (key in listOf("extraCurlCleanup", "extraCurlDetach")) {
                 check(shape(key, 0, void, false).declaringClass == owner)
             }
             for (key in listOf("extraCurlFirst", "extraCurlFinish", "extraCurlMaintenance")) {
                 val runnable = shape(key, 0, void, false).declaringClass
-                check(Runnable::class.java.isAssignableFrom(runnable) && runnable.declaredFields.count { it.type == owner } == 1)
+                check(Runnable::class.java.isAssignableFrom(runnable) && runnable.declaredHostFields { type(owner) }.size == 1)
             }
         }
     }

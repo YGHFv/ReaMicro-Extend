@@ -25,7 +25,7 @@ internal object HostNavigationRegistration {
         check(Modifier.isStatic(register.modifiers) && register.returnType == Void.TYPE &&
             register.parameterCount in setOf(3, 7) && contentSlot == register.parameterCount - 1 &&
             register.parameterTypes[1] == token.returnType && register.parameterTypes.last().isAssignableFrom(lambda))
-        val function = Class.forName("kotlin.jvm.functions.Function1", false, lambda.classLoader)
+        val function = HostQuerySession.bindingMembers().namedClass(HostClasses.Kotlin.FUNCTION1, lambda.classLoader)
         check(register.parameterTypes.drop(2).dropLast(1).all(function::isAssignableFrom))
     }
 }

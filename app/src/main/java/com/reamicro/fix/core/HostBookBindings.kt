@@ -130,7 +130,7 @@ internal object HostBookBindings {
         check(Modifier.isStatic(icon.modifiers) && icon.returnType == Void.TYPE && icon.parameterCount == 7 &&
             icon.parameterTypes.toList() == listOf(vector.returnType, String::class.java, icon.parameterTypes[2],
                 java.lang.Long.TYPE, screen.parameterTypes[2], Integer.TYPE, Integer.TYPE))
-        val instance = s.type("book").declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.toSet()
+        val instance = s.type("book").hostInstanceFields()
         check(s.properties.values.toSet() == instance && s.copyFields.toSet() == instance && s.copyFields.size == instance.size &&
             instance.all { Modifier.isFinal(it.modifiers) } && s.constructor("book").declaringClass == s.type("book") &&
             s.constructor("book").parameterTypes.toList() == s.copyFields.map { it.type })
