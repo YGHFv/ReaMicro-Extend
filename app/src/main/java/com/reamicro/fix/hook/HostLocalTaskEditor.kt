@@ -1,12 +1,19 @@
 package com.reamicro.fix.hook
 
+import android.app.Activity
 import android.content.Context
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.reamicro.fix.cloud.local.AutoReadGoal
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
 import com.reamicro.fix.cloud.local.LocalTask
+import com.reamicro.fix.cloud.local.LocalTaskStore
+import com.reamicro.fix.reload.ModuleResources
+import com.reamicro.fix.reload.runOnModuleUiThread
 
 /** Task settings in the host's own components; optional details stay folded inside their card. */
 internal class HostLocalTaskEditor(
@@ -27,8 +34,12 @@ internal class HostLocalTaskEditor(
     var drawLimit: EditText? = null; private set
     var books: EditText? = null; private set
     var readOncePerDay: HostSwitchRow? = null; private set
+    var stopAtReadGoal: HostSwitchRow? = null; private set
+    var readGoalMinutes: EditText? = null; private set
     var courtyardWatering: HostSwitchRow? = null; private set
     var courtyardFeeding: HostSwitchRow? = null; private set
+    var courtyardRenewFlowers: HostSwitchRow? = null; private set
+    var courtyardRenewFish: HostSwitchRow? = null; private set
     var merchantAutoComplete: HostSwitchRow? = null; private set
     var merchantCity: EditText? = null; private set
     var merchantPrincipal: EditText? = null; private set
@@ -41,21 +52,27 @@ internal class HostLocalTaskEditor(
         form.lead(account, when {
             spec.autoRead -> "打开阅微时上报阅读时长。"
             spec.merchant -> "打开阅微时检查行商进度，记录事件与收益。"
-            spec.rewardTriggered -> "领取轶闻奖励后，使用彩筹自动祈愿。"
+            spec.rewardTriggered -> "打开阅微时，确认当前账号已领取当天的轶闻奖励后自动祈愿。"
             spec.taskType == "pawn" -> "按当日期物典当换铜，跳过你锁定的期物。"
-            spec.taskType == "courtyard_care" -> "分别选择自动浇水、喂食。北京时间 06:00–23:59 冷启动阅微时，处理已开启且到期的项目，在任务记录中查看养护与变异结果。"
+            spec.taskType == "courtyard_care" -> "打开阅微时检查庭院。浇灌与投食在北京时间 06:00 刷新，花卉和锦鲤在第七次刷新时成熟。"
             else -> "打开阅微时获取每日轶闻，可领取时自动领奖。"
         })
         if (spec.autoRead) reading(task)
         if (spec.taskType == "courtyard_care") {
             val card = form.card()
-            courtyardWatering = form.switchRow(card, "自动浇水", "花圃可养护时自动浇水。", task?.courtyardWateringEnabled == true)
+            courtyardWatering = form.switchRow(card, "浇灌花圃", "可浇灌时自动执行", task?.courtyardWateringEnabled == true)
             form.divider(card)
-            courtyardFeeding = form.switchRow(card, "自动喂食", "池塘可养护时自动喂食。", task?.courtyardFeedingEnabled == true)
+            courtyardFeeding = form.switchRow(card, "投食锦鲤", "可投食时自动执行", task?.courtyardFeedingEnabled == true)
+            form.divider(card)
+            courtyardRenewFlowers = form.switchRow(card, "卖花补种", "成熟后整批出售，铜钱足够时补种",
+                task?.courtyardRenewFlowers == true)
+            form.divider(card)
+            courtyardRenewFish = form.switchRow(card, "卖鱼续养", "成熟后整批出售，铜钱足够时续养",
+                task?.courtyardRenewFish == true)
         }
         if (spec.rewardTriggered) {
             drawLimit = form.field("每日祈愿上限", (task?.dailyDrawLimit ?: 3).toString(), "0–20 次",
-                "填 0 会用完所有彩筹；填 1–20 可限制每日次数。", numeric = true)
+                "填 0 会用完所有彩筹。填 1–20 可限制每日次数，彩筹用完即停止。", numeric = true)
         }
         if (spec.merchant) merchant(spec, task)
         else if (spec.blessingOptions.isNotEmpty()) blessing(spec)
@@ -65,8 +82,7 @@ internal class HostLocalTaskEditor(
         }
         form.notice(listOfNotNull(
             "当日轶闻奖励请在北京时间零点前领取。".takeIf { spec.taskType == "yeshe_checkin" },
-            "06:00 前冷启动会跳过庭院，06:00 起再次冷启动才检查，不会在后台等待。".takeIf { spec.taskType == "courtyard_care" },
-            "每批最多养护七次，继续养护可能使品相回落。".takeIf { spec.taskType == "courtyard_care" },
+            "每批最多养护 7 次。开启续养后，等售价锁定再出售。".takeIf { spec.taskType == "courtyard_care" },
             "离开阅微后不会定时检查；再次打开时继续处理。".takeIf { spec.merchant },
             "保存仅更新配置；任务是否启用由列表开关控制。",
         ))
@@ -78,7 +94,7 @@ internal class HostLocalTaskEditor(
         readOncePerDay = form.switchRow(card, "每日仅运行一次",
             "按北京时间，每个账号每天只执行一批阅读。关闭后，每次冷启动都可再次执行。", task?.hostReadOncePerDay ?: true)
         form.divider(card)
-        form.helper("每日仅运行一次开启时，首次上报后即记录当天已执行。部分成功或结果不明时，当天不会再开一批；没有可读图书时不占次数。",
+        form.helper("每日仅运行一次开启时，部分成功或结果不明都计作当天已执行。没有可读图书或首次上报被明确拒绝时可稍后重试。",
             form.disclosure(card, "阅读执行说明", "", false))
         val random = task?.randomReadDuration == true
         randomReadDuration = form.switchRow(form.card(), "随机阅读时长",
@@ -94,6 +110,16 @@ internal class HostLocalTaskEditor(
         randomReadDuration?.setOnCheckedChangeListener { enabled ->
             fixedDuration.visibility = if (enabled) View.GONE else View.VISIBLE
             randomDuration.visibility = if (enabled) View.VISIBLE else View.GONE
+            form.clearError()
+        }
+        val stopAtGoal = task?.stopAtReadGoal == true
+        stopAtReadGoal = form.switchRow(form.card(), "达标停止上传",
+            "按北京时间统计。阅微今日累计时长达到目标后，当天停止上传。", stopAtGoal)
+        val goalSection = form.section(stopAtGoal)
+        readGoalMinutes = form.field("每日目标（分钟）", (task?.dailyReadGoalMinutes ?: AutoReadGoal.DEFAULT_MINUTES).toString(),
+            "1–1440 分钟", numeric = true, parent = goalSection)
+        stopAtReadGoal?.setOnCheckedChangeListener { enabled ->
+            goalSection.visibility = if (enabled) View.VISIBLE else View.GONE
             form.clearError()
         }
         lateinit var customBooks: LinearLayout
@@ -143,4 +169,53 @@ internal class HostLocalTaskEditor(
         }, blessingChoice, (if (spec.merchant) "已有安签或财签直接沿用。确认今日轶闻已生成后，可将求运签换成所选行商签。"
             else "已有运签直接沿用，其他签保留。") + "查询不明或祈签结果待确认时跳过。", parent) { blessingChoice = it }
     }
+}
+
+/** Both host dialogs use a numeric vehicle ID. Only fill after an edit, never on initial load. */
+internal fun bindMerchantPrincipal(
+    activity: Activity,
+    transport: EditText,
+    principal: EditText,
+    token: String,
+    blankIsWalking: Boolean,
+    localStore: LocalTaskStore? = null,
+    onLoaded: (CloudTaskLocalRunner.MerchantOptionsFetch) -> Unit,
+) {
+    val identity = AccountHostRuntime.snapshot(activity)?.takeIf { it.token == token } ?: return
+    var catalog: CloudTaskLocalRunner.MerchantOptionsFetch? = null
+    var pendingId: Long? = null
+    var amountBeforeChange = ""
+    fun fillAmount() {
+        val options = catalog ?: return
+        val id = pendingId ?: return
+        if (principal.text.toString() != amountBeforeChange) return
+        val capacity = options.capacityFor(id)
+        if (capacity > 0L) principal.setText(capacity.toString())
+    }
+    transport.addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(text: Editable?) {
+            val value = text?.toString()?.trim().orEmpty()
+            pendingId = if (value.isEmpty() && blankIsWalking) 0L else value.toLongOrNull()
+            amountBeforeChange = principal.text.toString()
+            fillAmount()
+        }
+    })
+    ModuleResources.thread {
+        val options = runCatching {
+            if (localStore == null) CloudTaskLocalRunner.fetchMerchantOptions(token)
+            else localStore.requestAccountData(identity.accountId.toString(),
+                isCurrent = { AccountHostRuntime.isCurrent(identity, activity) }) {
+                CloudTaskLocalRunner.fetchMerchantOptions(token)
+            }
+        }.getOrNull() ?: return@thread
+        activity.runOnModuleUiThread {
+            if (transport.isAttachedToWindow && AccountHostRuntime.isCurrent(identity, activity)) {
+                catalog = options
+                onLoaded(options)
+                fillAmount()
+            }
+        }
+    }.start()
 }

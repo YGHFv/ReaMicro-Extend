@@ -1,12 +1,10 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
-STATE=/data/adb/reamicro-automation
-[ ! -L "$STATE" ] && [ ! -L "$MODDIR" ] || exit 1
-umask 077
-if [ -e "$MODDIR/disable" ] || [ -e "$MODDIR/remove" ] || [ -e "$STATE/stop" ]; then exit 0; fi
-[ -f "$STATE/state.json" ] || exit 0
-chmod 700 "$STATE" || exit 1
+[ ! -L "$MODDIR" ] || exit 1
 . "$MODDIR/common.sh"
+[ ! -L "$STATE" ] || exit 1
+umask 077
+reamicro_active || exit 0
 reamicro_module_ready || exit 1
 reamicro_safe_mode && exit 0
 BUSYBOX=$(find_busybox) || exit 1
@@ -27,7 +25,6 @@ child_alive() {
   reamicro_child_alive "$CHILD_PID"
 }
 cleanup() {
-
   if child_alive; then
     kill "$CHILD_PID" 2>/dev/null
     cleanup_tries=0
@@ -41,16 +38,13 @@ cleanup() {
   fi
   reamicro_child_alive "$PULSE_PID" && kill "$PULSE_PID" 2>/dev/null
   reamicro_release_wake_lock
-  rm -f "$STATE/runner.pid" "$STATE/wake.pid" "$STATE/wake-at" "$STATE/wake-mode"
+  rm -f "$STATE/.wake.tmp" "$STATE/runner.pid" "$STATE/wake.pid" "$STATE/wake-at" "$STATE/wake-mode"
   if [ "$(cat "$STATE/daemon.pid" 2>/dev/null)" = "$$" ]; then
     rm -f "$STATE/daemon.pid" "$STATE/heartbeat"
   fi
 }
 trap cleanup EXIT
 trap 'exit 0' HUP INT TERM
-module_active() {
-  [ -d "$MODDIR" ] && [ -f "$STATE/state.json" ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] && [ ! -e "$STATE/stop" ]
-}
 pause() {
   sleep "$1" 8>&- &
   CHILD_PID=$!
@@ -60,43 +54,47 @@ pause() {
 wake_pause() {
   previous_mode=$(cat "$STATE/wake-mode" 2>/dev/null)
   # The helper watches/rechecks config and next-run-at before releasing the lock.
-  "$MODDIR/bin/wake-timer" "$1" "$STATE" "$MODDIR" "$2" "$$" "$3" 8>&- 2>"$STATE/wake-error" &
+  "$MODDIR/bin/wake-timer" "$1" "$STATE" "$MODDIR" "$2" "$$" "$3" 8>&- 2>"$STATE/.wake.tmp" &
   CHILD_PID=$!
   wait "$CHILD_PID"
   wake_result=$?
   CHILD_PID=
   rm -f "$STATE/wake.pid" "$STATE/wake-at"
   current_mode=$(cat "$STATE/wake-mode" 2>/dev/null)
-  if [ "$current_mode" = unavailable ] && [ "$previous_mode" != unavailable ]; then
-    printf '%s wake_unavailable event_wait=1\n' "$(date +%s)" >>"$STATE/daemon.log"
-    cat "$STATE/wake-error" >>"$STATE/daemon.log"
-  fi
   if [ "$wake_result" -ne 0 ]; then
+    current_mode=unavailable
     printf 'unavailable\n' >"$STATE/wake-mode"
-    if [ "$previous_mode" != unavailable ]; then
-      printf '%s wake_unavailable exit=%s\n' "$(date +%s)" "$wake_result" >>"$STATE/daemon.log"
-      cat "$STATE/wake-error" >>"$STATE/daemon.log"
-    fi
+  fi
+  if [ "$current_mode" != "$previous_mode" ]; then
+    reamicro_log WAKE "mode=$current_mode exit=$wake_result"
+    while IFS= read -r detail; do
+      [ -z "$detail" ] || reamicro_log WAKE "$detail"
+    done <"$STATE/.wake.tmp"
+  fi
+  rm -f "$STATE/.wake.tmp"
+  if [ "$wake_result" -ne 0 ]; then
     # Keep the compatibility polling visible; it cannot wake a suspended CPU.
     reamicro_release_wake_lock
-    module_active && pause 15
+    reamicro_active && pause 15
   fi
 }
+reamicro_log SCHED "started pid=$$"
 boot_wait=0
 while [ "$(getprop sys.boot_completed)" != 1 ]; do
-  module_active || exit 0
+  reamicro_active || exit 0
   if [ "$boot_wait" -ge 120 ]; then
-    printf '%s boot_timeout wait_seconds=600\n' "$(date +%s)" >>"$STATE/daemon.log"
+    reamicro_log SCHED "boot_timeout wait_seconds=600"
     exit 1
   fi
   pause 5
   boot_wait=$((boot_wait + 1))
 done
 last_probe=0
+last_next=
 last_now=0
 retry_after=0
 probe_interval=900
-while module_active; do
+while reamicro_active; do
   reamicro_acquire_wake_lock || :
   now=$(date +%s)
   if [ "$now" -lt "$last_now" ]; then last_probe=0; retry_after=0; fi
@@ -113,7 +111,7 @@ while module_active; do
 
     while child_alive; do
       printf '%s\n' "$(date +%s)" >"$STATE/heartbeat"
-      module_active || { kill "$CHILD_PID" 2>/dev/null; break; }
+      reamicro_active || { kill "$CHILD_PID" 2>/dev/null; break; }
       sleep 2 8>&- &
       PULSE_PID=$!
       wait "$PULSE_PID"
@@ -130,14 +128,10 @@ while module_active; do
     fi
     CHILD_PID=
     rm -f "$STATE/runner.pid"
-    printf '%s runner_exit=%s\n' "$now" "$result" >>"$STATE/daemon.log"
-    module_active || break
+    reamicro_log SCHED "runner_exit=$result probe_seconds=$probe_interval"
+    reamicro_active || break
     retry_after=0
     if [ "$result" -ne 0 ]; then retry_after=$(($(date +%s) + 60)); fi
-  fi
-  size=$(wc -c <"$STATE/daemon.log" 2>/dev/null)
-  if [ "${size:-0}" -gt 65536 ]; then
-    tail -c 32768 "$STATE/daemon.log" >"$STATE/daemon.log.tmp" && mv -f "$STATE/daemon.log.tmp" "$STATE/daemon.log"
   fi
   # Execution publishes next-run-at atomically; read it again before arming.
   now=$(date +%s)
@@ -147,5 +141,10 @@ while module_active; do
   # deadline on both alarm clocks and the non-wakeup fallback.
   relative=$delay
   [ "$relative" -le 900 ] || relative=900
+  if [ "$next" != "$last_next" ]; then
+    reamicro_log SCHED "next_run=$next wait_seconds=$delay"
+    last_next=$next
+  fi
+  reamicro_trim_log
   wake_pause "$relative" "$next" "$((now + delay))"
 done

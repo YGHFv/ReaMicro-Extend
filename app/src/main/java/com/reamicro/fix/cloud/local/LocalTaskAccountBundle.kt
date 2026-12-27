@@ -62,6 +62,7 @@ internal object LocalTaskAccountBundle {
         imported.optJSONObject("recordDeletions")?.let { restored.put("recordDeletions", JSONObject(it.toString())) }
         // Older module history and clears cannot undo the user's explicit backup restoration.
         restored.put(RECORDS_IMPORTED_AT, now)
+        pruneLocalTaskRecords(restored, expiredTaskRecordsThrough(now))
         return restored
     }
 

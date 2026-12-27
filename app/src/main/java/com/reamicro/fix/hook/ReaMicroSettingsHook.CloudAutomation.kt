@@ -51,7 +51,7 @@ internal val CLOUD_AUTOMATION_TASKS = listOf(
     CloudAutomationTaskSpec(
         taskType = "yeshe_draw_card",
         title = "自动祈愿",
-        description = "签到奖励领取完成后按配置自动抽卡",
+        description = "领取轶闻奖励后按配置自动祈愿",
         rewardTriggered = true,
     ),
     CloudAutomationTaskSpec(
@@ -81,7 +81,7 @@ internal val CLOUD_AUTOMATION_TASKS = listOf(
 internal val LOCAL_AUTOMATION_TASKS = CLOUD_AUTOMATION_TASKS + CloudAutomationTaskSpec(
     taskType = "courtyard_care",
     title = "庭院养护",
-    description = "到期时自动浇水、喂食，通知记录品种变化",
+    description = "自动浇灌花圃、投食锦鲤，成熟后出售并续养",
 )
 
 internal fun ReaMicroSettingsHook.renderCloudAutomationSettingsContent(innerPaddings: Any, composer: Any) {
@@ -402,7 +402,7 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
         val drawLimit = apiServerEdit(
             activity,
             colors,
-            "每日抽卡上限（0-20，0 表示抽完全部彩筹）",
+            "每日祈愿上限（0–20，0 表示用完全部彩筹）",
             (task?.dailyDrawLimit ?: 3).toString(),
         ).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
@@ -456,17 +456,21 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
             card.addView(books, apiServerRowParams(activity))
         }
         blessingButton?.let { card.addView(it, apiServerRowParams(activity)) }
+        var merchantOptions: CloudTaskLocalRunner.MerchantOptionsFetch? = null
         if (spec.merchant) {
             card.addView(merchantAutoComplete, apiServerRowParams(activity))
             card.addView(merchantCity, apiServerRowParams(activity))
             card.addView(merchantPrincipal, apiServerRowParams(activity))
             card.addView(merchantTransport, apiServerRowParams(activity))
+            bindMerchantPrincipal(activity, merchantTransport, merchantPrincipal, currentCredential.token, blankIsWalking = false) {
+                merchantOptions = it
+            }
         }
         val status = TextView(activity).apply {
             setTextColor(colors.body)
             text = when {
                 spec.merchant -> "每 4 小时检查行商，进行中时暂停到完成时刻再通知；默认只通知不自动完成。开启自动完成后可填城池/本金/车马以自动开启新行商"
-                spec.rewardTriggered -> "启用后将在签到奖励领取完成时自动抽卡；填写 0 会抽到彩筹用完，不按固定时间执行"
+                spec.rewardTriggered -> "领取轶闻奖励后自动祈愿，达到每日上限或用完彩筹即停止。填 0 表示用完全部彩筹。"
                 task == null -> "保存后即完成配置"
                 else -> "保存会更新当前任务配置"
             }
@@ -495,7 +499,7 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
             val dailyDrawLimit = if (spec.rewardTriggered) {
                 drawLimit.text.toString().toIntOrNull()?.takeIf { it in 0..20 }
                     ?: run {
-                        status.text = "每日抽卡上限应为 0 到 20；0 表示抽完全部彩筹"
+                        status.text = "每日祈愿上限应为 0 到 20，0 表示用完全部彩筹"
                         return@setOnClickListener
                     }
             } else {
@@ -533,6 +537,7 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
                         return@setOnClickListener
                     }
                     request.put("merchantTransportId", transport)
+                    merchantOptions?.transport(transport)?.let { request.put("merchantTransportRental", it.rentalUses != null) }
                 }
             }
             val requestSettings = serverSettings.copy(hostAccountId = currentCredential.accountId)

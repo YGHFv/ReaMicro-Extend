@@ -18,13 +18,10 @@ internal fun showStartupScanProgress(
     hostVersion: String? = null,
     onClose: (() -> Unit)? = null,
 ): Dialog {
-    check(HostSettingsDialogs.ready && HostThemeColors.applicationSnapshot() != null) {
-        "Host application theme is not ready for the scan dialog"
-    }
     val state = buildStartupScanState(activity, result, reload, reason, report, error, hostVersion, onClose)
     val dialog = HostDexKitScanDialog(activity, state)
     dialog.show()
-    HookRuntime.logAlways("ReaMicro DexKit startup ${if (state.scanning) "progress" else "result"} shown with host theme")
+    HookRuntime.logAlways("ReaMicro DexKit startup ${if (state.scanning) "progress" else "result"} shown")
     return dialog
 }
 

@@ -87,8 +87,8 @@ internal object RootProcessCleanup {
         """ else ""}
         ${if (clearState) """rm -rf "${'$'}state" && [ ! -e "${'$'}state" ] && [ ! -L "${'$'}state" ] || exit 1"""
         else if (includeRuntime) """
-        rm -f "${'$'}state/daemon.pid" "${'$'}state/heartbeat" "${'$'}state/runner.pid" "${'$'}state/daemon.log.tmp" \
-            "${'$'}state/wake.pid" "${'$'}state/wake-at" "${'$'}state/wake-mode" "${'$'}state/wake-error" || exit 1
+        rm -f "${'$'}state/daemon.pid" "${'$'}state/heartbeat" "${'$'}state/runner.pid" "${'$'}state/.root.log.tmp" \
+            "${'$'}state/wake.pid" "${'$'}state/wake-at" "${'$'}state/wake-mode" "${'$'}state/.wake.tmp" || exit 1
         """ else ""}
         exit 0
     """.trimIndent()

@@ -384,7 +384,13 @@ internal object HostThemeColors {
     private fun unavailable(dark: Boolean): Snapshot {
         val bg = if (dark) 0xff000000.toInt() else 0xffffffff.toInt()
         val fg = if (dark) 0xffffffff.toInt() else 0xff000000.toInt()
-        val roles = roleNames.associateWith { if (it.startsWith("On") || it in listOf("Primary", "Secondary", "Tertiary", "Error")) fg else bg }
+        val roles = roleNames.associateWith { role ->
+            when (role) {
+                "Primary", "Secondary", "Tertiary", "Error" -> fg
+                "OnPrimary", "OnSecondary", "OnTertiary", "OnError" -> bg
+                else -> if (role.startsWith("On")) fg else bg
+            }
+        }
         val caption = (fg and 0x00ffffff) or 0x99000000.toInt()
         return Snapshot(roles, bg, bg, bg, caption, caption, caption, dark, "unavailable/neutral")
     }

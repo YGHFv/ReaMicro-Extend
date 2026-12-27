@@ -1,7 +1,6 @@
 package com.reamicro.fix.notification
 
 import android.app.Activity
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -68,46 +67,33 @@ class OnlineCompletionNotificationReceiver : BroadcastReceiver() {
         val done = intent.getBooleanExtra(EXTRA_DONE, false)
         var posted = false
         try {
-            posted = publishProgress(context, intent, id, key, done)
+            val config = NotificationStyleStore.readForDelivery(context)
+            posted = publishProgress(context, intent, id, key, done, config)
+            if (posted) updateDownloadService(context, intent, issuedAt, done, config.style)
+            return posted
         } finally {
             // Even a failed terminal post (for example revoked permission) ends foreground work.
-            if (posted) updateDownloadService(context, intent, issuedAt, done)
-            else if (done) relayCancelToService(context, id, key, issuedAt)
+            if (!posted && done) relayCancelToService(context, id, key, issuedAt)
         }
-        return posted
     }
 
-    private fun publishProgress(context: Context, intent: Intent, id: Int, key: String, done: Boolean): Boolean {
+    private fun publishProgress(
+        context: Context, intent: Intent, id: Int, key: String, done: Boolean, config: NotificationStyleConfig,
+    ): Boolean {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { ONLINE_COMPLETION_TITLE }
         val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
         val cancellable = intent.getBooleanExtra(EXTRA_CANCELLABLE, false)
         val progress = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 100)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
-        val style = NotificationStyleStore.resolveEffectiveStyle(context)
-        val useLiveChannel = style != NotificationStyle.STANDARD
-        val activeChannelId = LiveNotificationRenderer.resolveChannelId(
-            context = context,
-            manager = manager,
-            standardChannelId = ONLINE_COMPLETION_NOTIFICATION_CHANNEL,
-            useLiveChannel = useLiveChannel,
-        )
-        if (!useLiveChannel && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    ONLINE_COMPLETION_NOTIFICATION_CHANNEL,
-                    ONLINE_COMPLETION_TITLE,
-                    NotificationManager.IMPORTANCE_LOW,
-                ),
-            )
-        }
+        val activeChannelId = LiveNotificationRenderer.ensureDownloadChannel(manager, config.style)
         if (!ModuleNotificationPermission.canPost(context, activeChannelId)) return false
         val dismissed = NotificationDismissals.isDismissed(context, NotificationDismissals.downloadToken(id, key))
         // Both kinds of broadcast must publish before the asynchronous service handoff.
         if (!dismissed) {
             val notification = LiveNotificationRenderer.buildOnlineCompletionNotification(
                 context = context,
-                manager = manager,
-                standardChannelId = ONLINE_COMPLETION_NOTIFICATION_CHANNEL,
+                config = config,
+                channelId = activeChannelId,
                 id = id,
                 key = key,
                 cancellable = cancellable,
@@ -118,17 +104,19 @@ class OnlineCompletionNotificationReceiver : BroadcastReceiver() {
                 isForegroundService = false,
             )
             manager.notify(id, notification)
-            if (done) cancelOnlineCompletionNotificationIfDone(context, manager, id, done, text)
+            if (done) cancelOnlineCompletionNotificationIfDone(manager, id, done, text, config.downloadAutoClearSeconds)
         }
         ModuleAndroidLog.legacy(LOG_TAG, "module receiver notification handled id=$id dismissed=$dismissed progress=$progress done=$done title=$title")
         return true
     }
 
-    private fun updateDownloadService(context: Context, source: Intent, issuedAt: Long, done: Boolean) {
+    private fun updateDownloadService(context: Context, source: Intent, issuedAt: Long, done: Boolean, style: NotificationStyle) {
         runCatching {
             val serviceIntent = Intent(source).apply {
                 setClass(context, OnlineCompletionNotificationService::class.java)
                 putExtra(OnlineNotificationEventOrder.EXTRA_ISSUED_AT, issuedAt)
+                // The service posts again with the same ID when the foreground owner changes.
+                putExtra(NotificationStyleValues.KEY_STYLE, style.wireValue)
             }
             // A terminal event only retires existing work. It must not start a new foreground notification.
             if (!done && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -184,7 +172,6 @@ class OnlineCompletionNotificationReceiver : BroadcastReceiver() {
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_DONE = "done"
         const val ONLINE_COMPLETION_TITLE = "\u5728\u7ebf\u8865\u5168"
-        const val ONLINE_COMPLETION_NOTIFICATION_CHANNEL = "reamicro_online_completion_download"
         val HOST_PACKAGES = com.reamicro.fix.core.HostPackages.all
     }
 }

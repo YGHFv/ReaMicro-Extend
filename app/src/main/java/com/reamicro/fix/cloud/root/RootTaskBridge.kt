@@ -24,9 +24,13 @@ internal object RootTaskBridge {
 
     @Synchronized
     fun setCustomSuPath(context: Context, value: String) {
+        val previous = customSuPath(context)
         RootCommandRunner.setCustomSuPath(value)
-        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("suPath", value.trim()).commit()) { "无法保存 SU 路径" }
+        if (!context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("suPath", value.trim()).remove("statusError").commit()) {
+            RootCommandRunner.setCustomSuPath(previous)
+            error("无法保存 SU 路径")
+        }
         lastInspection = null
     }
 
@@ -46,12 +50,6 @@ internal object RootTaskBridge {
 
     fun isEnabled(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
 
-    private const val STATUS_SWITCHING = "handoff_to_ksu"
-    private const val STATUS_DISABLED = "root_disabled"
-    private const val STATUS_RUNNING = "daemon_running"
-    private const val STATUS_NO_HEARTBEAT = "daemon_no_heartbeat"
-    private const val STATUS_ERROR = "operation_error"
-
     fun lastOperationError(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return prefs.getString("statusError", "").orEmpty()
@@ -60,7 +58,6 @@ internal object RootTaskBridge {
     @Synchronized
     fun inspect(context: Context, authorizationTimeoutSeconds: Long = 60): RootModuleStatus {
         prepareTransport(context)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("accessRequested", true).apply()
         val access = RootCommandRunner.inspectAccess(authorizationTimeoutSeconds)
         return RootModuleInspector.inspect(access) { script ->
             RootCommandRunner.runAuthorized(access.executable, script, timeoutSeconds = 10)
@@ -74,8 +71,7 @@ internal object RootTaskBridge {
             val access = inspect(context)
             if (!access.rootAvailable) throw RootAccessException(access.access)
             ensureModuleInstalled(context, activate = true)?.let { hint ->
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                    .putString("status", "module_pending").remove("statusError").commit()
+                clearOperationError(context)
                 return@withTaskControl hint
             }
             cleanupLegacyWake(context)
@@ -112,6 +108,7 @@ internal object RootTaskBridge {
     private fun ensureModuleInstalled(context: Context, activate: Boolean): String? =
         when (lifecycle(context).prepare(BuildConfig.ROOT_MODULE_VERSION_CODE, activate)) {
             RootModuleInstallDecision.READY -> null
+            RootModuleInstallDecision.DISABLED -> context.moduleString(R.string.execution_module_disabled)
             RootModuleInstallDecision.REBOOT -> context.moduleString(R.string.ksu_reboot_required)
             RootModuleInstallDecision.INSTALL -> error("模块准备状态错误")
         }
@@ -158,10 +155,9 @@ internal object RootTaskBridge {
     @Synchronized
     fun disable(context: Context, remove: Boolean = true): String = LocalTaskRunner.withTaskControl {
         val wasRoot = isEnabled(context)
-        val status = inspect(context)
-        if (!status.rootAvailable) throw RootAccessException(status.access)
         try {
-            check(status.rootAvailable) { status.error.ifBlank { context.moduleString(R.string.execution_root_permission_hint) } }
+            val status = inspect(context)
+            if (!status.rootAvailable) throw RootAccessException(status.access)
             check(status.inspectionComplete) { status.error }
             if (remove) {
                 val removal = handoff(context).remove(wasRoot && status.statePresent) {
@@ -180,8 +176,7 @@ internal object RootTaskBridge {
             cleanupLegacyWake(context)
             stopDaemon(context)
             lifecycle(context).pause()
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("status", STATUS_DISABLED).remove("statusError").commit()
+            clearOperationError(context)
             context.moduleString(R.string.execution_module_paused)
         } catch (error: Throwable) {
             recordFailure(context, error)
@@ -247,7 +242,7 @@ internal object RootTaskBridge {
     private fun handoff(context: Context) = RootExecutionHandoff(
         persistMode = { enabled ->
             check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled)
-                .putString("status", if (enabled) STATUS_SWITCHING else STATUS_DISABLED).remove("statusError").commit()) { context.moduleString(R.string.error_execution_mode_save) }
+                .remove("statusError").commit()) { context.moduleString(R.string.error_execution_mode_save) }
         },
         exchange = { action, payload -> command(context, action, payload, if (action == "disable") 60 else 30) },
         restore = { snapshot -> applySnapshot(context, snapshot) },
@@ -272,7 +267,7 @@ internal object RootTaskBridge {
 
     private fun recordFailure(context: Context, error: Throwable) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("status", STATUS_ERROR).putString("statusError", error.message.orEmpty()).commit()
+            .putString("statusError", error.message ?: error.javaClass.simpleName).commit()
     }
 
     fun requestSync(context: Context, onComplete: (() -> Unit)? = null) {
@@ -334,14 +329,6 @@ internal object RootTaskBridge {
     private fun applySnapshot(context: Context, snapshot: JSONObject) {
         LocalTaskStore { context }.applySnapshot(snapshot)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("statusError").commit()
-        val heartbeat = snapshot.optLong("heartbeatAt")
-        val alive = heartbeat > 0L && System.currentTimeMillis() - heartbeat in 0..120_000L
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("status",
-            when {
-                !snapshot.optBoolean("enabled") || !snapshot.optBoolean("moduleEnabled", true) -> STATUS_DISABLED
-                alive -> STATUS_RUNNING
-                else -> STATUS_NO_HEARTBEAT
-            }).commit()
         val pending = snapshot.optJSONArray("notifications") ?: return
         val delivered = JSONArray()
         for (index in 0 until pending.length()) {

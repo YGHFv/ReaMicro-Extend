@@ -1,5 +1,27 @@
 #!/system/bin/sh
-REAMICRO_MODULE_VERSION=12
+REAMICRO_MODULE_VERSION=13
+STATE=/data/adb/reamicro-automation
+
+reamicro_active() {
+  [ -d "$MODDIR" ] && [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] &&
+    [ -f "$STATE/state.json" ] && [ ! -L "$STATE/state.json" ] && [ ! -e "$STATE/stop" ]
+}
+
+# The watchdog trims between runs, when the executor has closed its log.
+reamicro_log() {
+  [ -d "$STATE" ] && [ ! -L "$STATE/root.log" ] || return 0
+  printf '%s %-9s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "[$1]" "$2" >>"$STATE/root.log" || :
+}
+
+reamicro_trim_log() {
+  [ -f "$STATE/root.log" ] && [ ! -L "$STATE/root.log" ] || return 0
+  [ "$(wc -c <"$STATE/root.log")" -gt 1048576 ] || return 0
+  # Discard the first (possibly truncated) line. Keep the old log on failure.
+  rm -f "$STATE/.root.log.tmp" || return 0
+  tail -c 524288 "$STATE/root.log" | sed '1d' >"$STATE/.root.log.tmp" &&
+    [ -s "$STATE/.root.log.tmp" ] && mv -f "$STATE/.root.log.tmp" "$STATE/root.log"
+  rm -f "$STATE/.root.log.tmp"
+}
 
 find_busybox() {
   module_dir=${MODDIR:-$MODPATH}

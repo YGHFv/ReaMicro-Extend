@@ -102,6 +102,7 @@ internal object NotificationStyleValues {
 internal object NotificationStyleStore {
     const val PREFS_NAME = "reamicro_notification_style"
     private const val FOCUS_PROTOCOL_SETTING = "notification_focus_protocol"
+    private const val LAST_FOCUS_PROTOCOL = "last_focus_protocol"
     private const val MIUI_FOCUS_PUBLIC_URI = "content://miui.statusbar.notification.public"
     private const val METHOD_CAN_SHOW_FOCUS = "canShowFocus"
 
@@ -159,9 +160,25 @@ internal object NotificationStyleStore {
             ?.getBoolean(METHOD_CAN_SHOW_FOCUS, false) == true
     }.getOrDefault(false)
 
-    private fun focusProtocolVersion(context: Context): Int = runCatching {
-        Settings.System.getInt(context.contentResolver, FOCUS_PROTOCOL_SETTING, 0)
-    }.getOrDefault(0)
+    private fun focusProtocolVersion(context: Context): Int {
+        // SystemUI publishes the protocol during startup and user switches. A missing value can be temporary.
+        val protocol = try {
+            Settings.System.getInt(context.contentResolver, FOCUS_PROTOCOL_SETTING, -1)
+        } catch (_: RuntimeException) {
+            -1
+        }
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val previous = prefs.getInt(LAST_FOCUS_PROTOCOL, 0)
+        if (protocol < 0) return previous
+        if (protocol != previous) prefs.edit().putInt(LAST_FOCUS_PROTOCOL, protocol).apply()
+        return protocol
+    }
+
+    fun readForDelivery(context: Context): NotificationStyleConfig {
+        val config = read(context)
+        val style = resolveEffectiveStyle(context, config)
+        return if (style == config.style) config else config.copy(style = style)
+    }
 
     fun resolveEffectiveStyle(context: Context, config: NotificationStyleConfig = read(context)): NotificationStyle =
         resolveEffectiveStyle(config.style, Build.VERSION.SDK_INT) { focusProtocolVersion(context.applicationContext) }

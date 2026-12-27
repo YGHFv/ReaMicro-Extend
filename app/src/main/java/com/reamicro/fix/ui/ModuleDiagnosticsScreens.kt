@@ -294,6 +294,13 @@ internal fun NotificationRecordsScreen(
                 },
             )
         },
+        selectionToolbarVisible = selection.selecting,
+        selectionToolbar = {
+            ModuleSelectionDeleteBar(
+                canDelete = selection.selectedKeys.isNotEmpty() && !selection.deleting,
+                onDelete = selection.requestDelete,
+            )
+        },
     ) { listPadding, listModifier, overscrollEffect ->
         DiagnosticsGlassSurface(listModifier, surfaceBackdrop, glassActive) {
             NotificationRecordsList(
@@ -347,6 +354,7 @@ private fun NotificationRecordsList(
     onSelectFilter: (NotificationFilter) -> Unit,
     onInspectRecord: (NotificationRecord) -> Unit,
 ) {
+    val selectionProgress by rememberSelectionModeProgress(selecting = selection.selecting)
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
@@ -397,6 +405,7 @@ private fun NotificationRecordsList(
                         record = row.item,
                         timeText = formatTime(row.item.at),
                         selecting = selection.selecting,
+                        selectionProgress = { selectionProgress },
                         selected = row.key in selection.selectedKeys,
                         deleting = row.key in selection.deletingKeys,
                         enabled = !selection.deleting,
@@ -488,6 +497,13 @@ internal fun ModuleLogsScreen(
                 },
             )
         },
+        selectionToolbarVisible = selection.selecting,
+        selectionToolbar = {
+            ModuleSelectionDeleteBar(
+                canDelete = selection.selectedKeys.isNotEmpty() && !selection.deleting,
+                onDelete = selection.requestDelete,
+            )
+        },
     ) { listPadding, listModifier, overscrollEffect ->
         DiagnosticsGlassSurface(listModifier, surfaceBackdrop, glassActive) {
             ModuleLogsList(
@@ -543,6 +559,7 @@ private fun ModuleLogsList(
     onSelectFilter: (LogLevelFilter) -> Unit,
     onInspectEntry: (ModuleLogEntry) -> Unit,
 ) {
+    val selectionProgress by rememberSelectionModeProgress(selecting = selection.selecting)
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
@@ -594,6 +611,7 @@ private fun ModuleLogsList(
                         entry = row.item,
                         timeText = formatTime(row.item.at),
                         selecting = selection.selecting,
+                        selectionProgress = { selectionProgress },
                         selected = row.key in selection.selectedKeys,
                         deleting = row.key in selection.deletingKeys,
                         enabled = !selection.deleting,
@@ -651,15 +669,20 @@ private fun DiagnosticsNavigationIcon(
     selection: DiagnosticsSelectionState<*>,
     onBack: () -> Unit,
 ) {
-    if (selection.selecting) {
-        ModuleToolbarAction(
-            icon = ModuleActionIcon.Close,
-            description = stringResource(R.string.records_selection_exit),
-            onClick = selection.exitSelection,
-            enabled = !selection.deleting,
-        )
-    } else {
-        SubpageBackButton(onClick = onBack)
+    ModuleSelectionActionSwap(
+        selecting = selection.selecting,
+        label = "diagSelectionNavIcon",
+    ) { selecting ->
+        if (selecting) {
+            ModuleToolbarAction(
+                icon = ModuleActionIcon.Close,
+                description = stringResource(R.string.records_selection_exit),
+                onClick = selection.exitSelection,
+                enabled = !selection.deleting,
+            )
+        } else {
+            SubpageBackButton(onClick = onBack)
+        }
     }
 }
 
@@ -670,27 +693,30 @@ private fun RowScope.DiagnosticsTopBarActions(
     normalActions: @Composable RowScope.() -> Unit,
     selectionLeadingActions: @Composable RowScope.() -> Unit = {},
 ) {
-    val selectedCount = selection.selectedKeys.size
-    val allSelected = visibleKeys.isNotEmpty() && selectedCount == visibleKeys.size
-    if (selection.selecting) {
-        selectionLeadingActions()
-        ModuleToolbarAction(
-            icon = ModuleActionIcon.SelectAll,
-            description = stringResource(
-                if (allSelected) R.string.records_deselect_all else R.string.records_select_all,
-            ),
-            onClick = { selection.toggleSelectAll(visibleKeys) },
-            enabled = !selection.deleting,
-        )
-        ModuleToolbarAction(
-            icon = ModuleActionIcon.Delete,
-            description = stringResource(R.string.accounts_delete_action),
-            onClick = selection.requestDelete,
-            enabled = selectedCount > 0 && !selection.deleting,
-            tint = moduleDangerColor(),
-        )
-    } else {
-        normalActions()
+    ModuleSelectionActionSwap(
+        selecting = selection.selecting,
+        label = "diagSelectionActions",
+    ) { selecting ->
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selecting) {
+                selectionLeadingActions()
+                val selectedCount = selection.selectedKeys.size
+                val allSelected = visibleKeys.isNotEmpty() && selectedCount == visibleKeys.size
+                ModuleToolbarAction(
+                    icon = if (allSelected) ModuleActionIcon.Close else ModuleActionIcon.SelectAll,
+                    description = stringResource(
+                        if (allSelected) R.string.records_deselect_all else R.string.records_select_all,
+                    ),
+                    onClick = { selection.toggleSelectAll(visibleKeys) },
+                    enabled = !selection.deleting,
+                )
+            } else {
+                normalActions()
+            }
+        }
     }
 }
 
@@ -931,6 +957,7 @@ private fun DiagnosticsEmptyCard(text: String) {
 @Composable
 private fun DiagnosticsSelectableCard(
     selecting: Boolean,
+    selectionProgress: () -> Float,
     selected: Boolean,
     deleting: Boolean,
     enabled: Boolean,
@@ -944,12 +971,12 @@ private fun DiagnosticsSelectableCard(
     val dangerColor = moduleDangerColor()
     val targetBg = when {
         deleting -> if (coui) dangerColor.copy(alpha = 0.16f) else MiuixTheme.colorScheme.errorContainer
-        selected -> if (coui) CouiTheme.colorScheme.accent.copy(alpha = if (CouiTheme.isDark) 0.22f else 0.14f) else MiuixTheme.colorScheme.tertiaryContainer
+        selected -> moduleSelectionRowColor()
         else -> moduleCardColor()
     }
     val background by animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(140),
+        animationSpec = tween(ModuleSelectionMotion.BOTTOM_MENU_FADE_MS),
         label = "diagSelectionSurface",
     )
     val titleColor = if (deleting) {
@@ -960,6 +987,7 @@ private fun DiagnosticsSelectableCard(
     val interactions = remember { MutableInteractionSource() }
     val currentClick = rememberUpdatedState(onClick)
     val currentLongPress = rememberUpdatedState(onLongPress)
+    val longClickHandler: (() -> Unit)? = if (selecting) null else ({ currentLongPress.value() })
     val semanticsModifier = Modifier.semantics {
         this.selected = selected
         if (!selecting) {
@@ -990,7 +1018,7 @@ private fun DiagnosticsSelectableCard(
                     indication = null,
                     enabled = enabled,
                     onClick = { currentClick.value() },
-                    onLongClick = { currentLongPress.value() },
+                    onLongClick = longClickHandler,
                     hapticFeedbackEnabled = false,
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -1000,10 +1028,13 @@ private fun DiagnosticsSelectableCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 content(titleColor)
-                if (selecting) {
-                    Spacer(Modifier.width(10.dp))
-                    ModuleCheckbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled)
-                }
+                ModuleSelectionCheckbox(
+                    visible = selecting,
+                    checked = selected,
+                    enabled = enabled,
+                    onCheckedChange = { onToggle() },
+                    progress = selectionProgress,
+                )
             }
         }
         return
@@ -1037,17 +1068,20 @@ private fun DiagnosticsSelectableCard(
                     indication = dim,
                     enabled = enabled,
                     onClick = { currentClick.value() },
-                    onLongClick = { currentLongPress.value() },
+                    onLongClick = longClickHandler,
                     hapticFeedbackEnabled = false,
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             content(titleColor)
-            if (selecting) {
-                Spacer(Modifier.width(10.dp))
-                ModuleCheckbox(checked = selected, onCheckedChange = { onToggle() }, enabled = enabled)
-            }
+            ModuleSelectionCheckbox(
+                visible = selecting,
+                checked = selected,
+                enabled = enabled,
+                onCheckedChange = { onToggle() },
+                progress = selectionProgress,
+            )
         }
     }
 }
@@ -1057,6 +1091,7 @@ private fun NotificationRecordCard(
     record: NotificationRecord,
     timeText: String,
     selecting: Boolean,
+    selectionProgress: () -> Float,
     selected: Boolean,
     deleting: Boolean,
     enabled: Boolean,
@@ -1071,6 +1106,7 @@ private fun NotificationRecordCard(
     )
     DiagnosticsSelectableCard(
         selecting = selecting,
+        selectionProgress = selectionProgress,
         selected = selected,
         deleting = deleting,
         enabled = enabled,
@@ -1152,6 +1188,7 @@ private fun ModuleLogCard(
     entry: ModuleLogEntry,
     timeText: String,
     selecting: Boolean,
+    selectionProgress: () -> Float,
     selected: Boolean,
     deleting: Boolean,
     enabled: Boolean,
@@ -1163,6 +1200,7 @@ private fun ModuleLogCard(
     val accent = logLevelColor(entry.level)
     DiagnosticsSelectableCard(
         selecting = selecting,
+        selectionProgress = selectionProgress,
         selected = selected,
         deleting = deleting,
         enabled = enabled,

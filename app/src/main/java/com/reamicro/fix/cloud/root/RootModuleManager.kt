@@ -59,6 +59,7 @@ internal data class RootModuleManager(val kind: Kind, val executable: String) {
             [ -x "${'$'}ksu" ] || ksu=/data/adb/ksu/bin/ksud
             [ -x "${'$'}ksu" ] || ksu=${'$'}(command -v ksud 2>/dev/null)
             apatch=/data/adb/apd
+            [ -x "${'$'}apatch" ] || apatch=/data/adb/ap/bin/apd
             [ -x "${'$'}apatch" ] || apatch=${'$'}(command -v apd 2>/dev/null)
             magisk=${'$'}(command -v magisk 2>/dev/null)
             if [ -z "${'$'}magisk" ]; then

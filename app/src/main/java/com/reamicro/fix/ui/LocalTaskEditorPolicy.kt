@@ -4,6 +4,24 @@ import com.reamicro.fix.cloud.local.*
 import com.reamicro.fix.hook.CloudAutomationTaskSpec
 import java.util.Locale
 
+/** Only an explicit transport change resets a manually adjusted amount. */
+internal fun selectMerchantTransport(
+    fields: MutableMap<String, String>,
+    options: CloudTaskLocalRunner.MerchantOptionsFetch,
+    id: Long,
+) {
+    if (id == (fields["merchantTransportId"]?.toLongOrNull() ?: 0L)) return
+    val vehicle = options.transport(id)
+    if (id != 0L && vehicle?.available != true) return
+    fields["merchantTransportId"] = id.toString()
+    val capacity = options.capacityFor(id)
+    if (capacity > 0L) fields["merchantPrincipal"] = capacity.toString()
+    val city = options.cities.firstOrNull { it.code == fields["merchantCityCode"] }
+    if (city != null && !CloudTaskLocalRunner.merchantCityAccepts(city, vehicle)) {
+        fields["merchantCityCode"] = ""
+    }
+}
+
 internal fun applyModuleTaskEdits(
     task: LocalTask,
     spec: CloudAutomationTaskSpec?,
@@ -28,17 +46,21 @@ internal fun applyModuleTaskEdits(
     val randomDuration = if (spec?.autoRead == true && AutoReadDuration.RANDOM in fields) {
         text(AutoReadDuration.RANDOM).toBooleanStrictOrNull() ?: return null
     } else task.randomReadDuration
+    val stopAtGoal = if (spec?.autoRead == true && AutoReadGoal.ENABLED in fields) {
+        text(AutoReadGoal.ENABLED).toBooleanStrictOrNull() ?: return null
+    } else task.stopAtReadGoal
+    val goalMinutes = if (spec?.autoRead == true && AutoReadGoal.MINUTES in fields) {
+        AutoReadGoal.parseMinutes(text(AutoReadGoal.MINUTES)) ?: if (stopAtGoal) return null else task.dailyReadGoalMinutes
+    } else task.dailyReadGoalMinutes
     val duration = if (spec?.autoRead == true) {
         validateFixedDurationInput(text("durationMinutes"))
             ?: if (randomDuration) task.durationMinutes else return null
     } else task.durationMinutes
-    val minDraft = if (AutoReadDuration.MIN in fields) text(AutoReadDuration.MIN).toIntOrNull() else task.minReadDurationMinutes
-    val maxDraft = if (AutoReadDuration.MAX in fields) text(AutoReadDuration.MAX).toIntOrNull() else task.maxReadDurationMinutes
-    val validRange = minDraft != null && maxDraft != null && minDraft in 1..720 && maxDraft in minDraft..720
-    if (spec?.autoRead == true && randomDuration && !validRange) return null
-    val minDuration = if (spec?.autoRead == true && validRange) minDraft else task.minReadDurationMinutes
-    val maxDuration = if (spec?.autoRead == true && validRange) maxDraft else task.maxReadDurationMinutes
-    if (spec?.autoRead == true && !randomDuration && AutoReadTimeLock.minutesOfDay(timeOfDay) < duration) return null
+    val durationRange = if (spec?.autoRead == true) validateRandomDurationRange(
+        if (AutoReadDuration.MIN in fields) text(AutoReadDuration.MIN) else task.minReadDurationMinutes.toString(),
+        if (AutoReadDuration.MAX in fields) text(AutoReadDuration.MAX) else task.maxReadDurationMinutes.toString(),
+    ) else null
+    if (spec?.autoRead == true && randomDuration && durationRange == null) return null
     val drawLimit = if (spec?.rewardTriggered == true) {
         text("dailyDrawLimit").toIntOrNull()?.takeIf { it in 0..20 } ?: return null
     } else task.dailyDrawLimit
@@ -54,18 +76,17 @@ internal fun applyModuleTaskEdits(
     fun nonnegative(value: String): Long? = if (value.isBlank()) 0L else value.toLongOrNull()?.takeIf { it >= 0L }
     val principal = if (spec?.merchant == true) nonnegative(text("merchantPrincipal")) ?: return null else task.merchantPrincipal
     val transport = if (spec?.merchant == true) nonnegative(text("merchantTransportId")) ?: return null else task.merchantTransportId
-    val watering = if (task.taskType == CourtyardCare.TASK_TYPE && LocalTaskStore.KEY_COURTYARD_WATERING in fields) {
-        text(LocalTaskStore.KEY_COURTYARD_WATERING).toBooleanStrictOrNull() ?: return null
-    } else task.courtyardWateringEnabled
-    val feeding = if (task.taskType == CourtyardCare.TASK_TYPE && LocalTaskStore.KEY_COURTYARD_FEEDING in fields) {
-        text(LocalTaskStore.KEY_COURTYARD_FEEDING).toBooleanStrictOrNull() ?: return null
-    } else task.courtyardFeedingEnabled
+    val selectedTransport = merchantOptions?.firstOrNull { it.id == transport.toString() }
+    fun courtyardOption(key: String, current: Boolean): Boolean? =
+        if (task.taskType == CourtyardCare.TASK_TYPE && key in fields) text(key).toBooleanStrictOrNull() else current
     return task.copy(
-        timeOfDay = timeOfDay,
+        timeOfDay = if (spec?.autoRead == true && !randomDuration) AutoReadTimeLock.safeTime(timeOfDay, duration) else timeOfDay,
         durationMinutes = duration,
         randomReadDuration = randomDuration,
-        minReadDurationMinutes = minDuration,
-        maxReadDurationMinutes = maxDuration,
+        minReadDurationMinutes = durationRange?.first ?: task.minReadDurationMinutes,
+        maxReadDurationMinutes = durationRange?.last ?: task.maxReadDurationMinutes,
+        stopAtReadGoal = stopAtGoal,
+        dailyReadGoalMinutes = goalMinutes,
         dailyDrawLimit = drawLimit,
         drawAtCustomTime = drawAtCustomTime,
         books = books,
@@ -74,16 +95,18 @@ internal fun applyModuleTaskEdits(
         merchantCityCode = if (spec?.merchant == true) text("merchantCityCode") else task.merchantCityCode,
         merchantPrincipal = principal,
         merchantTransportId = transport,
+        merchantTransportRental = selectedTransport?.let { it.rentalUses != null }
+            ?: (transport == task.merchantTransportId && task.merchantTransportRental),
         merchantTransportType = when {
             spec?.merchant != true -> task.merchantTransportType
             transport <= 0L -> ""
-            merchantOptions != null -> MerchantTransport.from(
-                merchantOptions.firstOrNull { it.owned && it.id == transport.toString() }?.transportType,
-            ).name
+            merchantOptions != null -> MerchantTransport.from(selectedTransport?.transportType).name
             transport == task.merchantTransportId -> task.merchantTransportType
             else -> ""
         },
-        courtyardWateringEnabled = watering,
-        courtyardFeedingEnabled = feeding,
+        courtyardWateringEnabled = courtyardOption(LocalTaskStore.KEY_COURTYARD_WATERING, task.courtyardWateringEnabled) ?: return null,
+        courtyardFeedingEnabled = courtyardOption(LocalTaskStore.KEY_COURTYARD_FEEDING, task.courtyardFeedingEnabled) ?: return null,
+        courtyardRenewFlowers = courtyardOption(LocalTaskStore.KEY_COURTYARD_RENEW_FLOWERS, task.courtyardRenewFlowers) ?: return null,
+        courtyardRenewFish = courtyardOption(LocalTaskStore.KEY_COURTYARD_RENEW_FISH, task.courtyardRenewFish) ?: return null,
     )
 }

@@ -28,6 +28,7 @@ internal object LocalTaskRuntimeMerge {
     fun configurationChanged(taskType: String, current: JSONObject, incoming: JSONObject): Boolean {
         fun configuration(value: JSONObject) = localTaskFromJson(taskType, value).copy(
             nextRunAt = 0L, lastRunAt = 0L, lastMessage = "", configUpdatedAt = 0L,
+            courtyardFlowerMatureAt = 0L, courtyardFishMatureAt = 0L,
         )
         return configuration(current) != configuration(incoming)
     }
@@ -75,8 +76,9 @@ internal object LocalTaskRuntimeMerge {
         var written = false
         for (key in LocalTaskStore.RUNTIME_STATE_KEYS) {
             if (key == UPDATED_AT || key == CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG ||
-                (!includeNext && (key == LocalTaskStore.KEY_NEXT_RUN_AT ||
-                    key == CourtyardCare.SCHEDULE_VERSION_KEY || key == AutoReadDuration.SCHEDULE_VERSION_KEY))) continue
+                (!includeNext && (key == LocalTaskStore.KEY_NEXT_RUN_AT || key == LocalTaskRequests.HOST_CHECK_AT ||
+                    key == CourtyardCare.SCHEDULE_VERSION_KEY || key == CourtyardCare.MATURITY_CHECK_AT ||
+                    key == AutoReadDuration.SCHEDULE_VERSION_KEY))) continue
             if (!includeDrawTrigger && key in drawTriggerKeys) continue
             if (!includeHistory && key in setOf(LocalTaskStore.KEY_LAST_RUN_AT, LocalTaskStore.KEY_LAST_MESSAGE)) continue
             if (source.has(key)) {
@@ -117,6 +119,7 @@ internal object LocalTaskRuntimeMerge {
     }
 
     fun schedule(current: JSONObject, taskType: String, now: Long, previous: JSONObject? = null) {
+        current.remove(LocalTaskRequests.HOST_CHECK_AT)
         val task = localTaskFromJson(taskType, current)
         val before = previous?.let { localTaskFromJson(taskType, it) }
         val sameSchedule = before != null && before.scheduleUpdatedAt == task.scheduleUpdatedAt &&
@@ -140,7 +143,16 @@ internal object LocalTaskRuntimeMerge {
         }
         current.put(LocalTaskStore.KEY_NEXT_RUN_AT, when {
             !task.enabled -> 0L
-            taskType == CourtyardCare.TASK_TYPE -> CourtyardCare.clampNextAt(candidate, now)
+            taskType == CourtyardCare.TASK_TYPE -> {
+                val maturity = current.optLong(CourtyardCare.MATURITY_CHECK_AT)
+                val next = when {
+                    maturity <= 0L || maturity != before?.nextRunAt -> candidate
+                    task.renewsCourtyard -> minOf(candidate, maturity)
+                    else -> nextDailyRunAt(task.timeOfDay, now)
+                }
+                if (maturity > 0L && next != maturity) current.put(CourtyardCare.MATURITY_CHECK_AT, 0L)
+                CourtyardCare.scheduledAt(task, current, next, now)
+            }
             else -> AutoReadTimeLock.clampNextAt(task, current, candidate, now)
         })
         if (taskType == AutoReadTimeLock.TASK_TYPE && task.enabled && !keepPrevious) {
@@ -157,7 +169,7 @@ internal object LocalTaskRuntimeMerge {
             state.optString("claimCompletedDate") != AutoReadTimeLock.recordDate(now)
         AutoReadTimeLock.TASK_TYPE -> (state.optJSONObject(CloudTaskLocalRunner.KEY_READ_PENDING_BATCH)?.length() ?: 0) > 0 ||
             state.optJSONObject(AutoReadDuration.SELECTION)?.optString("date") == AutoReadTimeLock.recordDate(now)
-        CourtyardCare.TASK_TYPE -> (state.optJSONObject(CourtyardCare.PENDING)?.length() ?: 0) > 0
+        CourtyardCare.TASK_TYPE -> CourtyardCare.hasPendingWork(state)
         else -> false
     }
 

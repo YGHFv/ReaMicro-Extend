@@ -123,8 +123,8 @@ internal fun OpticallyAlignedToolbarIcon(
     extraModifier: Modifier = Modifier,
 ) {
     Icon(
-        painter = rememberSymbolPainter(symbol, weight = opticalSpec.weight),
-        contentDescription = description,
+        painter = rememberSymbolPainter(symbol, weight = opticalSpec.weight, defaultSize = iconSize),
+        contentDescription = description.takeIf { it.isNotBlank() },
         modifier = Modifier
             .size(iconSize)
             .then(extraModifier)
@@ -170,7 +170,7 @@ internal fun ModuleToolbarAction(
                 CouiIcon(
                     imageVector = couiVector,
                     contentDescription = description,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(24.dp),
                     tint = resolvedTint,
                 )
             } else {
@@ -178,7 +178,7 @@ internal fun ModuleToolbarAction(
                     symbol = icon.symbol,
                     opticalSpec = icon.opticalSpec,
                     description = description,
-                    iconSize = 22.dp,
+                    iconSize = 26.dp,
                     tint = resolvedTint,
                 )
             }
@@ -187,8 +187,8 @@ internal fun ModuleToolbarAction(
     }
     val resolvedTint = if (tint != Color.Unspecified) tint else MiuixTheme.colorScheme.onSurface
     val glass = useModuleGlassTopBar()
-    // Upstream example: glass bar actions draw 28.dp icons, original bar actions 24.dp.
-    val iconSize = if (glass) 28.dp else 24.dp
+    // Match DeskClock bottom bar & delete bar icons (28.dp box / ~21.dp visual glyph) across both top bar styles.
+    val iconSize = ModuleDeskClockBarSpec.IconSize
     val buttonSize = GlassTopAppBarDefaults.ButtonSize
     val disabledGlass = glass && !active
     val actionModifier = modifier.semantics {
@@ -358,10 +358,11 @@ internal fun ModuleTaskSortAction(
             backdrop = LocalModuleSceneBackdrop.current,
             entries = entries,
             anchorContent = {
-                Icon(
-                    painter = rememberSymbolPainter(ModuleActionIcon.Sort.symbol),
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
+                OpticallyAlignedToolbarIcon(
+                    symbol = ModuleActionIcon.Sort.symbol,
+                    opticalSpec = ModuleActionIcon.Sort.opticalSpec,
+                    description = "",
+                    iconSize = ModuleDeskClockBarSpec.IconSize,
                     tint = MiuixTheme.colorScheme.onSurface,
                 )
             },
@@ -515,10 +516,11 @@ internal fun ModuleAccountFilterAction(
             backdrop = LocalModuleSceneBackdrop.current,
             entries = entries,
             anchorContent = {
-                Icon(
-                    painter = rememberSymbolPainter(ModuleActionIcon.Accounts.symbol),
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
+                OpticallyAlignedToolbarIcon(
+                    symbol = ModuleActionIcon.Accounts.symbol,
+                    opticalSpec = ModuleActionIcon.Accounts.opticalSpec,
+                    description = "",
+                    iconSize = ModuleDeskClockBarSpec.IconSize,
                     tint = MiuixTheme.colorScheme.onSurface,
                 )
             },

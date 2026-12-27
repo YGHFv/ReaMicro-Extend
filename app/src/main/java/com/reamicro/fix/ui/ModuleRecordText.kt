@@ -53,6 +53,7 @@ internal fun moduleDetailLabelResource(key: String): Int? = when (key) {
     "运签效果" -> R.string.detail_blessing_effect
     "领取奖励" -> R.string.detail_reward_claim
     "养护结果" -> R.string.detail_courtyard_results
+    "成熟时间" -> R.string.detail_courtyard_maturity
     else -> null
 }
 

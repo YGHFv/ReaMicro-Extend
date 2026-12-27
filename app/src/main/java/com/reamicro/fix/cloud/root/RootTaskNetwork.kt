@@ -33,7 +33,7 @@ internal object RootTaskNetwork {
             clock = SystemClock::elapsedRealtime,
             sleep = Thread::sleep,
             cancelled = cancelled,
-            report = { event -> RootNightDiagnostics.networkPreparation(event.copy(vendor = vendor.id)) },
+            report = { event -> RootTaskLog.networkPreparation(event.copy(vendor = vendor.id)) },
         )
     }
 

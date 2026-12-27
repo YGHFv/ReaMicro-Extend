@@ -148,8 +148,8 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         minSdk = 26
         targetSdk = 37
-        versionCode = 86
-        versionName = "2.3.5"
+        versionCode = 87
+        versionName = "2.3.6"
     }
 
     compileOptions {

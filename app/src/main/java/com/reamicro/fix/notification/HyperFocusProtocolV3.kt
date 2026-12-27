@@ -6,14 +6,12 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.os.Bundle
-import android.os.SystemClock
 import androidx.core.os.BundleCompat
 import com.reamicro.fix.R
 import com.reamicro.fix.ui.ModuleIconStyle
 import com.reamicro.fix.ui.ModuleLauncherIcons
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Zero-dependency encoder for Xiaomi HyperOS 3 / 4 Focus Notification V3 (Super Island),
@@ -68,7 +66,6 @@ internal object HyperFocusProtocolV3 {
     private const val ICON_SIZE_PX = 96
     private val BOOK_BRACKETS_REGEX = Regex("^[《「『【\\[(]+|[》」』】\\])]+$")
     private val ADDED_CHAPTERS_REGEX = Regex("新增\\s*(\\d+)\\s*章")
-    private val SEQUENCE_COUNTER = AtomicLong()
 
     internal enum class CardTemplate {
         /** Official OS3 Template 15: `iconTextInfo` + circular progress/normal `actions`. */
@@ -244,7 +241,6 @@ internal object HyperFocusProtocolV3 {
         val tickerDarkKey: String = KEY_TICKER_DARK,
         val targetPage: String = DEFAULT_TARGET_PAGE,
         val islandTimeoutSeconds: Int? = null,
-        val sequence: Long? = null,
         val business: String = "reamicro_download",
         val glyphMotion: IslandGlyphMotion? = IslandGlyphMotion.forBadge(badgeKind),
     )
@@ -313,6 +309,7 @@ internal object HyperFocusProtocolV3 {
         val aodSubject = safeLeftText.ifEmpty { safeTitle.take(10) }
 
         val paramV2 = JSONObject().apply {
+            put("protocol", 1)
             put("business", payload.business)
             put("updatable", payload.isOngoing)
             put("isShowNotification", true)
@@ -320,7 +317,6 @@ internal object HyperFocusProtocolV3 {
             put("islandFirstFloat", payload.islandFirstFloat)
             put("filterWhenNoPermission", false)
             put("reopen", "reopen")
-            payload.sequence?.takeIf { it > 0L }?.let { put("sequence", it) }
             put("ticker", payload.ticker.ifBlank { "$aodSubject · $safeRightIslandText" }.take(48))
             put("tickerPic", payload.tickerLightKey)
             put("tickerPicDark", payload.tickerDarkKey)
@@ -427,13 +423,8 @@ internal object HyperFocusProtocolV3 {
 
     fun buildExtrasBundle(context: Context, payload: Payload, actionBindings: List<ActionBinding> = emptyList()): Bundle {
         val boundActions = actionBindings.take(MAX_ACTIONS)
-        val effectivePayload = payload.copy(
-            actions = boundActions.map { it.spec },
-            // SystemUI can retain the last sequence after this process restarts.
-            sequence = payload.sequence ?: SEQUENCE_COUNTER.updateAndGet {
-                maxOf(it + 1L, SystemClock.elapsedRealtimeNanos())
-            },
-        )
+        // Local updates are ordered before posting. A MiPush sequence makes SystemUI drop a replay of the same notification.
+        val effectivePayload = payload.copy(actions = boundActions.map { it.spec })
         val params = buildParamJson(effectivePayload)
         val pictures = buildPictures(context, effectivePayload)
         return Bundle().apply {
@@ -517,7 +508,8 @@ internal object HyperFocusProtocolV3 {
     ): JSONObject = JSONObject().apply {
         val colors = colorsFor(payload.accentHex)
         put("islandProperty", if (interactive) 2 else 1)
-        put("islandOrder", payload.enableFloat)
+        // A background update can return to the capsule without expanding the card.
+        put("islandOrder", true)
         put("dismissIsland", false)
         put("needCloseAnimation", true)
         if (payload.highlightShortText) {

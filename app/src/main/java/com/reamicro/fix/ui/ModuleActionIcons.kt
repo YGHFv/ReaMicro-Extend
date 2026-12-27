@@ -17,8 +17,9 @@ import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 
 /**
- * Measured optical calibration for Miuix variable symbols so top-bar left & right icons share
- * a consistent visual cap height (~69% of nominal box) and dead-centered horizontal/vertical axis.
+ * Measured optical calibration for Miuix variable symbols at [ModuleDeskClockBarSpec.IconSize]
+ * (`28.dp`) so top-bar left & right icons match the bottom navigation bar icons (`~20.5–21.5dp`)
+ * and bottom delete icon (`20.5 × 22.4dp`) in actual visual size and dead-centered axis.
  */
 internal data class SymbolOpticalSpec(
     val scale: Float = 1f,
@@ -28,23 +29,23 @@ internal data class SymbolOpticalSpec(
 )
 
 internal object ToolbarBackOpticalSpecs {
-    val GlassBack = SymbolOpticalSpec(scale = 0.91f, offsetXFraction = 0.032f, weight = 350f)
-    val StandardBack = SymbolOpticalSpec(scale = 1.04f, weight = 340f)
+    val GlassBack = SymbolOpticalSpec(scale = 1.00f, offsetXFraction = 0.038f, weight = 350f)
+    val StandardBack = SymbolOpticalSpec(scale = 0.94f, weight = 340f)
 }
 
 internal enum class ModuleActionIcon(
     val symbol: VariableSymbol,
     val opticalSpec: SymbolOpticalSpec,
 ) {
-    Play(MiuixIcons.Symbol.Play, SymbolOpticalSpec(scale = 0.96f, offsetXFraction = -0.025f, weight = 340f)),
-    Settings(MiuixIcons.Symbol.Settings, SymbolOpticalSpec(scale = 0.91f, weight = 330f)),
-    Delete(MiuixIcons.Symbol.Delete, SymbolOpticalSpec(scale = 0.87f, weight = 330f)),
-    Sort(MiuixIcons.Symbol.Sort1, SymbolOpticalSpec(scale = 1.07f, offsetYFraction = -0.016f, weight = 335f)),
-    SelectAll(MiuixIcons.Symbol.SelectAll, SymbolOpticalSpec(scale = 0.99f, weight = 330f)),
-    Close(MiuixIcons.Symbol.Close1, SymbolOpticalSpec(scale = 1.12f, weight = 340f)),
-    Accounts(MiuixIcons.Symbol.Contacts, SymbolOpticalSpec(scale = 0.95f, offsetYFraction = -0.010f, weight = 330f)),
-    Export(MiuixIcons.Symbol.Download, SymbolOpticalSpec(scale = 0.87f, weight = 330f)),
-    Copy(MiuixIcons.Symbol.Copy, SymbolOpticalSpec(scale = 0.88f, weight = 330f)),
+    Play(MiuixIcons.Symbol.Play, SymbolOpticalSpec(scale = 1.04f, offsetXFraction = -0.030f, weight = 340f)),
+    Settings(MiuixIcons.Symbol.Settings, SymbolOpticalSpec(scale = 0.99f, weight = 330f)),
+    Delete(MiuixIcons.Symbol.Delete, SymbolOpticalSpec(scale = 1.00f, weight = 330f)),
+    Sort(MiuixIcons.Symbol.Sort1, SymbolOpticalSpec(scale = 1.12f, offsetYFraction = -0.013f, weight = 335f)),
+    SelectAll(MiuixIcons.Symbol.SelectAll, SymbolOpticalSpec(scale = 1.08f, weight = 330f)),
+    Close(MiuixIcons.Symbol.Close1, SymbolOpticalSpec(scale = 1.20f, weight = 340f)),
+    Accounts(MiuixIcons.Symbol.Contacts, SymbolOpticalSpec(scale = 1.03f, offsetYFraction = -0.009f, weight = 330f)),
+    Export(MiuixIcons.Symbol.Download, SymbolOpticalSpec(scale = 0.98f, weight = 330f)),
+    Copy(MiuixIcons.Symbol.Copy, SymbolOpticalSpec(scale = 0.98f, weight = 330f)),
 }
 
 @Composable

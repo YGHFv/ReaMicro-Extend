@@ -97,7 +97,7 @@ class AccountCompletionController(
         currentTarget = ::currentAccountTarget,
         memberAtCapture = {
             val current = activityProvider()?.let(::currentCachedUser)
-            current != null && requireNotNull(HostAccountBindings.advanced).method("member").invoke(null, current) == true
+            current != null && requireNotNull(HostAccountBindings.advanced).isMember(current)
         },
         dataStore = { activityProvider()?.let(::currentSession)?.let { preferences.field("store").get(it) } },
         preferenceKey = { key(PREF_KEYS_CLASS, it) },

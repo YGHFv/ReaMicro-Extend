@@ -15,6 +15,9 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationCompat
+import com.reamicro.fix.cloud.local.MerchantTransport
+import com.reamicro.fix.logging.ModuleAndroidLog
 import com.reamicro.fix.ui.ModuleLauncherIcons
 import com.reamicro.fix.ui.ModuleThemeValues
 import java.util.concurrent.atomic.AtomicInteger
@@ -54,7 +57,11 @@ internal data class OnlineDownloadLiveSpec(
     val accentHex: String,
     val batchBookStep: IslandStatusCopy.BatchBookStep?,
     val bookshelfResult: BookshelfProgressResult?,
-)
+) {
+    // A successful save on pause can report 100 even when chapters are still missing.
+    val showLiveProgress: Boolean
+        get() = !hasPending && (progressInTotal in 1..99 || (!isPaused && !isCancelled && !isFailed))
+}
 
 internal data class TaskProgressLiveSpec(
     val segments: List<LiveProgressSegment>,
@@ -76,6 +83,7 @@ internal data class HotReloadLiveSpec(
 )
 
 internal object LiveNotificationRenderer {
+    const val DOWNLOAD_CHANNEL_ID = "reamicro_online_completion_download"
     const val LIVE_CHANNEL_ID = "reamicro_live_updates_v2"
     private const val LEGACY_MUTED_LIVE_CHANNEL_ID = "reamicro_live_activity"
     const val LIVE_CHANNEL_NAME = "实时活动与超级岛"
@@ -266,21 +274,6 @@ internal object LiveNotificationRenderer {
             LiveProgressPoint(80, if (isFailed && failedSegmentIndex == 3) LiveSegmentRole.Error else LiveSegmentRole.Success),
         )
 
-        val mappedProgress = when {
-            // BookshelfCompletionHook already maps each book's stage to the overall batch percentage.
-            batchBookStep != null -> pct
-            isSuccess -> 100
-            isFailed && failedSegmentIndex == 0 -> 10
-            isFailed && failedSegmentIndex == 1 -> 20
-            isFailed && failedSegmentIndex == 2 -> pct.coerceIn(24, 78)
-            isFailed && failedSegmentIndex == 3 -> pct.coerceIn(82, 96)
-            compact.contains("导入") || compact.contains("生成") -> pct.coerceIn(82, 99)
-            compact.contains("目录") -> pct.coerceIn(12, 19)
-            compact.contains("详情") || compact.contains("准备") -> pct.coerceIn(4, 10)
-            pct in 1..99 -> pct
-            else -> 5
-        }
-
         val accentHex = when {
             isFailed -> HEX_ERROR
             isPaused || hasPending -> HEX_PAUSED
@@ -303,7 +296,8 @@ internal object LiveNotificationRenderer {
         return OnlineDownloadLiveSpec(
             segments = segments,
             points = points,
-            progressInTotal = mappedProgress,
+            // OnlineProgressState already tracks overall progress, including the first partial import.
+            progressInTotal = if (isSuccess) 100 else pct,
             failedSegmentIndex = failedSegmentIndex,
             shortText = shortText,
             isFailed = isFailed,
@@ -343,6 +337,7 @@ internal object LiveNotificationRenderer {
         val compact = status.replace(Regex("\\s+"), " ").trim()
         val pct = progress.coerceIn(0, 100)
         val spec = onlineDownloadLiveSpec(progress, status, done)
+        val step = downloadStepLabel(compact)
         return when {
             spec.bookshelfResult != null || spec.isFailed -> spec.shortText
             !done && IslandStatusCopy.isPausingInFlight(compact) -> "暂停中"
@@ -352,6 +347,7 @@ internal object LiveNotificationRenderer {
             spec.hasPending -> spec.shortText
             spec.batchBookStep != null || (!done && isBookshelfBatchContext(bookName, compact, notificationKey)) -> "书架 $pct%"
             done || spec.isSuccess -> "下载完成"
+            step != null -> step
             compact.contains("导入") -> "导入书架"
             compact.contains("生成") -> "生成书籍"
             compact.contains("重试") -> if (pct > 0) "重试 $pct%" else "章节重试"
@@ -378,9 +374,11 @@ internal object LiveNotificationRenderer {
         ) {
             return "在线下载"
         }
+        val step = downloadStepLabel(compact)
         return when {
             IslandStatusCopy.isPausingInFlight(compact) -> "在线下载 · 正在暂停"
             compact.startsWith("正在取消") -> "在线下载 · 正在取消"
+            step != null -> "在线下载 · $step"
             compact.contains("导入") || compact.contains("生成") -> "在线下载 · 导入书架"
             compact.contains("重试") -> "在线下载 · 重试下载"
             CHAPTER_COUNT_REGEX.containsMatchIn(compact) -> "在线下载 · 章节下载"
@@ -406,13 +404,12 @@ internal object LiveNotificationRenderer {
             spec.isFailed -> compact.removePrefix("失败：").trim().ifBlank { "下载中断，点击查看原因" }
             !done && IslandStatusCopy.isPausingInFlight(compact) -> compact.ifBlank { "正在暂停 · 保存已完成章节" }
             !done && compact.startsWith("正在取消") -> compact
-            spec.isPaused -> if (pct in 1..99) "已暂停在 $pct%，可随时继续" else "已暂停下载，可随时继续"
-            spec.isCancelled -> "已取消本次下载"
+            spec.isPaused || spec.isCancelled -> onlineCompletionDownloadText(bookName, compact, pct, done).toString()
             spec.batchBookStep != null -> compact
             !done && isBookshelfBatchContext(bookName, compact, notificationKey) -> compact.ifBlank { "正在检查书架更新 · $pct%" }
             spec.hasPending -> compact
-            done || spec.isSuccess -> if (onlineCompletionConfirmsImport(compact)) "下载完成 · 已导入阅微书架"
-                else compact.ifBlank { "下载已结束" }
+            done || spec.isSuccess -> onlineCompletionDownloadText(bookName, compact, pct, true).toString()
+            downloadStepLabel(compact) != null -> compact
             else -> {
                 val match = CHAPTER_COUNT_REGEX.find(compact)
                 when {
@@ -421,11 +418,12 @@ internal object LiveNotificationRenderer {
                         val total = match.groupValues[2].toIntOrNull() ?: 0
                         val remaining = (total - cur).coerceAtLeast(0)
                         val verb = if (compact.contains("重试")) "正在重试第" else "正在下载第"
-                        if (total > 0 && remaining > 0) {
+                        val detail = if (total > 0 && remaining > 0) {
                             "$verb $cur / $total 章 · 剩余 $remaining 章"
                         } else {
                             "$verb ${match.groupValues[1]} / ${match.groupValues[2]} 章"
                         }
+                        detail + failedCountLabel(compact)
                     }
                     compact.contains("导入") || compact.contains("生成") -> "正在整理并导入阅微书架"
                     compact.contains("目录") -> "正在获取全书目录，准备下载章节"
@@ -621,23 +619,21 @@ internal object LiveNotificationRenderer {
         badgeKind = if (finished) NotificationBadgeKind.SUCCESS else NotificationBadgeKind.HOT_RELOAD,
     )
 
-    fun resolveChannelId(
-        context: Context,
-        manager: NotificationManager,
-        standardChannelId: String,
-        useLiveChannel: Boolean,
-    ): String {
-        if (useLiveChannel) {
+    fun ensureDownloadChannel(manager: NotificationManager, style: NotificationStyle): String {
+        if (style != NotificationStyle.STANDARD) {
             ensureLiveChannel(manager)
             return LIVE_CHANNEL_ID
         }
-        return standardChannelId
+        manager.createNotificationChannel(
+            NotificationChannel(DOWNLOAD_CHANNEL_ID, "在线补全", NotificationManager.IMPORTANCE_LOW),
+        )
+        return DOWNLOAD_CHANNEL_ID
     }
 
     fun buildOnlineCompletionNotification(
         context: Context,
-        manager: NotificationManager,
-        standardChannelId: String,
+        config: NotificationStyleConfig,
+        channelId: String,
         id: Int,
         key: String,
         cancellable: Boolean,
@@ -651,17 +647,8 @@ internal object LiveNotificationRenderer {
         customCancelIntent: PendingIntent? = null,
         deleteIntent: PendingIntent? = null,
     ): Notification {
-        val config = NotificationStyleStore.read(context)
-        val style = NotificationStyleStore.resolveEffectiveStyle(context, config)
-        val useLiveChannel = style != NotificationStyle.STANDARD
-        val channelId = resolveChannelId(context, manager, standardChannelId, useLiveChannel)
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, channelId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
+        val style = config.style
+        val builder = Notification.Builder(context, channelId)
         if (isForegroundService && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
@@ -736,13 +723,11 @@ internal object LiveNotificationRenderer {
         val pausePi = customPauseIntent ?: OnlineCompletionNotificationActions.pauseIntent(context, id, key)
         val cancelPi = customCancelIntent ?: OnlineCompletionNotificationActions.cancelIntent(context, id, key)
 
-        if (showActiveProgress && cancellable) {
-            if (customPauseIntent != null || customCancelIntent != null) {
+        if (showActiveProgress && cancellable && !cancelling) {
+            if (!pausing) {
                 builder.addAction(Notification.Action.Builder(null, "暂停", pausePi).build())
-                builder.addAction(Notification.Action.Builder(null, "取消", cancelPi).build())
-            } else {
-                OnlineCompletionNotificationActions.addTo(builder, context, id, key)
             }
+            builder.addAction(Notification.Action.Builder(null, "取消", cancelPi).build())
         } else if (finished && style != NotificationStyle.MI_ISLAND) {
             builder.addAction(Notification.Action.Builder(null, "进入模块", moduleTapIntent).build())
         }
@@ -821,8 +806,7 @@ internal object LiveNotificationRenderer {
         val liveSubText = onlineDownloadLiveSubText(status, done, bookName, notificationKey)
         val liveBodyText = onlineDownloadLiveBodyText(status, progress, done, bookName, notificationKey)
         val liveChipText = onlineDownloadLiveChipText(progress, status, done, bookName, notificationKey)
-        if (spec.hasPending) {
-            // The worker has ended with chapters left. Its final event percentage is not download progress.
+        if (!spec.showLiveProgress) {
             applyAndroid16TerminalLiveStyle(
                 context = context,
                 builder = builder,
@@ -841,7 +825,7 @@ internal object LiveNotificationRenderer {
                 .setContentText(liveBodyText)
             val titleRole = when {
                 spec.isFailed -> LiveSegmentRole.Error
-                spec.isPaused || spec.hasPending -> LiveSegmentRole.Paused
+                spec.isPaused || spec.isCancelled -> LiveSegmentRole.Paused
                 spec.isSuccess -> LiveSegmentRole.Success
                 else -> LiveSegmentRole.Primary
             }
@@ -1078,7 +1062,8 @@ internal object LiveNotificationRenderer {
                     glyphMotion = glyphMotion,
                 ),
             )
-            .setRequestPromotedOngoing(isOngoing)
+        // Android 16.0 supports the AndroidX extra. The framework setter requires 16.1.
+        builder.extras.putBoolean(NotificationCompat.EXTRA_REQUEST_PROMOTED_ONGOING, isOngoing)
         if (isOngoing && shortText.isNotBlank()) {
             builder.setShortCriticalText(shortText.take(LIVE_CHIP_MAX_CHARS))
         }
@@ -1264,21 +1249,9 @@ internal object LiveNotificationRenderer {
     fun sendProgressPreview(context: Context): Boolean {
         val app = context.applicationContext
         val manager = app.getSystemService(NotificationManager::class.java) ?: return false
-        val config = NotificationStyleStore.read(app)
-        val style = NotificationStyleStore.resolveEffectiveStyle(app, config)
-        val showIslandPair = style == NotificationStyle.MI_ISLAND
-        val channelId = if (style == NotificationStyle.STANDARD) {
-            "reamicro_online_completion_download"
-        } else {
-            LIVE_CHANNEL_ID
-        }
-        if (style == NotificationStyle.STANDARD && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelId, "在线补全", NotificationManager.IMPORTANCE_LOW),
-            )
-        } else {
-            ensureLiveChannel(manager)
-        }
+        val config = NotificationStyleStore.readForDelivery(app)
+        val showIslandPair = config.style == NotificationStyle.MI_ISLAND
+        val channelId = ensureDownloadChannel(manager, config.style)
         if (!ModuleNotificationPermission.canPost(app, channelId)) return false
 
         if (showIslandPair) {
@@ -1318,8 +1291,8 @@ internal object LiveNotificationRenderer {
                     if (PREVIEW_SEQUENCE.get() != token) return@postDelayed
                     val notification = buildOnlineCompletionNotification(
                         context = app,
-                        manager = manager,
-                        standardChannelId = "reamicro_online_completion_download",
+                        config = config,
+                        channelId = channelId,
                         id = PREVIEW_PROGRESS_ID,
                         key = previewKey,
                         cancellable = true,
@@ -1339,7 +1312,7 @@ internal object LiveNotificationRenderer {
                         return@postDelayed
                     }
                     if (step.done) {
-                        val clearSec = NotificationStyleStore.read(app).downloadAutoClearSeconds
+                        val clearSec = config.downloadAutoClearSeconds
                         if (clearSec > 0) {
                             handler.postDelayed(
                                 {
@@ -1362,33 +1335,74 @@ internal object LiveNotificationRenderer {
         return true
     }
 
-    fun sendResultPreview(context: Context): Boolean {
+    fun sendTaskProgressPreview(context: Context, taskType: String, transport: MerchantTransport): Boolean {
         val app = context.applicationContext
         val manager = app.getSystemService(NotificationManager::class.java) ?: return false
-        val config = NotificationStyleStore.read(app)
-        val style = NotificationStyleStore.resolveEffectiveStyle(app, config)
+        val config = NotificationStyleStore.readForDelivery(app)
+        val channelId = CloudTaskNotifications.progressChannel(manager, config.style)
+        if (!ModuleNotificationPermission.canPost(app, channelId)) return false
+
+        // Keep preview progress separate from account scheduling, dismissals and delivery receipts.
+        cancelProgressPreview(app)
+        val token = PREVIEW_SEQUENCE.get()
+        val dismissal = "task-preview:${System.nanoTime()}"
+        fun post(phase: String) {
+            if (PREVIEW_SEQUENCE.get() != token || NotificationDismissals.isDismissed(app, dismissal)) return
+            val notification = CloudTaskNotifications.buildTaskProgress(
+                app, channelId, config, taskType, phase, dismissal,
+                accountId = "", label = "示例", merchantTransport = transport, timeoutMs = 20_000L,
+            )
+            manager.notify(PREVIEW_PROGRESS_ID, notification)
+        }
+        return runCatching {
+            post("waking")
+            com.reamicro.fix.reload.ModuleResources.handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    post("running")
+                } catch (error: Exception) {
+                    ModuleAndroidLog.error("ReaMicroNotify", "Task preview update failed", error)
+                }
+            }, TASK_PREVIEW_WAKE_MS)
+        }.getOrDefault(false)
+    }
+
+    @JvmOverloads
+    @Synchronized
+    fun sendResultPreview(
+        context: Context, taskType: String = WishResultPreview.TASK_TYPE,
+        merchantResult: MerchantPreviewResult = MerchantPreviewResult.TREASURE,
+    ): Boolean {
+        val app = context.applicationContext
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return false
+        val config = NotificationStyleStore.readForDelivery(app)
+        val style = config.style
         val channelId = CloudTaskNotifications.resultChannel(manager, style)
         if (!ModuleNotificationPermission.canPost(app, channelId)) return false
 
-        val wish = loadWishResultPreview(app)
-        val taskType = WishResultPreview.TASK_TYPE
+        val wish = if (taskType == WishResultPreview.TASK_TYPE) loadWishResultPreview(app) else null
+        val sample = if (wish != null) TaskResultSample(wish.text, wish.displayItems) else taskResultSample(taskType, merchantResult)
+        val text = sample.text
+        val result = wish?.result ?: "success"
+        val items = sample.items
         val builder = Notification.Builder(app, channelId)
         CloudTaskNotifications.applyResultStyle(
             context = app,
             builder = builder,
             style = style,
             config = config,
-            title = wish.title,
-            subText = wish.subText,
-            tapIntent = openTaskRecordsIntent(app, accountId = wish.accountId, requestCode = 4499),
+            title = wish?.title ?: "示例 · ${taskResultTitle(taskType, text, result)}",
+            subText = wish?.subText ?: "自动任务 · 示例",
+            tapIntent = openTaskRecordsIntent(app, accountId = wish?.accountId.orEmpty(), requestCode = 4499),
             taskType = taskType,
-            result = wish.result,
-            text = wish.text,
-            displayText = cloudTaskNotificationText(wish.text, wish.displayItems, taskType, isDarkMode(app), wish.result),
-            itemsJson = wish.displayItems,
+            result = result,
+            text = text,
+            displayText = cloudTaskNotificationText(text, items, taskType, isDarkMode(app), result),
+            itemsJson = items,
         )
         return runCatching {
-            manager.notify(PREVIEW_RESULT_ID, builder.build())
+            val notification = builder.build()
+            cancelProgressPreview(app)
+            CloudTaskNotifications.postUpdate("preview-result") { manager.notify(PREVIEW_RESULT_ID, notification) }
             true
         }.getOrDefault(false)
     }
@@ -1407,6 +1421,7 @@ internal object LiveNotificationRenderer {
         return NotificationBadgeIcons.adaptiveAccent(accent, isDark)
     }
 
+    internal const val TASK_PREVIEW_WAKE_MS = 1850L
     internal const val PREVIEW_PROGRESS_ID = 0x524d5052
     private const val PREVIEW_RESULT_ID = 0x524d5053
     private const val PREVIEW_ISLAND_COMPANION_ID = 0x524d5054

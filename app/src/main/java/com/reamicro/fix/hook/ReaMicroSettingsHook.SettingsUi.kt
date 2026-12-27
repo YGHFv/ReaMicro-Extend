@@ -1559,7 +1559,7 @@ private fun ReaMicroSettingsHook.renderHostActionLines(row: ActionRow, subtitle:
         val innerComposer = args?.getOrNull(1) ?: return@functionProxy targetUnit()
         renderHostText(row.title, innerComposer, resolvePreviewFontFamily(row.titleFontSelection.orEmpty()))
         renderHostSupportingText(subtitle, innerComposer, singleLine = true)
-        renderHostSupportingText(detail, innerComposer, singleLine = true)
+        renderHostSupportingText(detail, innerComposer, singleLine = '\n' !in detail)
         targetUnit()
     }
     val inset = udp(ACTION_LINES_INSET)

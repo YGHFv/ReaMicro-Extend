@@ -1,10 +1,11 @@
 package com.reamicro.fix.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,9 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
@@ -35,11 +36,30 @@ import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.EdgeStrokes
 import top.yukonga.miuix.kmp.material.edgeStroke
-import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+@Composable
+internal fun ModuleBottomBarTransition(
+    selectionActive: Boolean,
+    hasNavigationBar: Boolean = true,
+    selectionBar: @Composable () -> Unit,
+    navigationBar: @Composable (visible: Boolean) -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        navigationBar(!selectionActive)
+        ModuleSelectionDeleteBarHost(
+            visible = selectionActive,
+            enterDelayMs = if (hasNavigationBar) ModuleSelectionMotion.NAV_HANDOFF_DELAY_MS else 0L,
+            content = selectionBar,
+        )
+    }
+}
 
 @Composable
 internal fun ModuleTopBar(
@@ -68,7 +88,17 @@ internal fun ModuleTopBar(
         CompositionLocalProvider(LocalModuleToolbarUsesCoui provides false, content = navigationIcon)
     }
     val miuixActions: @Composable RowScope.() -> Unit = {
-        CompositionLocalProvider(LocalModuleToolbarUsesCoui provides false) { actions() }
+        CompositionLocalProvider(LocalModuleToolbarUsesCoui provides false) {
+            if (glassTopBar) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            } else {
+                actions()
+            }
+        }
     }
     Box(Modifier.background(surface)) {
         // GlassTopAppBar owns its progressive band. A separate Gaussian surface keeps the
@@ -135,6 +165,7 @@ internal fun ModuleBottomBar(
     onSelect: (Int) -> Unit,
     config: ModuleThemeConfig,
     backdrop: Backdrop,
+    visible: Boolean = true,
 ) {
     val settings = config.active
     if (!settings.showNavigation) return
@@ -146,27 +177,29 @@ internal fun ModuleBottomBar(
         val barColors = BlurDefaults.blurColors(
             blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.8f))),
         )
-        NavigationBar(
-            modifier = if (blurred) {
-                Modifier.textureBlur(
-                    backdrop = backdrop,
-                    shape = RectangleShape,
-                    blurRadius = 25f,
-                    colors = barColors,
-                )
-            } else {
-                Modifier
-            },
-            color = if (blurred) Color.Transparent else surface,
-            mode = settings.navigationMode,
-        ) {
-            icons.forEachIndexed { index, icon ->
-                NavigationBarItem(
-                    selected = selectedIndex == index,
-                    onClick = { onSelect(index) },
-                    icon = icon,
-                    label = titles[index],
-                )
+        Box(modifier = Modifier.fillMaxWidth().moduleBottomNavShowHide(visible)) {
+            NavigationBar(
+                modifier = if (blurred) {
+                    Modifier.textureBlur(
+                        backdrop = backdrop,
+                        shape = RectangleShape,
+                        blurRadius = 25f,
+                        colors = barColors,
+                    )
+                } else {
+                    Modifier
+                },
+                color = if (blurred) Color.Transparent else surface,
+                mode = settings.navigationMode,
+            ) {
+                icons.forEachIndexed { index, icon ->
+                    NavigationBarItem(
+                        selected = selectedIndex == index,
+                        onClick = { if (visible) onSelect(index) },
+                        icon = icon,
+                        label = titles[index],
+                    )
+                }
             }
         }
         return
@@ -180,43 +213,43 @@ internal fun ModuleBottomBar(
                 )
             }
         }
-        GlassNavigationBar(
+        ModuleGlassNavigationBar(
             items = glassItems,
             selectedIndex = selectedIndex,
-            onSelect = onSelect,
+            onSelect = { if (visible) onSelect(it) },
             backdrop = if (blurred) backdrop else null,
+            visible = visible,
             style = GlassDefaults.style(dark),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
         )
         return
     }
     val surface = MiuixTheme.colorScheme.surfaceContainer
     val shape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
-    FloatingNavigationBar(
-        horizontalAlignment = when (settings.bottomBarPosition) {
-            ModuleBottomBarPosition.Center -> Alignment.CenterHorizontally
-            ModuleBottomBarPosition.Start -> Alignment.Start
-            ModuleBottomBarPosition.End -> Alignment.End
-        },
-        color = if (blurred) Color.Transparent else surface,
-        modifier = if (blurred) {
-            Modifier.textureBlur(
-                backdrop = backdrop,
-                shape = shape,
-                blurRadius = 25f,
-                colors = BlurDefaults.blurColors(blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.6f)))),
-            ).edgeStroke(shape, if (dark) EdgeStrokes.MiddleDark else EdgeStrokes.MiddleLight)
-        } else Modifier,
-    ) {
-        icons.forEachIndexed { index, icon ->
-            FloatingNavigationBarItem(
-                selected = selectedIndex == index,
-                onClick = { onSelect(index) },
-                icon = icon,
-                label = titles[index],
-            )
+    Box(modifier = Modifier.fillMaxWidth().moduleBottomNavShowHide(visible)) {
+        FloatingNavigationBar(
+            horizontalAlignment = when (settings.bottomBarPosition) {
+                ModuleBottomBarPosition.Center -> Alignment.CenterHorizontally
+                ModuleBottomBarPosition.Start -> Alignment.Start
+                ModuleBottomBarPosition.End -> Alignment.End
+            },
+            color = if (blurred) Color.Transparent else surface,
+            modifier = if (blurred) {
+                Modifier.textureBlur(
+                    backdrop = backdrop,
+                    shape = shape,
+                    blurRadius = 25f,
+                    colors = BlurDefaults.blurColors(blendColors = listOf(BlendColorEntry(surface.copy(alpha = 0.6f)))),
+                ).edgeStroke(shape, if (dark) EdgeStrokes.MiddleDark else EdgeStrokes.MiddleLight)
+            } else Modifier,
+        ) {
+            icons.forEachIndexed { index, icon ->
+                FloatingNavigationBarItem(
+                    selected = selectedIndex == index,
+                    onClick = { if (visible) onSelect(index) },
+                    icon = icon,
+                    label = titles[index],
+                )
+            }
         }
     }
 }

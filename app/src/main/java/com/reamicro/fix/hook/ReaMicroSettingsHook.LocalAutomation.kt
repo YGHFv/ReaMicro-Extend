@@ -5,7 +5,9 @@ import com.reamicro.fix.reload.runOnModuleUiThread
 import com.reamicro.fix.cloud.api.ApiServerClient
 import com.reamicro.fix.cloud.api.ApiServerSettingsStore
 import com.reamicro.fix.cloud.api.CloudTaskManager
+import com.reamicro.fix.cloud.local.AutoReadGoal
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
+import com.reamicro.fix.cloud.local.CourtyardCare
 import com.reamicro.fix.cloud.local.LocalTask
 import com.reamicro.fix.cloud.local.LocalTaskBook
 import com.reamicro.fix.cloud.local.LocalTaskRecord
@@ -35,8 +37,8 @@ internal fun ReaMicroSettingsHook.renderLocalAutomationSettingsContent(innerPadd
     val listContent = functionProxy("LocalAutomationList", FUNCTION1_CLASS) { args ->
         val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
         localAutomationVersionValue()
-        ensureLocalAutomationLoaded()
         val currentCredential = runCatching { accountController.currentCloudCredential() }.getOrNull()
+        ensureLocalAutomationLoaded(currentCredential)
         val accountRows = listOf(
             ActionRow(
                 key = "local_automation_account",
@@ -53,11 +55,7 @@ internal fun ReaMicroSettingsHook.renderLocalAutomationSettingsContent(innerPadd
                 title = spec.title,
                 subtitle = localAutomationTaskSubtitle(spec, task, currentCredential),
                 detail = task?.takeIf { localAutomationError.isBlank() }?.let(::localAutomationLastRun),
-                onClick = {
-                    val accountId = runCatching { accountController.currentCloudCredential().accountId }.getOrNull()
-                    if (accountId == currentCredential?.accountId) openLocalAutomationTaskDialog(spec, task)
-                    else { resetLocalAutomationState(); bumpLocalAutomationVersion(); showToast("账号已切换，请重新选择任务") }
-                },
+                onClick = { openLocalAutomationTaskDialog(spec, task, currentCredential?.accountId.orEmpty()) },
                 trailingContent = { itemComposer ->
                     renderLocalAutomationTaskSwitch(spec, task, currentCredential?.accountId.orEmpty(), itemComposer)
                 },
@@ -77,7 +75,7 @@ internal fun ReaMicroSettingsHook.renderLocalAutomationSettingsContent(innerPadd
         }
         addLazyItem(lazyListScope, "local_automation_task_card".hashCode()) { itemComposer ->
             renderHostActionCard(taskRows, itemComposer)
-            renderHostCardNote("已开启的任务在每次打开阅微时执行一次，配置与独立应用分开保存。", itemComposer)
+            renderHostCardNote("冷启动时检查当前账号，只执行到期的任务。配置与独立应用分开保存。", itemComposer)
         }
         addLazyItem(lazyListScope, "local_automation_history_card".hashCode()) { itemComposer ->
             renderHostActionCard(historyRows, itemComposer)
@@ -96,15 +94,14 @@ private fun ReaMicroSettingsHook.reloadLocalAutomationState() {
     localAutomationLoaded = false
     localAutomationError = ""
     bumpLocalAutomationVersion()
-    ensureLocalAutomationLoaded()
+    ensureLocalAutomationLoaded(runCatching { accountController.currentCloudCredential() }.getOrNull())
 }
 
-private fun ReaMicroSettingsHook.ensureLocalAutomationLoaded() {
+private fun ReaMicroSettingsHook.ensureLocalAutomationLoaded(currentCredential: AccountCompletionController.CurrentCloudCredential?) {
     val activity = activityProvider() ?: return
-    val currentCredential = runCatching { accountController.currentCloudCredential() }.getOrNull()
     val accountId = currentCredential?.accountId.orEmpty()
     if (localAutomationAccountId != accountId) {
-            localAutomationAccountId = accountId
+        localAutomationAccountId = accountId
         localAutomationLoaded = false
         localAutomationTasks = emptyList()
         localAutomationUpdatingTaskTypes = emptySet()
@@ -218,9 +215,10 @@ private fun ReaMicroSettingsHook.localAutomationTaskSubtitle(
     current == null -> "请先登录阅微账号"
     localAutomationError.isNotBlank() -> localAutomationError
     task == null -> "未配置"
-    spec.autoRead -> listOf(
+    spec.autoRead -> listOfNotNull(
         if (task.hostReadOncePerDay) "每日一次" else "每次打开",
         hostReadDurationSummary(task),
+        "满 ${task.dailyReadGoalMinutes} 分钟停止".takeIf { task.stopAtReadGoal },
         if (task.books.isEmpty()) "最近阅读" else "${task.books.size} 本指定图书",
     ).joinToString(" · ")
     spec.merchant && !task.merchantAutoComplete -> "仅通知，不自动完成"
@@ -228,9 +226,11 @@ private fun ReaMicroSettingsHook.localAutomationTaskSubtitle(
     spec.rewardTriggered -> if (task.dailyDrawLimit == 0) "抽完全部彩筹" else "每日最多 ${task.dailyDrawLimit} 次"
     spec.blessingOptions.isNotEmpty() -> localAutomationBlessing(spec, task)
     spec.taskType == "courtyard_care" -> listOfNotNull(
-        "自动浇水".takeIf { task.courtyardWateringEnabled },
-        "自动喂食".takeIf { task.courtyardFeedingEnabled },
-    ).joinToString(" · ").ifEmpty { "未启用浇水或喂食" }
+        "浇灌花圃".takeIf { task.courtyardWateringEnabled },
+        "投食锦鲤".takeIf { task.courtyardFeedingEnabled },
+        "卖花补种".takeIf { task.courtyardRenewFlowers },
+        "卖鱼续养".takeIf { task.courtyardRenewFish },
+    ).joinToString(" · ").ifEmpty { "未选择操作" }
     spec.taskType != "pawn" -> "已配置"
     task.forbiddenPawnPropIds.isEmpty() -> "未锁定期物，全部可典当"
     else -> "已锁定 ${task.forbiddenPawnPropIds.size} 项期物"
@@ -244,12 +244,26 @@ private fun localAutomationBlessing(spec: CloudAutomationTaskSpec, task: LocalTa
         else -> "不自动祈签"
     }
 
-/** When the task last ran and what came of it, on one line. */
-private fun localAutomationLastRun(task: LocalTask): String {
-    val message = task.lastMessage.replace(Regex("\\s+"), " ").trim()
-    if (task.lastRunAt <= 0L) return message.ifEmpty { "尚未执行" }
-    val time = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(task.lastRunAt))
-    return if (message.isEmpty()) "上次 $time" else "上次 $time · $message"
+internal fun localAutomationLastRun(task: LocalTask): String {
+    val courtyard = task.taskType == CourtyardCare.TASK_TYPE
+    val last = if (courtyard) CourtyardCare.lastAction(task) else task.lastMessage
+    val message = last.replace(Regex("\\s+"), " ").trim()
+    val summary = if (task.lastRunAt <= 0L) message.ifEmpty { "尚未执行" } else {
+        val time = if (courtyard) CourtyardCare.formatBeijingMinute(task.lastRunAt)
+        else java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(task.lastRunAt))
+        if (message.isEmpty()) "上次 $time" else "上次 $time · $message"
+    }
+    if (!courtyard) return summary
+    return buildString {
+        val maturities = listOfNotNull(
+            task.courtyardFlowerMatureAt.takeIf { it > 0L }?.let { "花卉成熟 ${CourtyardCare.formatBeijingMinute(it)}" },
+            task.courtyardFishMatureAt.takeIf { it > 0L }?.let { "锦鲤成熟 ${CourtyardCare.formatBeijingMinute(it)}" },
+        )
+        if (maturities.isNotEmpty()) {
+            appendLine(maturities.joinToString(" · "))
+        }
+        append(summary)
+    }
 }
 
 private fun ReaMicroSettingsHook.renderLocalAutomationTaskSwitch(
@@ -272,39 +286,41 @@ private fun ReaMicroSettingsHook.renderLocalAutomationTaskSwitch(
     }
     val onCheckedChange = functionProxy("LocalAutomationSwitch${spec.taskType}", FUNCTION1_CLASS) { args ->
         val enabled = args?.getOrNull(0) as? Boolean ?: return@functionProxy targetUnit()
-        val current = runCatching { accountController.currentCloudCredential().accountId }.getOrNull().orEmpty()
-        if (current != accountId) {
-            resetLocalAutomationState(); bumpLocalAutomationVersion(); showToast("账号已切换，请重新选择任务")
-            return@functionProxy targetUnit()
-        }
-        val applied = setLocalAutomationTaskEnabled(spec, task, enabled)
+        val applied = setLocalAutomationTaskEnabled(spec, task, enabled, accountId)
         updateChecked(applied)
         targetUnit()
     }
     nativeUi.settingsSwitch(checked, onCheckedChange, composer)
 }
 
+private fun ReaMicroSettingsHook.localTaskCredential(accountId: String): AccountCompletionController.CurrentCloudCredential? {
+    val current = runCatching { accountController.currentCloudCredential() }.getOrNull()
+    if (current != null && current.accountId == accountId) return current
+    resetLocalAutomationState()
+    bumpLocalAutomationVersion()
+    showToast(if (current == null) "请先在阅微登录账号" else "账号已切换，请重新选择任务")
+    return null
+}
+
 private fun ReaMicroSettingsHook.setLocalAutomationTaskEnabled(
     spec: CloudAutomationTaskSpec,
     task: LocalTask?,
     enabled: Boolean,
+    accountId: String,
 ): Boolean {
     val activity = activityProvider() ?: return task?.enabled == true
-    val currentCredential = runCatching { accountController.currentCloudCredential() }.getOrNull()
-    if (currentCredential == null) {
-        showToast("请先在阅微登录账号")
-        return false
-    }
     if (task == null) {
-
-        if (enabled) openLocalAutomationTaskDialog(spec, null)
+        if (enabled) openLocalAutomationTaskDialog(spec, null, accountId)
         return false
     }
-    val accountId = currentCredential.accountId
+    val currentCredential = localTaskCredential(accountId) ?: return task.enabled
     val store = LocalTaskStore { activity.applicationContext }
-    val saved = runCatching { store.setEnabled(accountId, spec.taskType, enabled, if (enabled) currentCredential.token else "") }
+    val saved = runCatching {
+        store.setEnabled(accountId, spec.taskType, enabled, if (enabled) currentCredential.token else "", expected = task)
+    }
     if (saved.isFailure) {
         showToast(saved.exceptionOrNull()?.message ?: "任务保存失败")
+        reloadLocalAutomationState()
         return store.get(accountId, spec.taskType)?.enabled == true
     }
 
@@ -320,20 +336,16 @@ private fun ReaMicroSettingsHook.setLocalAutomationTaskEnabled(
 private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
     spec: CloudAutomationTaskSpec,
     task: LocalTask?,
+    accountId: String,
 ) {
     val activity = activityProvider() ?: return
-    val currentCredential = runCatching { accountController.currentCloudCredential() }.getOrNull()
-    if (currentCredential == null) {
-        showToast("请先在阅微登录账号")
-        return
-    }
-    val accountId = currentCredential.accountId
+    val currentCredential = localTaskCredential(accountId) ?: return
     activity.runOnModuleUiThread {
         val colors = SettingsDialogColors(activity)
         val dialog = settingsDialog(activity)
         val card = settingsDialogCard(activity, colors)
         card.addView(settingsDialogTitle(activity, spec.title, colors))
-        val pawnStore = LocalTaskStore { activity.applicationContext }
+        val store = LocalTaskStore { activity.applicationContext }
         val toPawnOptions = { state: JSONObject ->
             com.reamicro.fix.cloud.local.CloudTaskLocalRunner.pawnPropChoices(state).map {
                 com.reamicro.fix.ui.MultiSelectOption(
@@ -346,7 +358,7 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
         }
         var pawnPropSelection = task?.forbiddenPawnPropIds
             ?: com.reamicro.fix.cloud.local.CloudTaskLocalRunner.PROHIBITED_PAWN_PROP_HINTS.keys
-        var pawnPropOptions = toPawnOptions(pawnStore.runtimeState(accountId, "pawn"))
+        var pawnPropOptions = if (spec.taskType == "pawn") toPawnOptions(store.runtimeState(accountId, "pawn")) else emptyList()
 
         var refreshedPawnCatalog: JSONObject? = null
         lateinit var editor: HostLocalTaskEditor
@@ -362,24 +374,21 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                     pawnPropOptions,
                     pawnPropSelection,
                     refresh = {
-                        check(accountController.currentCloudCredential().accountId == accountId) { "账号已切换，请重新打开任务配置" }
-
-                        if (currentCredential.token.isBlank()) {
-                            null
-                        } else {
-                            val fetched = com.reamicro.fix.cloud.local.CloudTaskLocalRunner
-                                .fetchPawnPropCatalog(currentCredential.token)
-                            fetched.error?.let { HookRuntime.log("$LOCAL_AUTOMATION_LOG_PREFIX 期物清单部分缺失：$it") }
-                            refreshedPawnCatalog = fetched.catalog
-                            val state = JSONObject().put(
-                                com.reamicro.fix.cloud.local.CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG,
-                                fetched.catalog,
-                            )
-                            pawnStore.recordState(accountId, "pawn", state)
-
-                            pawnPropOptions = toPawnOptions(state)
-                            pawnPropOptions
+                        val identity = AccountHostRuntime.snapshot(activity)
+                        check(identity != null && identity.accountId.toString() == accountId && identity.token == currentCredential.token) {
+                            "账号已切换，请重新打开任务配置"
                         }
+                        val known = CloudTaskLocalRunner.pawnPropCatalog(store.runtimeState(accountId, "pawn"))
+                        val fetched = store.requestAccountData(accountId,
+                            isCurrent = { AccountHostRuntime.isCurrent(identity, activity) }) {
+                            CloudTaskLocalRunner.fetchPawnPropCatalog(identity.token, known = known)
+                        }
+                        fetched.error?.let { HookRuntime.log("$LOCAL_AUTOMATION_LOG_PREFIX 期物清单部分缺失：$it") }
+                        refreshedPawnCatalog = fetched.catalog
+                        val state = JSONObject().put(CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG, fetched.catalog)
+                        store.recordState(accountId, "pawn", state)
+                        pawnPropOptions = toPawnOptions(state)
+                        pawnPropOptions
                     },
                     refreshLabel = "刷新期物清单",
                 ) { confirmed ->
@@ -389,6 +398,13 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
             },
         )
         card.addView(editor.body)
+        var merchantOptions: CloudTaskLocalRunner.MerchantOptionsFetch? = null
+        if (spec.merchant) {
+            bindMerchantPrincipal(activity, requireNotNull(editor.merchantTransport),
+                requireNotNull(editor.merchantPrincipal), currentCredential.token, blankIsWalking = true, localStore = store) {
+                merchantOptions = it
+            }
+        }
         val save: () -> Unit = save@{
             editor.form.clearError()
             val normalizedTime = task?.timeOfDay?.ifBlank { "00:05" } ?: "00:05"
@@ -408,6 +424,12 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                     return@save
                 }
             } else task ?: LocalTask(spec.taskType)
+            val stopAtGoal = spec.autoRead && editor.stopAtReadGoal?.isChecked == true
+            val goalMinutes = AutoReadGoal.parseMinutes(editor.readGoalMinutes?.text?.toString().orEmpty())
+            if (stopAtGoal && goalMinutes == null) {
+                editor.form.showError("每日目标应为 1 到 1440 之间的整数", editor.readGoalMinutes)
+                return@save
+            }
             val dailyDrawLimit = if (spec.rewardTriggered) {
                 editor.drawLimit?.text.toString().toIntOrNull()?.takeIf { it in 0..20 }
                     ?: run { editor.form.showError("每日祈愿上限应为 0 到 20", editor.drawLimit); return@save }
@@ -443,6 +465,8 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                 randomReadDuration = readingTask.randomReadDuration,
                 minReadDurationMinutes = readingTask.minReadDurationMinutes,
                 maxReadDurationMinutes = readingTask.maxReadDurationMinutes,
+                stopAtReadGoal = stopAtGoal,
+                dailyReadGoalMinutes = goalMinutes ?: readingTask.dailyReadGoalMinutes,
                 dailyDrawLimit = dailyDrawLimit,
                 books = selectedBooks,
                 hostReadOncePerDay = if (spec.autoRead) editor.readOncePerDay?.isChecked != false else task?.hostReadOncePerDay ?: true,
@@ -450,10 +474,14 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                     else task?.courtyardWateringEnabled ?: false,
                 courtyardFeedingEnabled = if (spec.taskType == "courtyard_care") editor.courtyardFeeding?.isChecked == true
                     else task?.courtyardFeedingEnabled ?: false,
+                courtyardRenewFlowers = editor.courtyardRenewFlowers?.isChecked ?: task?.courtyardRenewFlowers ?: false,
+                courtyardRenewFish = editor.courtyardRenewFish?.isChecked ?: task?.courtyardRenewFish ?: false,
                 merchantAutoComplete = spec.merchant && editor.merchantAutoComplete?.isChecked == true,
                 merchantCityCode = if (spec.merchant) editor.merchantCity?.text?.toString()?.trim().orEmpty() else "",
                 merchantPrincipal = if (spec.merchant) principal else 0L,
                 merchantTransportId = if (spec.merchant) transport else 0L,
+                merchantTransportRental = merchantOptions?.transport(transport)?.let { it.rentalUses != null }
+                    ?: (task?.merchantTransportId == transport && task.merchantTransportRental),
                 forbiddenPawnPropIds = if (spec.taskType == "pawn") {
                     pawnPropSelection
                 } else {
@@ -461,7 +489,6 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                 },
                 blessingType = editor.blessingChoice,
             )
-            val store = LocalTaskStore { activity.applicationContext }
             val saved = runCatching {
                 val latestCredential = accountController.currentCloudCredential()
                 check(latestCredential.accountId == accountId) { "账号已切换，请关闭后重新打开任务配置" }

@@ -1,7 +1,6 @@
 package com.reamicro.fix.notification
 
 import android.app.NotificationManager
-import android.content.Context
 import android.os.Looper
 
 /**
@@ -27,6 +26,21 @@ fun onlineCompletionDownloadTitle(progress: Int, status: String): CharSequence =
     onlineCompletionDownloadTitle(ONLINE_COMPLETION_FALLBACK_TITLE, progress, status, progress >= 100)
 
 private val BOOKSHELF_SCAN_COUNT_REGEX = Regex("已检查\\s*([\\d/]+)\\s*本")
+
+/** These worker messages include words like “准备” and “目录” even during the final commit. */
+internal fun downloadStepLabel(status: String): String? = when {
+    status.startsWith("首批章节已导入") -> "继续下载"
+    status.startsWith("生成首批章节") -> "生成首批"
+    status.startsWith("正在导入首批章节") -> "导入首批"
+    status.contains("等待导入") -> "等待导入"
+    status.startsWith("准备提交章节更新") -> "提交更新"
+    status.startsWith("目录未变化") -> "核对书架"
+    status.startsWith("章节已保存") -> "章节已保存"
+    status.contains("保存下载结果") || status.contains("保存已完成章节") || status.startsWith("保存已下载的") -> "保存章节"
+    status.contains("等待重试") || (status.startsWith("上游") && status.contains("等待")) -> "等待重试"
+    status.startsWith("正在读取书架") -> "读取书架"
+    else -> null
+}
 
 internal fun isBookshelfBatchContext(
     bookName: String,
@@ -59,10 +73,11 @@ fun onlineCompletionDownloadText(
         return compact
     }
     if (compact.startsWith("已暂停") || compact.startsWith("更新已暂停")) {
+        if ('，' in compact) return compact
         return if (percent in 1..99) "已暂停在 $percent%$failedSuffix，可随时继续" else "已暂停下载$failedSuffix"
     }
     if (onlineCompletionWasCancelled(compact)) {
-        return "已取消本次下载"
+        return if ('，' in compact) compact else "已取消本次下载"
     }
     if (done && IslandStatusCopy.pendingChapterCount(compact) > 0) return compact
     if (done && !onlineCompletionConfirmsImport(compact)) return compact.ifBlank { "下载已结束" }
@@ -75,6 +90,7 @@ fun onlineCompletionDownloadText(
             else -> "下载完成 · 已导入阅微书架"
         }
     }
+    if (downloadStepLabel(compact) != null) return compact
     chapterProgressRegex.find(compact)?.let { match ->
         val cur = match.groupValues[1]
         val total = match.groupValues[2]
@@ -88,8 +104,7 @@ fun onlineCompletionDownloadText(
             "正在获取全书目录$failedSuffix"
         compact.contains(STATUS_DETAIL) || compact.contains("准备") ->
             "正在获取书籍信息"
-        compact.isNotBlank() && compact != cleanBookSubject(bookName) ->
-            "$compact$failedSuffix"
+        compact.isNotBlank() && compact != cleanBookSubject(bookName) -> compact
         percent > 0 ->
             "正在下载章节（$percent%）$failedSuffix"
         else ->
@@ -111,9 +126,11 @@ fun onlineCompletionStageSubText(
     ) {
         return ONLINE_COMPLETION_FALLBACK_TITLE
     }
+    val step = downloadStepLabel(compact)
     val stage = when {
         IslandStatusCopy.isPausingInFlight(compact) -> "正在暂停"
         compact.startsWith("正在取消") -> "正在取消"
+        step != null -> step
         compact.contains(STATUS_IMPORTING) || compact.contains(STATUS_GENERATE) -> "导入书架"
         compact.contains(STATUS_RETRY) -> "重试下载"
         chapterProgressRegex.containsMatchIn(compact) -> "章节下载"
@@ -135,24 +152,14 @@ fun onlineCompletionDownloadBigText(
     if (done && (BookshelfProgressResult.parse(compact) != null || !onlineCompletionConfirmsImport(compact) ||
             IslandStatusCopy.pendingChapterCount(compact) > 0)) return detail
     if (!done && (isBookshelfBatchContext(bookName, compact, notificationKey) ||
-            IslandStatusCopy.isPausingInFlight(compact) || compact.startsWith("正在取消"))) return detail
+            IslandStatusCopy.isPausingInFlight(compact) || compact.startsWith("正在取消") ||
+            downloadStepLabel(compact) != null)) return detail
     if (compact.startsWith("失败：") || onlineCompletionWasCancelled(compact) || compact.startsWith("已暂停") ||
         compact.startsWith("更新已暂停") || failedCountLabel(compact).isNotEmpty()) {
         return detail
     }
     val pipeline = buildStagePipelineLine(compact, progress.coerceIn(0, 100), done)
     return "$detail\n$pipeline"
-}
-
-fun cancelOnlineCompletionNotificationIfDone(
-    context: Context,
-    manager: NotificationManager,
-    id: Int,
-    done: Boolean,
-    status: String,
-) {
-    val autoClearSeconds = NotificationStyleStore.read(context).downloadAutoClearSeconds
-    cancelOnlineCompletionNotificationIfDone(manager, id, done, status, autoClearSeconds)
 }
 
 fun cancelOnlineCompletionNotificationIfDone(
@@ -212,6 +219,7 @@ private fun onlineCompletionHeadlineState(progress: Int, status: String, done: B
     }
     if (compactStatus.startsWith("已导入") || compactStatus.contains(STATUS_DONE)) return "已导入书架"
     if (done || percent == 100) return "已完成"
+    downloadStepLabel(compactStatus)?.let { return if (percent > 0) "$it $percent%" else it }
     return when {
         compactStatus.contains(STATUS_IMPORTING) || compactStatus.contains(STATUS_GENERATE) ->
             if (percent > 0) "导入中 $percent%" else "正在导入"
@@ -251,14 +259,12 @@ private fun cleanBookSubject(bookName: String): String =
 private fun compactNotificationStatus(status: String): String =
     status.replace(whitespaceRegex, " ").trim()
 
-private fun failedCountLabel(status: String): String {
-    val count = failedCountRegex.find(status)?.groupValues?.drop(1)
-        ?.firstNotNullOfOrNull(String::toIntOrNull) ?: 0
+internal fun failedCountLabel(status: String): String {
+    val count = IslandStatusCopy.failedChapterCount(status)
     return if (count > 0) " · 失败${count}章" else ""
 }
 
 private val chapterProgressRegex = Regex("(?:下载|重试)?(?:新增)?章节\\s*(\\d+)\\s*/\\s*(\\d+)")
-private val failedCountRegex = Regex("(?:失败\\s*(\\d+)\\s*章|(\\d+)\\s*章失败)")
 private val whitespaceRegex = Regex("\\s+")
 
 private const val ONLINE_COMPLETION_FALLBACK_TITLE = "在线下载"

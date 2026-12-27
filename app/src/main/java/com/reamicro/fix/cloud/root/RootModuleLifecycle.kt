@@ -13,37 +13,36 @@ internal class RootModuleLifecycle(
         fun provider(): RootModuleManager = provider ?: manager().also { provider = it }
         check(maxOf(state.installedVersion, state.stagedVersion) <= requiredVersion ||
             state.copy(disabled = false, pendingRemoval = false).installDecision(requiredVersion) != RootModuleInstallDecision.INSTALL) {
-            "检测到比 APK 内置版本更新的模块，拒绝自动降级；请使用匹配的 APK 或管理器修复"
+            "已安装的模块比应用内置的版本新，请更新应用或在 Root 管理器中处理"
         }
         if (!activate) {
             check(!state.pendingRemoval && !state.stagedRemoval) { "模块正在卸载，请重启完成卸载，或明确启用后再安装" }
-            if (state.disabled || state.stagedDisabled) {
-                check(state.installed && state.ready && state.installedVersion >= requiredVersion &&
-                    !state.pendingUpdate && !state.stagedPresent) {
-                    "模块已停用，请明确启用后再更新；安装不会自动恢复停用模块"
-                }
-                return RootModuleInstallDecision.READY
-            }
+            check(!state.stagedDisabled) { "待生效模块已停用，请在管理器中确认状态" }
         }
         if (activate && (state.disabled || state.pendingRemoval)) {
             command(provider().reactivate(state.pendingRemoval))
             state = checked()
             check(!state.disabled && !state.pendingRemoval) { "管理器未确认恢复模块，请重新检测" }
         }
-        when (state.installDecision(requiredVersion)) {
-            RootModuleInstallDecision.READY -> return RootModuleInstallDecision.READY
-            RootModuleInstallDecision.REBOOT -> return RootModuleInstallDecision.REBOOT
-            RootModuleInstallDecision.INSTALL -> Unit
-        }
+        val current = state.installDecision(requiredVersion)
+        if (current != RootModuleInstallDecision.INSTALL) return current
         check(maxOf(state.installedVersion, state.stagedVersion) <= requiredVersion) {
-            "检测到比 APK 内置版本更新的模块，拒绝自动降级；请使用匹配的 APK 或管理器修复"
+            "已安装的模块比应用内置的版本新，请更新应用或在 Root 管理器中处理"
         }
-        install(provider())
+        // Each manager clears the live disable flag while staging. Restore it before reboot.
+        val keepDisabled = state.disabled && !activate
+        val installer = provider()
+        try {
+            install(installer)
+        } finally {
+            if (keepDisabled) command(installer.disable())
+        }
         state = checked()
+        check(!keepDisabled || state.disabled) { "管理器未能保留模块停用状态，请检查模块管理" }
 
         val decision = state.installDecision(requiredVersion)
         check(decision != RootModuleInstallDecision.INSTALL) {
-            "安装器已返回，但未发现完整的目标模块；请查看管理器安装日志并重新检测"
+            "模块安装不完整，请查看 Root 管理器的安装日志后重新检测"
         }
         return decision
     }
@@ -60,7 +59,7 @@ internal class RootModuleLifecycle(
         } else marked
         check(!after.pendingUpdate && !after.stagedPresent && after.stagedVersion == 0 &&
             (!after.installed || after.pendingRemoval)) {
-            "卸载未确认：仍有暂存模块或缺少待移除标记"
+            "请在 Root 管理器中确认模块是否已卸载，并检查有无待生效的更新"
         }
         command(RootProcessCleanup.removeState())
         return after.installed
@@ -70,7 +69,7 @@ internal class RootModuleLifecycle(
         val before = checked()
         if (!before.installed) {
             check(!before.stagedPresent && before.stagedVersion == 0) {
-                "模块只有暂存副本：请选择取消安装，或重启生效后再停用；未伪造管理器停用成功"
+                "模块正在等待重启。可以取消安装，也可以重启后再停用。"
             }
             return
         }
@@ -80,8 +79,8 @@ internal class RootModuleLifecycle(
     }
 
     private fun checked(): RootModuleStatus = inspect().also {
-        check(it.rootAvailable) { it.error.ifBlank { "未验证本应用 Root 授权" } }
-        check(it.inspectionComplete) { it.error.ifBlank { "模块检测未完成，不执行安装或移除" } }
+        check(it.rootAvailable) { it.error.ifBlank { "请确认应用已取得 Root 权限" } }
+        check(it.inspectionComplete) { it.error.ifBlank { "模块检测未完成，请重新检测" } }
     }
     private fun command(script: String, timeout: Long = 20) {
         val result = execute(script, timeout)

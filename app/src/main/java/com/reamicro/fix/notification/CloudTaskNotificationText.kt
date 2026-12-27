@@ -45,13 +45,37 @@ private fun itemInk(quality: String, wish: Boolean, dark: Boolean): Int? =
     if (wish) WishQuality.from(quality)?.let { rewardColor(it.ink, dark) } else cloudTaskQualityColor(quality)
 
 private val MERCHANT_MATERIAL_TEXT_REGEX = Regex("期物「([^」]+)」(?:\\s*[×xX]\\s*(\\d+))?")
+internal val merchantPrizeTag = Regex("""【获得(马|船|宝物|奖励)】""")
+private val MERCHANT_OLD_REWARD = Regex("""(?:获得)?(舆舸|宝物|马|船|奖励)「([^」]+)」""")
 
-internal fun compactMerchantMaterialText(raw: String): String =
-    MERCHANT_MATERIAL_TEXT_REGEX.replace(raw) { match ->
+/** Older queued results contain both the host event title and a second copy of the prize. */
+internal fun merchantNotificationText(raw: String): String {
+    if (!raw.contains("舆舸") && !raw.contains("「")) return raw
+    val text = MERCHANT_MATERIAL_TEXT_REGEX.replace(raw) { match ->
         val name = match.groupValues[1].trim()
         val count = match.groupValues[2].trim()
         if (count.isNotEmpty()) "$name×$count" else name
+    }.replace("【获得舆舸】", "【获得奖励】")
+    val heading = text.substringBefore("，")
+    val hostTag = merchantPrizeTag.find(heading)?.takeIf { it.range.first == 0 }
+    val parts = heading.split(" · ", "、")
+    val normalized = parts.map { part ->
+        val old = MERCHANT_OLD_REWARD.matchEntire(part)
+        when {
+            old != null -> {
+                val kind = old.groupValues[1].takeUnless { it == "舆舸" || it == "奖励" }
+                    ?: hostTag?.groupValues?.get(1) ?: "奖励"
+                "【获得$kind】${old.groupValues[2]}"
+            }
+            part == "舆舸奖励" || part == "获得舆舸奖励" || part == "获得舆舸" -> hostTag?.let { parts.first() } ?: "【获得奖励】"
+            else -> part
+        }
     }
+    val items = if (hostTag != null && normalized.drop(1).any { it.startsWith(hostTag.value) }) {
+        normalized.drop(1)
+    } else normalized
+    return items.distinct().joinToString(" · ") + text.removePrefix(heading)
+}
 
 fun cloudTaskNotificationText(
     fallback: String,
@@ -79,7 +103,9 @@ internal fun cloudTaskNotificationBody(
     dark: Boolean = false,
 ): CloudTaskNotificationBody {
     if (taskType == "cloud_auto_read") return CloudTaskNotificationBody(IslandStatusCopy.autoReadNotificationText(fallback, result))
-    val displayFallback = if (taskType == "traveling_merchant") compactMerchantMaterialText(fallback) else fallback
+    val displayFallback = if (taskType == "traveling_merchant") merchantNotificationText(fallback) else fallback
+    // The settlement and courtyard actions already contain their own names, quantities and status.
+    if (taskType == "traveling_merchant" || taskType == "courtyard_care") return CloudTaskNotificationBody(displayFallback)
     val wish = taskType == WishResultPreview.TASK_TYPE
     if (wish && (result != "success" || wishSkip(displayFallback) != null)) return CloudTaskNotificationBody(displayFallback)
     val items = parseCloudTaskResultItems(itemsJson)
@@ -218,7 +244,7 @@ private fun parseCloudTaskResultItems(itemsJson: String): List<CloudTaskResultIt
         .sortedWith(compareByDescending<CloudTaskResultItem> { qualityPriority(it.quality) }.thenBy { it.name })
 }
 
-// Old local/cloud records accepted rank words as input; UI always emits the B1 color names.
+// Normalize rank names from older local and cloud records to the host's quality colors.
 private fun normalizeQuality(quality: String): String = when (quality.trim().uppercase()) {
     "红", "红色", "绝品", "传说" -> "RED"
     "彩", "彩色", "限定" -> "LIMIT"

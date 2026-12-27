@@ -2,4 +2,10 @@
     <string name="merchant_preview_transport">Preview transport</string>
     <string name="merchant_preview_horse">Horse</string>
     <string name="merchant_preview_boat">Boat</string>
+    <string name="merchant_preview_result">Preview result</string>
+    <string name="merchant_preview_treasure">Treasure received</string>
+    <string name="merchant_preview_reward_horse">Horse received</string>
+    <string name="merchant_preview_reward_ship">Ship received</string>
+    <string name="merchant_preview_rental">Rental uses left</string>
+    <string name="merchant_preview_fallback">Rental used up</string>
 </resources>

@@ -184,7 +184,9 @@ internal object HostUiBindings {
                 instance("invoke$count", type("function$count"), any, *List(count) { any }.toTypedArray())
             }
             shape("title", 4, void).params(string, modifier, composer, int)
-            shape("toggle", 7, void).params(string, boolean, function1, string, composer, int, int)
+            val toggle = method("toggle")
+            HostReaderFeatures.validateToggle(toggle, composer)
+            require(toggle.parameterTypes[2] == function1)
             shape("dpInt", 1, float).params(int)
             shape("dpDouble", 1, float).params(java.lang.Double.TYPE)
             val state = shape("state", 1).also { it.params(any) }.returnType

@@ -50,10 +50,9 @@ internal object HostDiscoverBindings {
             keys("method", "grid gridRow painter")
         } else {
             keys("class", "callback")
-            keys("method", "callback text weight clickable image rowImage spacer paddingAll size")
+            keys("method", "callback text weight clickable image spacer paddingAll size")
             keys("field", "route callbackTag")
             keys("value", "callbackTag community.composer icon.composer icon.modifier image.composer image.modifier spacer.composer spacer.modifier divider.composer divider.modifier text.composer text.modifier image.mask text.mask icon.tint divider.color clickable.callback clickable.modifier")
-            keys("value", "rowImage.composer rowImage.modifier rowImage.mask")
         }
         check(values.keys == required) { "Incomplete Discover contract: missing=${required - values.keys}; extra=${values.keys - required}" }
         val s = Contract(values.toMap(), loader)
@@ -83,15 +82,6 @@ internal object HostDiscoverBindings {
             return s
         }
         shape("image", listOf(vector, string, modifier, composer, int, int), Void.TYPE)
-        val rowImage = s.method("rowImage")
-        if (rowImage != s.method("image")) {
-            val parameters = rowImage.parameterTypes.toList()
-            check(Modifier.isStatic(rowImage.modifiers) && rowImage.returnType == Void.TYPE && parameters.size == 10 &&
-                parameters.slice(1..2) == listOf(string, modifier) && parameters[5] == float &&
-                parameters.takeLast(3) == listOf(composer, int, int) &&
-                listOf(0, 3, 4, 6).all { !parameters[it].isPrimitive })
-        }
-        check(s.index("rowImage.mask") == rowImage.parameterCount - 1)
         shape("paddingAll", listOf(modifier, float), modifier); shape("size", listOf(modifier, float), modifier)
         check(values.getValue("method:weight") == ui.getValue("method:weight")) {
             "Discover and native UI must use the same row weight"
@@ -116,7 +106,7 @@ internal object HostDiscoverBindings {
         check(tag.declaringClass == s.type("callback") && !Modifier.isStatic(tag.modifiers) && tag.type in setOf(java.lang.Byte.TYPE, int))
         if (tag.type == java.lang.Byte.TYPE) check(s.index("callbackTag") in Byte.MIN_VALUE..Byte.MAX_VALUE)
         check(Modifier.isStatic(s.field("route").modifiers))
-        for (key in listOf("community", "icon", "image", "rowImage", "spacer", "divider", "text")) {
+        for (key in listOf("community", "icon", "image", "spacer", "divider", "text")) {
             val parameters = s.method(key).parameterTypes
             check(parameters.indices.single { parameters[it] == composer } == s.index("$key.composer"))
             if (key != "community") check(parameters.indices.single { parameters[it] == modifier } == s.index("$key.modifier"))

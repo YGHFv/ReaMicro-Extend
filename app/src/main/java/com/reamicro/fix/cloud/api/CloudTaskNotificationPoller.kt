@@ -7,6 +7,8 @@ import android.content.Intent
 import android.os.Looper
 import android.widget.Toast
 import com.reamicro.fix.notification.CloudTaskNotifications
+import com.reamicro.fix.notification.merchantNotificationText
+import com.reamicro.fix.notification.notificationTaskType
 import com.reamicro.fix.cloud.local.MerchantTransport
 import com.reamicro.fix.xposed.HookRuntime
 import java.util.concurrent.CountDownLatch
@@ -75,10 +77,12 @@ object CloudTaskNotificationPoller {
                 val id = item.optString("id")
                 if (id.isBlank()) continue
                 val title = item.optString("title").ifBlank { "云端任务消息" }
-                val message = item.optString("message").ifBlank { "任务状态已更新" }
+                val taskType = notificationTaskType(item.optString("taskType"), title)
+                val raw = item.optString("message").ifBlank { "任务状态已更新" }
+                val message = if (taskType == "traveling_merchant") merchantNotificationText(raw) else raw
                 val result = item.optString("result")
                 val resultItems = item.optJSONArray("items")?.toString().orEmpty()
-                if (show(appContext, id, title, message, result, resultItems, item.optString("taskType"),
+                if (show(appContext, id, title, message, result, resultItems, taskType,
                         item.optString(MerchantTransport.TYPE))) acknowledged += id
             }
 
@@ -122,7 +126,7 @@ object CloudTaskNotificationPoller {
         return false
     }
 
-    private fun confirmModuleDelivery(context: Context, intent: Intent, id: String): Boolean {
+    internal fun confirmModuleDelivery(context: Context, intent: Intent, id: String): Boolean {
         val latch = CountDownLatch(1)
         val confirmed = AtomicBoolean(false)
         // 取消等待不能释放 Android 尚未送达的广播回调。

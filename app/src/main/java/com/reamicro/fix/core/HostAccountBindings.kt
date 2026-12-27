@@ -33,6 +33,14 @@ internal object HostAccountBindings {
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members,
         private val loader: ClassLoader) {
         fun method(role: String) = members.method(role)
+        val memberCheck get() = if ("method:member" in values) method("member") else null
+
+        fun isMember(user: Any): Boolean {
+            memberCheck?.let { return it.invoke(null, user) == true }
+            val info = method("info").invoke(user) ?: return false
+            return method("predicate").invoke(null, info) == true
+        }
+
         fun field(role: String) = members.field(role)
         fun type(role: String) = members.type(role)
         fun constructor(role: String) = members.constructor(role)
@@ -78,7 +86,7 @@ internal object HostAccountBindings {
             "advanced" -> {
                 keys("class", "user info session repository settings continuation baseContinuation function store key mutable unit suspended")
                 keys("field", "info.id user.token completion unit")
-                keys("method", "predicate member edit read set remove invoke update storeUpdate info check.repository check.settings")
+                keys("method", "predicate edit read set remove invoke update storeUpdate info check.repository check.settings")
                 keys("constructor", "mutable")
             }
             "ui" -> {
@@ -162,7 +170,7 @@ internal object HostAccountBindings {
                 check(Modifier.isStatic(s.field("unit").modifiers) && s.field("unit").type == s.type("unit"))
                 check(s.type("suspended").isEnum && s.type("function").isInterface)
                 signature("predicate", listOf(s.type("info")), bool, true)
-                signature("member", listOf(s.type("user")), bool, true, "settings")
+                if (s.memberCheck != null) signature("member", listOf(s.type("user")), bool, true, "settings")
                 signature("info", emptyList(), s.type("info"), false, "user")
                 signature("invoke", listOf(any, any), any, false, "function")
                 signature("read", listOf(s.type("key")), any, false, "mutable")

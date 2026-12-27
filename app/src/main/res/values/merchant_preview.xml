@@ -2,4 +2,10 @@
     <string name="merchant_preview_transport">预览车马</string>
     <string name="merchant_preview_horse">马</string>
     <string name="merchant_preview_boat">船</string>
+    <string name="merchant_preview_result">预览结果</string>
+    <string name="merchant_preview_treasure">获得宝物</string>
+    <string name="merchant_preview_reward_horse">获得马</string>
+    <string name="merchant_preview_reward_ship">获得船</string>
+    <string name="merchant_preview_rental">租借剩余次数</string>
+    <string name="merchant_preview_fallback">次数耗尽回退</string>
 </resources>

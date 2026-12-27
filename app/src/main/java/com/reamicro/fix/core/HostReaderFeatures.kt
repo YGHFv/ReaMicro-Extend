@@ -36,6 +36,28 @@ internal object HostReaderFeatures {
         val modifierClass get() = get("title").parameterTypes[1]
         val unit: Any by lazy { requireNotNull(field("unit").get(null)) }
         val modifier: Any by lazy { requireNotNull(field("modifier").get(null)) }
+
+        fun renderToggle(title: String, checked: Boolean, onChange: Any, composer: Any) {
+            val toggle = get("toggle")
+            if (toggle.parameterCount == 8) {
+                toggle.invoke(null, title, checked, onChange, null, 0, composer, 0, 8 or 16)
+            } else {
+                toggle.invoke(null, title, checked, onChange, null, composer, 0, 8)
+            }
+        }
+    }
+
+    private fun matchesToggle(types: List<String>, composer: String): Boolean {
+        val parameters = listOf("java.lang.String", "boolean", "kotlin.jvm.functions.Function1", "java.lang.String")
+        val tail = listOf(composer, "int", "int")
+        return types == parameters + tail || types == parameters + "int" + tail
+    }
+
+    internal fun validateToggle(method: Method, composer: Class<*>) {
+        val types = method.parameterTypes
+        check(Modifier.isStatic(method.modifiers) && method.returnType == Void.TYPE &&
+            matchesToggle(types.map { it.name }, composer.name) && types[types.size - 3] == composer &&
+            types[2].isInterface) { "Invalid native settings toggle: $method" }
     }
 
     fun initialize(loader: ClassLoader, apkPath: String, dataDir: String) {
@@ -106,8 +128,7 @@ internal object HostReaderFeatures {
             it.className == composer && it.paramTypeNames == listOf("int") && it.returnTypeName == "void"
         }.one("composer start group"))
         save("toggle", requireNotNull(title.declaredClass).methods.filter {
-            it.paramTypeNames == listOf("java.lang.String", "boolean", "kotlin.jvm.functions.Function1",
-                "java.lang.String", composer, "int", "int") && it.returnTypeName == "void"
+            Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" && matchesToggle(it.paramTypeNames, composer)
         }.one("native settings toggle"))
         // The toggle itself is transparent; the settings group owns its theme background.
         val settingsGroup = save("settingsGroup", requireNotNull(title.declaredClass).methods.filter {
@@ -386,10 +407,9 @@ internal object HostReaderFeatures {
         for ((key, argument) in listOf("endGroup" to boolean, "startGroup" to int)) {
             shape(key, 1, void, false).also { check(it.declaringClass == composer); it.params(argument) }
         }
-        val toggle = shape("toggle", 7, void, true)
+        val toggle = methods.getValue("toggle")
+        validateToggle(toggle, composer)
         val function1 = toggle.parameterTypes[2]
-        check(function1.isInterface && function1.name == "kotlin.jvm.functions.Function1")
-        toggle.params(string, boolean, function1, string, composer, int, int)
         val settingsGroup = shape("settingsGroup", 5, void, true).also {
             it.at(0 to modifier, 2 to composer, 3 to int, 4 to int)
         }

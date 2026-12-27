@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,17 +43,24 @@ import top.yukonga.miuix.kmp.utils.pressable
 internal fun ModuleRecordCard(
     title: String,
     onClick: () -> Unit,
-    onLongPress: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     titleColor: Color = Color.Unspecified,
     description: String? = null,
     containerColor: Color = Color.Unspecified,
+    leading: (@Composable () -> Unit)? = null,
+    leadingVisible: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val interactions = remember { MutableInteractionSource() }
     val currentClick = rememberUpdatedState(onClick)
     val currentLongPress = rememberUpdatedState(onLongPress)
+    val longClickHandler: (() -> Unit)? = if (onLongPress != null) {
+        { currentLongPress.value?.invoke() }
+    } else {
+        null
+    }
     if (isModuleCouiStyle()) {
         val scheme = CouiTheme.colorScheme
         val resolvedTitle = if (titleColor != Color.Unspecified) titleColor else scheme.onSurface
@@ -70,13 +79,14 @@ internal fun ModuleRecordCard(
                     indication = null,
                     enabled = enabled,
                     onClick = { currentClick.value() },
-                    onLongClick = { currentLongPress.value() },
+                    onLongClick = longClickHandler,
                     hapticFeedbackEnabled = false,
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (leading != null) leading()
+            if (leadingVisible) Spacer(Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(CouiPageDefaults.summarySpacing),
@@ -95,6 +105,7 @@ internal fun ModuleRecordCard(
                 }
             }
             if (trailing != null) {
+                Spacer(Modifier.width(12.dp))
                 trailing()
             }
         }
@@ -126,7 +137,7 @@ internal fun ModuleRecordCard(
                 indication = dim,
                 enabled = enabled,
                 onClick = { currentClick.value() },
-                onLongClick = { currentLongPress.value() },
+                onLongClick = longClickHandler,
                 // The existing record-selection callback supplies its single haptic.
                 hapticFeedbackEnabled = false,
             ),
@@ -135,6 +146,7 @@ internal fun ModuleRecordCard(
                 title = title,
                 titleColor = BasicComponentDefaults.titleColor(color = resolvedTitle),
                 summary = description?.takeIf(String::isNotBlank),
+                startAction = leading,
                 endActions = if (trailing == null) null else ({ trailing() }),
                 insideMargin = PaddingValues(16.dp),
             )

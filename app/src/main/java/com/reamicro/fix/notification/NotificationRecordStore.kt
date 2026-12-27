@@ -104,7 +104,9 @@ internal fun parseNotificationRecords(raw: String): List<NotificationRecord> =
 private fun parseNotificationRecord(json: JSONObject): NotificationRecord = NotificationRecord(
     at = json.optLong("at", 0L),
     title = json.optString("title"),
-    text = json.optString("text"),
+    text = if (notificationTaskType(json.optString("taskType"), json.optString("title")) == "traveling_merchant")
+        merchantNotificationText(json.optString("text"))
+        else json.optString("text"),
     result = json.optString("result"),
     source = json.optString("source"),
     delivered = json.optBoolean("delivered", false),

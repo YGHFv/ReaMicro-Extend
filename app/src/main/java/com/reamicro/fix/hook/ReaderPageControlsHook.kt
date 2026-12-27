@@ -282,7 +282,7 @@ internal class ReaderPageControlsHook(
             check(ui.constructor("lambda").declaringClass == symbols["settingsGroup"].parameterTypes[1])
             val content = ui.lambda(0x524d4143, ui.callback(symbols["settingsGroupFunction"].declaringClass) { args ->
                 val currentComposer = args?.getOrNull(1) ?: return@callback
-                symbols["toggle"].invoke(null, "自动阅读", enabled, toggle, null, currentComposer, 0, 8)
+                symbols.renderToggle("自动阅读", enabled, toggle, currentComposer)
             })
             // The host's always-on row uses this native settings group, including its 16dp bottom gap.
             val modifier = ui.call("padding", symbols.modifier, 0f, 0f, 0f, symbols["udp"].invoke(null, 16))

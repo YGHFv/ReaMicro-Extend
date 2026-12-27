@@ -204,12 +204,17 @@ internal object HostAccountQueries {
                 it.paramTypeNames == listOf(info.name) && it.returnTypeName == "boolean" &&
                 it.usingFields.map { f -> f.field.descriptor }.containsAll(listOf(
                     base.getValue("field:${P}data.res.user.UserInfo#vipExpireTime"), base.getValue("field:${P}data.res.user.UserInfo#userType"))) }.one("native member predicate")
-            val member = predicate.callers.filter { Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf(user.name) &&
-                it.returnTypeName == "boolean" && it.invokes.any { call -> call.descriptor == base.getValue("method:${P}data.db.entity.User#info") } }.one("cached user member predicate")
-            val settings = requireNotNull(member.declaredClass)
+            val userInfo = base.getValue("method:${P}data.db.entity.User#info")
+            val callers = predicate.callers.filter { method -> method.invokes.any { it.descriptor == userInfo } }
+            val wrappers = callers.filter { Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf(user.name) &&
+                it.returnTypeName == "boolean" }
+            val member = wrappers.takeIf { it.isNotEmpty() }?.one("cached user member predicate")
+            val settingsCheck = (member?.callers ?: callers).filter { suspendMethod(it, listOf(user.name)) &&
+                (member == null || it.className == member.className) }.one("settings eligibility check")
+            val settings = requireNotNull(settingsCheck.declaredClass)
             val checks = listOf(
                 "repository" to repository.methods.filter { suspendMethod(it, listOf(info.name)) && it.invokes.any { call -> call.descriptor == predicate.descriptor } }.one("repository eligibility check"),
-                "settings" to settings.methods.filter { suspendMethod(it, listOf(user.name)) && it.invokes.any { call -> call.descriptor == member.descriptor } }.one("settings eligibility check"),
+                "settings" to settingsCheck,
             )
             val function = type("kotlin.jvm.functions.Function2")
             val store = requireNotNull(bridge.getClassData(prefs.getValue("class:store")))
@@ -237,10 +242,11 @@ internal object HostAccountQueries {
             for ((role, cls) in listOf("user" to user, "info" to info, "session" to session, "repository" to repository,
                 "settings" to settings, "continuation" to continuation, "baseContinuation" to baseContinuation,
                 "function" to function, "store" to store, "key" to key, "mutable" to mutable, "unit" to unit, "suspended" to suspended)) put("class:$role", cls.descriptor)
-            for ((role, m) in listOf("predicate" to predicate, "member" to member, "edit" to edit, "read" to read, "set" to set, "remove" to remove)) put("method:$role", m.descriptor)
+            member?.let { put("method:member", it.descriptor) }
+            for ((role, m) in listOf("predicate" to predicate, "edit" to edit, "read" to read, "set" to set, "remove" to remove)) put("method:$role", m.descriptor)
             put("method:invoke", function.methods.filter { !Modifier.isStatic(it.modifiers) && it.paramTypeNames == List(2) { "java.lang.Object" } &&
                 it.returnTypeName == "java.lang.Object" }.one("transaction callback").descriptor)
-            put("method:update", prefs.getValue("method:update")); put("method:info", base.getValue("method:${P}data.db.entity.User#info"))
+            put("method:update", prefs.getValue("method:update")); put("method:info", userInfo)
             put("field:info.id", base.getValue("field:${P}data.res.user.UserInfo#id")); put("field:user.token", base.getValue("field:${P}data.db.entity.User#token"))
             put("field:completion", baseContinuation.fields.single { !Modifier.isStatic(it.modifiers) && it.typeName == continuation.name }.descriptor)
             put("field:unit", unit.fields.single { Modifier.isStatic(it.modifiers) && it.typeName == unit.name }.descriptor)

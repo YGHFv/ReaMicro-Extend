@@ -80,7 +80,7 @@ object RootTaskMain {
         val taskType = request?.optString("taskType").orEmpty()
         val key = if (accountId.isNotBlank() && taskType.isNotBlank()) LocalTaskKey(accountId, taskType) else null
         val network = RootTaskNetwork.preparation { !repository.executionEnabled() }
-        RootNightDiagnostics.begin()
+        RootTaskLog.begin()
         RootDirectNetwork.begin()
         val completed = try {
             LocalTaskEngine(repository,
@@ -96,12 +96,12 @@ object RootTaskMain {
                 .runDue(force = request?.optBoolean("force") == true, requested = key,
                     expectedAccountGeneration = request?.optString("accountGeneration"))
         } catch (error: Throwable) {
-            RootNightDiagnostics.abort(error)
+            RootTaskLog.abort(error)
             throw error
         } finally {
             RootDirectNetwork.clear()
         }
-        RootNightDiagnostics.finish(completed)
+        RootTaskLog.finish(completed)
         if (Thread.currentThread().isInterrupted) return false
         val pending = repository.pendingNotifications() ?: return false
         if (pending.length() == 0) return true
@@ -150,11 +150,13 @@ object RootTaskMain {
                 merchantTransportType = item.optString(MerchantTransport.TYPE),
             )
             try {
-                if (delivery.deliver(message)) repository.acknowledge(setOf(id))
+                val delivered = delivery.deliver(message)
+                if (delivered) repository.acknowledge(setOf(id))
+                RootTaskLog.notification("result type=$taskType delivered=$delivered")
             } catch (error: InterruptedException) {
                 throw error
             } catch (failure: Exception) {
-                logFailure("notify_failed $id ${failure.javaClass.simpleName}")
+                RootTaskLog.notification("notify_failed type=$taskType ${failure.javaClass.simpleName}")
             }
         }
         if (Thread.currentThread().isInterrupted || !repository.executionEnabled()) return
@@ -166,7 +168,7 @@ object RootTaskMain {
         } catch (error: InterruptedException) {
             throw error
         } catch (failure: Exception) {
-            logFailure("sync_broadcast ${failure.javaClass.simpleName}")
+            RootTaskLog.notification("sync_broadcast ${failure.javaClass.simpleName}")
         }
     }
 
@@ -184,17 +186,7 @@ object RootTaskMain {
         } catch (error: InterruptedException) {
             throw error
         } catch (_: Exception) {
-            logFailure("progress_failed account=$accountId type=$type phase=$phase")
-        }
-    }
-
-    /** 把 Root 侧异常写进状态目录日志，避免静默丢通知后无从排查。 */
-    private fun logFailure(detail: String) {
-        runCatching {
-            val log = File(RootTaskRepository.STATE_DIRECTORY, "daemon.log")
-            val stamp = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US)
-                .format(java.util.Date(System.currentTimeMillis()))
-            log.appendText("$stamp ${detail.replace('\n', ' ')}\n", Charsets.UTF_8)
+            RootTaskLog.notification("progress_failed type=$type phase=$phase")
         }
     }
 

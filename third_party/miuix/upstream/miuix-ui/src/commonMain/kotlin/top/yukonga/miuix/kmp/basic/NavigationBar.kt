@@ -314,7 +314,7 @@ fun FloatingNavigationBar(
             modifier = Modifier
                 .selectableGroup()
                 .then(navigationBarBottomPadding(defaultWindowInsetsPadding))
-                .defaultMinSize(minHeight = 52.dp)
+                .defaultMinSize(minHeight = 48.dp)
                 .then(
                     if (showDivider) {
                         Modifier
@@ -507,16 +507,16 @@ object FloatingNavigationBarDefaults {
     val ShadowElevation = 1.dp
 
     /** The default horizontal padding inside the bar. */
-    val HorizontalPadding = 12.dp
+    val HorizontalPadding = 16.dp
 
     /** The default spacing between items. */
-    val ItemSpacing = 12.dp
+    val ItemSpacing = 8.dp
 
     /** The icon size for items in [FloatingNavigationBar]. */
-    val IconSize = 28.dp
+    val IconSize = 24.dp
 
     /** The padding around the icon in [FloatingNavigationBar]. */
-    val IconPadding = 10.dp
+    val IconPadding = 12.dp
 
     /** The alpha value for an unselected item. */
     val UnselectedAlpha = 0.4f

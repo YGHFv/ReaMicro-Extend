@@ -3,6 +3,7 @@ package com.reamicro.fix.notification
 import android.graphics.drawable.Icon
 import androidx.annotation.DrawableRes
 import com.reamicro.fix.R
+import com.reamicro.fix.cloud.local.CourtyardCare
 import com.reamicro.fix.cloud.local.MerchantTransport
 
 internal enum class IslandGlyphMotion(
@@ -70,11 +71,15 @@ internal enum class IslandGlyphMotion(
                 "traveling_merchant" -> when (presented.merchantJourney) {
                     IslandStatusCopy.MerchantJourney.ACTIVE -> forMerchant(merchantTransport)
                     IslandStatusCopy.MerchantJourney.UNCONFIRMED -> RUN
-                    null -> forBadge(badgeKind)
+                    null -> when (merchantPrizeTag.find(presented.content)?.groupValues?.get(1)) {
+                        "马" -> MERCHANT_HORSE
+                        "船" -> MERCHANT_BOAT
+                        else -> forBadge(badgeKind)
+                    }
                 }
                 "yeshe_checkin" -> if (IslandStatusCopy.dailyLoreClaimed(content)) forBadge(badgeKind) else WORK
                 "yeshe_draw_card" -> DRAW_RESULT
-                "courtyard_care" -> COURTYARD_RESULT
+                CourtyardCare.TASK_TYPE -> if (CourtyardCare.hasSale(content)) PAWN_RESULT else COURTYARD_RESULT
                 "pawn" -> if (IslandStatusCopy.pawnWasSkipped(content)) PAUSE else PAWN_RESULT
                 else -> forBadge(badgeKind)
             }

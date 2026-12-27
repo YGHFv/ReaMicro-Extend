@@ -4,6 +4,7 @@ import com.reamicro.fix.association.network.HttpClient
 import com.reamicro.fix.association.network.HttpResponseException
 import com.reamicro.fix.notification.cloudTaskItemsSummary
 import com.reamicro.fix.notification.cloudTaskQualityPriority
+import com.reamicro.fix.notification.merchantPrizeTag
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
@@ -43,8 +44,9 @@ object CloudTaskLocalRunner {
         return try {
             runMerchant(task, request, credential, state, checkpoint, now, merchantRunning, clock)
         } catch (error: HttpResponseException) {
-            if (error.statusCode !in AUTH_OR_RATE_LIMIT) throw error
-            Outcome("paused", "阅微认证或限流 HTTP ${error.statusCode}，本次行商已停止", state.put("nextRunAtOverride", 0L))
+            if (!LocalTaskRequests.pausesAccount(error)) throw error
+            Outcome("paused", "阅微认证或限流 HTTP ${error.statusCode}，本次行商已停止",
+                state.put("nextRunAtOverride", 0L), pauseAccount = true)
         }
     }
 
@@ -69,13 +71,20 @@ object CloudTaskLocalRunner {
             (trip.tripId == state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP) ||
                 trip.tripId == state.optLong(LocalTaskStore.KEY_MERCHANT_RESTART_AFTER))
         ) return Outcome("success", "暂时只查到旧行程，等待当前行程确认，不求签或出发", state, notify = false)
+        var options = merchantOptions(tripData)
+        val history = merchantHistory(baseUrl, token).iterator()
+        val scanned = linkedSetOf<MerchantConfig>()
         val previousEnd = state.optLong(LocalTaskStore.KEY_MERCHANT_END_TIME)
         if (!trip.hasTrip && (previousEnd > now || observedId > 0L && observedId != state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP))) {
-            val historicalTrip = if (previousEnd > now) null else merchantHistorySettled(baseUrl, token, observedId, tripData.optJSONArray("transports"))
-            if (historicalTrip == null) {
+            // Settlement can change which of the already scanned routes are usable.
+            val matched = if (previousEnd > now) null else history.asSequence().firstOrNull { item ->
+                MerchantTransport.savedConfig(item)?.let(scanned::add)
+                item.opt("id")?.toString()?.toLongOrNull() == observedId
+            }
+            if (matched == null) {
                 return Outcome("success", "上次行程暂未查到，等待确认，不求签或出发", state, notify = false)
             }
-            trip = historicalTrip
+            trip = parseMerchantTrip(JSONObject().put("trip", matched), tripData.optJSONArray("transports"))
         }
         if (trip.tripId > 0L) MerchantTransport.remember(state, trip)
         if (trip.tripId > 0L && observedId != trip.tripId) {
@@ -83,23 +92,53 @@ object CloudTaskLocalRunner {
             checkpoint(state)
         }
         MerchantDeparture.observeTrip(state, trip.tripId, checkpoint)
-        val remembered = rememberedMerchantConfig(task, trip)
-        rememberMerchantConfig(state, remembered)
+        val last = MerchantTransport.lastTrip(task)
+        MerchantTransport.rememberPermanent(state, last, options)
+        val remembered = trip.config() ?: last
+        if (remembered != last) {
+            MerchantTransport.rememberPermanent(state, remembered, options)
+            rememberMerchantConfig(state, remembered)
+        }
         state.put(LocalTaskStore.KEY_MERCHANT_END_TIME, trip.endTimeMs)
-        val config = resolveStartConfig(request, remembered)
+        val preference = resolveStartConfig(request, remembered)
+        val active = options.transport(trip.transportId)
         val autoComplete = request.optBoolean("merchantAutoComplete", false)
+        fun updateRental(): Boolean {
+            val selected = options.transport(preference.transportId)
+            (selected ?: active?.takeIf { preference.transportId == 0L })?.let { MerchantTransport.rememberRental(state, it) }
+            return MerchantTransport.rental(state, preference.transportId)?.optLong("rentalUses", -1L) == 0L
+        }
+        fun beforeRental(nextTrip: Boolean): MerchantConfig? = try {
+            val routes = scanned.asSequence() + history.asSequence().mapNotNull { MerchantTransport.savedConfig(it) }
+            MerchantTransport.beforeRental(state, options, routes)
+        } catch (error: Exception) {
+            // A confirmed trip can retry the history lookup at settlement.
+            if (!nextTrip) throw error
+            rethrowTaskStop(error)
+            null
+        }
+        var exhausted = updateRental()
         val phase = merchantPhase(trip, now)
         merchantRunning(when {
             trip.hasTrip && (phase != MerchantPhase.SETTLED || trip.tripId != state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP)) -> trip.transport
-            autoComplete -> MerchantTransport.match(config.transportId, tripData.optJSONArray("transports"))
+            autoComplete -> {
+                val planned = if (exhausted) MerchantTransport.beforeRental(state, options) else preference
+                MerchantTransport.from(planned?.let { options.transport(it.transportId) }?.transportType)
+            }
             else -> MerchantTransport.NONE
         })
         if (trip.hasTrip && phase == MerchantPhase.IN_TRANSIT) {
+            val restore = if (autoComplete && exhausted) beforeRental(nextTrip = true) else null
+            val detail = merchantDetail(trip)
+            var message = "行商进行中，预计 ${formatMerchantEpoch(trip.endTimeMs)} 完成" + active?.rentalNote().orEmpty()
+            if (restore != null) {
+                MerchantTransport.stageRestore(state, restore, options)
+                val fallback = options.restoreMessage(restore, nextTrip = true)
+                detail.put("车马回退", fallback)
+                message += "，$fallback"
+            }
             state.put("nextRunAtOverride", merchantNextRunAt(trip, now))
-            return Outcome(
-                "success", "行商进行中，预计 ${formatMerchantEpoch(trip.endTimeMs)} 完成", state,
-                notify = false, detail = merchantDetail(trip),
-            )
+            return Outcome("success", message, state, notify = false, detail = detail)
         }
         if (trip.hasTrip && phase == MerchantPhase.ARRIVED) {
             state.put("nextRunAtOverride", now + TRAVELING_MERCHANT_ARRIVE_GRACE_MS)
@@ -114,7 +153,6 @@ object CloudTaskLocalRunner {
             merchantSettlementText(trip) + "，奖励待领取"
         } else "当前没有进行中的行商"
         var detail = if (trip.hasTrip) merchantDetail(trip) else JSONObject()
-        var notify = action.notify
         if (action.settle) {
             val settled = runCatching {
                 postReaMicro(
@@ -133,7 +171,8 @@ object CloudTaskLocalRunner {
                 return Outcome("failed", "$message（领取行商奖励失败：$settleError）", state, detail = detail)
             }
             if (!alreadyClaimed) automationData(settled)
-            val settledTrip = parseMerchantTrip(settled, tripData.optJSONArray("transports"))
+            val catalog = settleData?.optJSONArray("transports") ?: tripData.optJSONArray("transports")
+            val settledTrip = parseMerchantTrip(settled, catalog)
             if (!alreadyClaimed && settleData?.opt("success") != true) {
                 return Outcome("failed", "$message（领取行商奖励响应缺少成功状态，稍后重新确认）", state, detail = detail)
             }
@@ -147,12 +186,20 @@ object CloudTaskLocalRunner {
                 trip = settledTrip.copy(
                     cityName = trip.cityName.ifBlank { settledTrip.cityName },
                     transportLabel = trip.transportLabel.ifBlank { settledTrip.transportLabel },
+                    eventTitle = settledTrip.eventTitle.ifBlank { trip.eventTitle },
+                    rewardData = JSONObject(trip.rewardData?.toString() ?: "{}").apply {
+                        for (key in listOf("eventTitle", "rewardTransportId", "rewardTreasure", "rewardMaterial")) {
+                            if (settledTrip.rewardData?.isNull(key) == false) put(key, settledTrip.rewardData.get(key))
+                        }
+                    },
                     rewards = settledTrip.rewards.ifEmpty { trip.rewards },
                 )
                 detail = merchantDetail(trip)
             }
             if (settleData != null && !alreadyClaimed) {
-                val acquired = acquiredMerchantRewards(settleData)
+                options = options.updated(settleData)
+                exhausted = updateRental()
+                val acquired = merchantRewardLabels(trip.rewardData, catalog, settleData)
                 if (acquired.isNotEmpty()) {
                     trip = trip.copy(rewards = acquired)
                     detail.put("奖励", acquired.joinToString("、"))
@@ -160,36 +207,41 @@ object CloudTaskLocalRunner {
             }
             detail.put("领取奖励", "已领取")
             message = merchantSettlementText(trip) + "，已领取行商奖励"
-            notify = true
         } else if (trip.hasTrip && state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP) == trip.tripId) {
             message = "行商奖励已领取"
             detail.put("领取奖励", "已领取")
             state.put(LocalTaskStore.KEY_MERCHANT_END_TIME, 0L)
         }
+        fun completed(message: String, notify: Boolean = action.notify || action.settle): Outcome {
+            // Commit the notification marker with the result, after departure checkpoints.
+            if (action.notify) state.put(KEY_MERCHANT_NOTIFIED_TRIP, trip.tripId)
+            return Outcome("success", message, state, notify = notify, detail = detail)
+        }
         val canStart = autoComplete && (!trip.hasTrip ||
             (state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP) == trip.tripId &&
                 state.optLong(LocalTaskStore.KEY_MERCHANT_RESTART_AFTER) != trip.tripId))
         if (canStart) {
-            if (!config.isComplete) {
-                return Outcome("failed", "$message（未能开启新行商：${merchantStartHint(config)}）", state, detail = detail)
+            if (MerchantDeparture.startUnconfirmed(state)) {
+                return completed("$message（上次开启请求结果待确认，未重复开启；稍后继续查询行程）")
             }
-            val capacity = if (config.transportId == 0L) tripData.opt("noTransportCapacity") else
-                tripData.optJSONArray("transports")?.let { list ->
-                    (0 until list.length()).mapNotNull(list::optJSONObject)
-                        .firstOrNull { it.optLong("id") == config.transportId }?.opt("carryingCapacity")
+            val config = if (exhausted) {
+                beforeRental(nextTrip = false)
+                    ?: return Outcome("failed", "$message（租借次数已耗尽，未找到可用的非租借行程，请重新选择车马、城池和本金）", state, detail = detail)
+            } else {
+                options.departureError(preference)?.let { reason ->
+                    return Outcome("failed", "$message（$reason，未求签或出发）", state, detail = detail)
                 }
-            if (capacity is Number && config.principal > capacity.toLong()) {
-                return Outcome("failed", "$message（本金超过当前运力，未求签或出发）", state, detail = detail)
+                preference
             }
             val blessingType = request.optString("blessingType").trim().uppercase()
             val previousTripId = trip.tripId.takeIf { trip.hasTrip } ?: state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP)
             val departure = MerchantDeparture(state, previousTripId, config, blessingType, checkpoint,
                 loreGeneratedToday = { request.optString("merchantLoreDate") == AutoReadTimeLock.recordDate(clock()) })
-            if (departure.startUnconfirmed) {
-                return Outcome(
-                    "success", "$message（上次开启请求结果待确认，未重复开启；稍后继续查询行程）",
-                    state, notify = false, detail = detail,
-                )
+            if (exhausted) {
+                val fallback = options.restoreMessage(config)
+                message += "，$fallback"
+                detail.put("车马回退", fallback)
+                MerchantTransport.stageRestore(state, config, options)
             }
             val blessing = ensureTaoistBlessing(baseUrl, token, request, departure.configuredType,
                 setOf(BLESSING_SAFETY, BLESSING_WEALTH), departure)
@@ -217,7 +269,7 @@ object CloudTaskLocalRunner {
                 }
                 response
             }.getOrElse {
-                if (it is HttpResponseException && it.statusCode in AUTH_OR_RATE_LIMIT) departure.startRejected()
+                if (LocalTaskRequests.pausesAccount(it)) departure.startRejected()
                 rethrowTaskStop(it)
                 return Outcome(
                     "failed", "$message（开启请求结果待确认：${it.message}；稍后查询行程，未重复开启）$blessingNote",
@@ -225,33 +277,54 @@ object CloudTaskLocalRunner {
                 )
             }
             val startData = automationData(started)
+            var nextData = startData
             var nextTrip = if (startData.opt("success") == true) parseMerchantTrip(started, tripData.optJSONArray("transports")) else MerchantTrip(hasTrip = false)
             if (!nextTrip.hasTrip) {
                 val refreshed = runCatching {
                     postReaMicro(baseUrl, token, JSONObject(), request.optString("endpoint").ifBlank { "rest/community/get-traveling-merchant" })
                 }.onFailure(::rethrowTaskStop).getOrNull()
                 if (refreshed != null) {
-                    automationData(refreshed)
+                    nextData = automationData(refreshed)
                     nextTrip = parseMerchantTrip(refreshed, tripData.optJSONArray("transports"))
                 }
             }
             if (!nextTrip.hasTrip || nextTrip.tripId <= 0L || nextTrip.tripId == previousTripId) {
-                val accepted = startData.opt("success") == true
-                if (accepted) departure.startAccepted()
-                return Outcome(
-                    if (accepted) "success" else "failed",
-                    "$message（${if (accepted) "开启请求已接受" else "开启请求结果待确认"}，等待服务端返回新行程）$blessingNote",
-                    state, notify = notify || !accepted, detail = detail,
-                )
+                if (startData.opt("success") == true) {
+                    departure.startAccepted()
+                    return completed("$message（开启请求已接受，等待服务端返回新行程）$blessingNote", notify = true)
+                }
+                return Outcome("failed", "$message（开启请求结果待确认，等待服务端返回新行程）$blessingNote", state, detail = detail)
             }
             state.put(LocalTaskStore.KEY_MERCHANT_ACTIVE_TRIP, nextTrip.tripId)
+            // StartTravelingMerchantRes omits the transport list. Count once after confirming a new trip ID.
+            val usedId = nextTrip.reportedTransportId ?: config.transportId
+            val used = options.transport(usedId)
+            options = options.updated(nextData)
+            val fresh = if (nextData.optJSONArray("transports") != null) options.transport(usedId) else null
+            nextTrip = nextTrip.copy(transportId = usedId, transport = MerchantTransport.from((fresh ?: used)?.transportType))
             MerchantTransport.remember(state, nextTrip)
+            val rentalAfter = fresh ?: used?.rentalUses?.let { used.copy(rentalUses = (it - 1L).coerceAtLeast(0L)) }
+            if (rentalAfter?.rentalUses != null) {
+                MerchantTransport.rememberRental(state, rentalAfter)
+                detail.put("租借车马", rentalAfter.rentalNote().removePrefix("，"))
+            }
             if (previousTripId > 0L) state.put(LocalTaskStore.KEY_MERCHANT_RESTART_AFTER, previousTripId)
-            rememberMerchantConfig(state, config.copy(transportId = nextTrip.reportedTransportId ?: config.transportId))
+            val startedConfig = nextTrip.config() ?: config.copy(transportId = usedId)
+            rememberMerchantConfig(state, startedConfig)
+            MerchantTransport.rememberPermanent(state, startedConfig, options)
             state.put(LocalTaskStore.KEY_MERCHANT_END_TIME, nextTrip.endTimeMs)
             state.put("nextRunAtOverride", merchantNextRunAt(nextTrip, now))
             departure.complete()
-            message += "，已开启新行商$blessingNote"
+            message += "，已开启新行商$blessingNote" + rentalAfter?.rentalNote().orEmpty()
+            if (rentalAfter?.rentalUses == 0L && usedId == preference.transportId) {
+                val restore = beforeRental(nextTrip = true)
+                if (restore != null) {
+                    MerchantTransport.stageRestore(state, restore, options)
+                    val fallback = options.restoreMessage(restore, nextTrip = true)
+                    message += "，$fallback"
+                    detail.put("车马回退", fallback)
+                }
+            }
             detail.put(MerchantTransport.TYPE, nextTrip.transport.name)
             detail.put("新行商", "预计 ${formatMerchantEpoch(nextTrip.endTimeMs)} 完成")
             val blessEffect = blessing.detail.optString("效果").trim()
@@ -266,12 +339,10 @@ object CloudTaskLocalRunner {
                 detail.put("新行商运签", blessing.detail.optString("运签"))
                 if (blessEffect.isNotBlank()) detail.put("新行商运签效果", blessEffect)
             }
-            if (action.notify) state.put(KEY_MERCHANT_NOTIFIED_TRIP, trip.tripId)
-            return Outcome("success", message, state, detail = detail)
+            return completed(message, notify = true)
         }
         state.put("nextRunAtOverride", now + TRAVELING_MERCHANT_POLL_MS)
-        if (action.notify) state.put(KEY_MERCHANT_NOTIFIED_TRIP, trip.tripId)
-        return Outcome("success", message, state, notify = notify, detail = detail)
+        return completed(message)
     }
 
     private fun addActiveBlessing(detail: JSONObject, active: JSONObject) {
@@ -305,14 +376,8 @@ object CloudTaskLocalRunner {
         .put("结算", "${trip.settlementAmount} 铜")
         .put("状态", trip.status.ifBlank { "—" })
 
-    private fun rememberedMerchantConfig(task: JSONObject, trip: MerchantTrip): MerchantConfig = MerchantConfig(
-        cityCode = trip.cityCode.ifBlank { task.optString(LocalTaskStore.KEY_MERCHANT_LAST_CITY) },
-        transportId = if (trip.hasTrip) trip.transportId else task.optLong(LocalTaskStore.KEY_MERCHANT_LAST_TRANSPORT, 0L),
-        principal = trip.principal.takeIf { it > 0L } ?: task.optLong(LocalTaskStore.KEY_MERCHANT_LAST_PRINCIPAL, 0L),
-    )
-
     internal fun resolveStartConfig(request: JSONObject, remembered: MerchantConfig): MerchantConfig = MerchantConfig(
-        cityCode = request.optString("merchantCityCode").trim(),
+        cityCode = (request.opt("merchantCityCode") as? String).orEmpty().trim().ifBlank { remembered.cityCode },
         transportId = request.optLong("merchantTransportId", 0L),
         principal = request.optLong("merchantPrincipal", 0L).takeIf { it > 0L } ?: remembered.principal,
     )
@@ -376,9 +441,9 @@ object CloudTaskLocalRunner {
         val newDay = previousId > 0L && previousDay != null && previousDay < day &&
             completedDate == lastDate && (attemptDate.isBlank() || attemptDate < today)
         fun authPause(error: Throwable): Outcome? =
-            if (error is HttpResponseException && error.statusCode in setOf(401, 403, 429)) {
+            if (error is HttpResponseException && LocalTaskRequests.pausesAccount(error)) {
                 Outcome("paused", "阅微认证或限流 HTTP ${error.statusCode}，本次轶闻已停止",
-                    state.put("nextRunAtOverride", 0L))
+                    state.put("nextRunAtOverride", 0L), pauseAccount = true)
             } else null
         val blessing = if (newDay) try {
             ensureTaoistBlessing(
@@ -424,11 +489,12 @@ object CloudTaskLocalRunner {
             !claimed -> ""
             previouslyClaimed -> completedDate
             else -> epochMillis(data.optLong("completeTime")).takeIf { it > 0L }?.let(AutoReadTimeLock::recordDate)
-                ?: AutoReadTimeLock.recordDate(clock())
+                ?: loreDate
         }
         var completedAt = localTaskClaimCompletedAt(task, loreId, claimed, epochMillis(data.optLong("completeTime")), clock())
         var claimDueAt = epochMillis(data.optLong("endTime", 0L))
             .takeIf { it > 0L } ?: if (sameLore) task.optLong("claimDueAt", 0L) else 0L
+        if (data.opt("isFinish") == true && claimDueAt > now) claimDueAt = now
         state.put("lastCheckinDate", loreDate)
             .put("lastCheckinAt", if (sameLore) task.optLong("lastCheckinAt", now) else now)
             .put("claimLoreId", loreId)
@@ -458,10 +524,13 @@ object CloudTaskLocalRunner {
             dayChangedOutcome()?.let { return it }
             val claim = runCatching {
                 postReaMicro(baseUrl, token, JSONObject().put("userLoreId", loreId),
-                    request.optString("completeEndpoint").ifBlank { "rest/community/complete-daily-lore" })
+                    request.optString("completeEndpoint").ifBlank { "rest/community/complete-daily-lore" }) {
+                    check(dayChangedOutcome() == null) { "已跨日，需重新检查轶闻" }
+                }
             }.getOrElse {
                 com.reamicro.fix.reload.TaskCancellation.rethrowIfCancelled(it)
                 authPause(it)?.let { outcome -> return outcome }
+                dayChangedOutcome()?.let { outcome -> return outcome }
                 return checkinOutcome("failed", "轶闻奖励领取失败：${it.message}")
             }
             val error = try { automationError(claim) } catch (failure: HttpResponseException) {
@@ -477,6 +546,7 @@ object CloudTaskLocalRunner {
                 val claimData = claim.optJSONObject("data") ?: claim
                 val confirmed = claimData.opt("claimed")
                 if ((!claim.isNull("data") && claim.opt("data") !is JSONObject) ||
+                    (claimData.opt("success") != true && confirmed != true) ||
                     (confirmed != null && confirmed !is Boolean) ||
                     listOf(claim, claimData).any { it.has("success") && it.opt("success") != true }) {
                     return checkinOutcome("failed", "服务端未确认奖励已领取")
@@ -516,39 +586,54 @@ object CloudTaskLocalRunner {
     private fun epochMillis(raw: Long): Long =
         if (raw in 1 until 100_000_000_000L) raw * 1_000L else raw
 
+    // 旧接口的错误文案仍沿用彩筹的旧称。
+    private fun wishText(message: String): String = message.replace("宝石", "彩筹")
+
+    private fun wishBalanceExhausted(message: String): Boolean {
+        val text = wishText(message)
+        return listOf("彩筹不足", "彩筹不够", "没有足够彩筹", "没有足够的彩筹", "彩签不足", "余额不足", "insufficient balance")
+            .any { text.contains(it, ignoreCase = true) }
+    }
+
     internal fun runDrawCard(task: JSONObject, request: JSONObject, credential: JSONObject,
         checkpoint: (JSONObject) -> Unit, clock: () -> Long,
-        post: (String, String, JSONObject, String) -> JSONObject = { base, token, body, endpoint -> postReaMicro(base, token, body, endpoint) },
+        post: (String, String, JSONObject, String) -> JSONObject = { base, token, body, endpoint ->
+            postReaMicro(base, token, body, endpoint) {
+                val rewardDate = request.optString("drawRewardDate")
+                check(rewardDate.isBlank() || rewardDate == AutoReadTimeLock.recordDate(clock())) {
+                    "已跨日，剩余祈愿等待新一天的轶闻奖励"
+                }
+            }
+        },
     ): Outcome {
         val baseUrl = credential.optString("baseUrl").ifBlank { return Outcome("failed", "阅微服务器地址为空") }
         val token = credential.optString("token").ifBlank { return Outcome("paused", "阅微登录凭据无效") }
         val configuredLimit = request.optInt("dailyLimit", 3).coerceIn(0, 20)
-        fun date(at: Long) = java.time.Instant.ofEpochMilli(at).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()
-        var counterDate = date(clock())
+        val rewardDate = request.optString("drawRewardDate")
+        var counterDate = AutoReadTimeLock.recordDate(clock())
         var usedToday = if (task.optString("dailyCounterDate") == counterDate) task.optInt("dailyCounter", 0).coerceAtLeast(0) else 0
         if (configuredLimit > 0 && usedToday >= configuredLimit) {
             return Outcome("success", "今日已达到 $configuredLimit 抽上限", JSONObject(task.toString()))
         }
-        val target = if (configuredLimit == 0) {
-            val info = post(baseUrl, token, JSONObject(), request.optString("userInfoEndpoint").ifBlank { "rest/user/get-user-info" })
-            val infoError = operationError(info)
-            if (infoError != null) return Outcome("failed", "读取彩筹余额失败：$infoError")
-            info.optJSONObject("data")?.opt("gem")?.toString()?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
-                ?: return Outcome("failed", "读取彩筹余额失败：响应未返回有效余额", JSONObject(task.toString()))
-        } else (configuredLimit - usedToday).coerceAtLeast(0)
-        if (target == 0) return Outcome("success", "彩筹余额为 0", JSONObject(task.toString()))
+        val info = post(baseUrl, token, JSONObject(), request.optString("userInfoEndpoint").ifBlank { "rest/user/get-user-info" })
+        operationError(info)?.let { return Outcome("failed", "读取彩筹余额失败：${wishText(it)}", JSONObject(task.toString())) }
+        val balance = info.optJSONObject("data")?.opt("gem")?.toString()?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
+            ?: return Outcome("failed", "读取彩筹余额失败：响应未返回有效余额", JSONObject(task.toString()))
+        if (balance == 0) return Outcome("success", "彩筹余额为 0", JSONObject(task.toString()))
+        val remaining = if (configuredLimit == 0) balance else configuredLimit - usedToday
+        val target = minOf(remaining, balance)
         val endpoint = request.optString("endpoint").ifBlank { "rest/community/wish" }
         val items = mutableListOf<JSONObject>()
         var consumed = 0
         var singleOnly = false
-        var insufficient = false
+        var insufficient = target < remaining
         fun state(): JSONObject = drawState(items, usedToday, counterDate, clock())
         fun drawOutcome(failure: String? = null): Outcome {
             val summary = cloudTaskItemsSummary(JSONArray(items).toString())
             val receipt = summary.ifBlank { "未返回奖励明细" }
             val partial = if (consumed > 0) "；本次已祈愿 $consumed 次，${if (summary.isBlank()) receipt else "获得 $summary"}" else ""
             val message = when {
-                failure != null -> failure + partial
+                failure != null -> wishText(failure) + partial
                 insufficient -> "彩筹不足以完成本次祈愿$partial"
                 else -> summary.ifBlank { "本次已祈愿 $consumed 次，未返回奖励明细" }
             }
@@ -558,15 +643,31 @@ object CloudTaskLocalRunner {
                 state(), detail = detail)
         }
         while (consumed < target) {
+            if (rewardDate.isNotBlank() && rewardDate != AutoReadTimeLock.recordDate(clock())) {
+                return drawOutcome("已跨日，剩余祈愿等待新一天的轶闻奖励").copy(result = "paused")
+            }
             val count = if (!singleOnly && target - consumed >= 9) 9 else 1
             val wishBody = (request.optJSONObject("body") ?: JSONObject()).put("count", count)
-            val wish = runCatching { post(baseUrl, token, wishBody, endpoint) }
-                .getOrElse {
-                    com.reamicro.fix.reload.TaskCancellation.rethrowIfCancelled(it)
-                    return drawOutcome("祈愿请求失败：${it.message}")
+            val wish = try {
+                post(baseUrl, token, wishBody, endpoint)
+            } catch (failure: Throwable) {
+                com.reamicro.fix.reload.TaskCancellation.rethrowIfCancelled(failure)
+                val pause = LocalTaskRequests.pausesAccount(failure)
+                val errorBody = (failure as? HttpResponseException)?.responseBody.orEmpty()
+                val message = runCatching { JSONObject(errorBody).toString() }.getOrDefault(errorBody)
+                if (pause || !wishBalanceExhausted(message)) {
+                    val failed = drawOutcome("祈愿请求失败：${failure.message}")
+                    return if (pause) failed.copy(result = "paused", pauseAccount = true) else failed
                 }
-            val error = operationError(wish)
-            if (error != null && listOf("彩筹不足", "彩筹不够", "彩签不足", "余额不足").any(error::contains)) {
+                null
+            }
+            val error = wish?.let(::operationError)
+            val receipt = wish?.optJSONObject("data") ?: wish
+            if (error != null || receipt?.opt("success") != true) {
+                if (wish != null && !wishBalanceExhausted(wish.toString())) {
+                    return drawOutcome(if (error != null) "祈愿失败：$error" else "服务端未确认祈愿成功")
+                }
+                // The balance can change between the lookup and the draw. Fall back at most once.
                 if (count == 9) {
                     singleOnly = true
                     continue
@@ -574,10 +675,7 @@ object CloudTaskLocalRunner {
                 insufficient = true
                 break
             }
-            if (error != null) return drawOutcome("祈愿失败：$error")
-            val result = wish.optJSONObject("data")?.optJSONArray("props")
-                ?: wish.optJSONArray("props")
-                ?: JSONArray()
+            val result = receipt.optJSONArray("props") ?: JSONArray()
             for (index in 0 until result.length()) {
                 val item = result.optJSONObject(index) ?: continue
                 fun value(key: String): String = (item.opt(key) as? String)?.trim().orEmpty()
@@ -589,7 +687,7 @@ object CloudTaskLocalRunner {
                     .put("count", item.optInt("count", item.optInt("quantity", 1)).coerceAtLeast(1))
             }
             consumed += count
-            val completedDate = date(clock())
+            val completedDate = AutoReadTimeLock.recordDate(clock())
             if (completedDate != counterDate) {
                 counterDate = completedDate
                 usedToday = 0
@@ -623,9 +721,30 @@ object CloudTaskLocalRunner {
         if (oncePerDay && hostReadAlreadyAttempted(task, now)) {
             return Outcome("success", "今日自动阅读已执行，本次跳过", JSONObject(task.toString()), notify = false)
         }
-        val usedToday = AutoReadTimeLock.usedMinutes(task, now)
-        if (usedToday >= dailyLimit) return Outcome("success", "今日已达到 ${dailyLimit} 分钟上限", JSONObject(task.toString()))
+        var usedToday = AutoReadTimeLock.usedSeconds(task, now)
+        val dailyLimitSeconds = dailyLimit * 60
+        if (usedToday >= dailyLimitSeconds) return Outcome("success", "今日已达到 ${dailyLimit} 分钟上限", JSONObject(task.toString()))
         val state = JSONObject(task.toString())
+        val goalMinutes = if (request.optBoolean(AutoReadGoal.ENABLED)) {
+            AutoReadGoal.parseMinutes(request.optString(AutoReadGoal.MINUTES))
+                ?: return Outcome("failed", "每日阅读目标应为 1–1440 分钟", state)
+        } else null
+        val goalSeconds = goalMinutes?.times(60)
+        val savedBatch = state.optJSONObject(KEY_READ_PENDING_BATCH)?.takeIf { it.optString("date") == today }
+        // Server statistics can lag behind successful uploads. Keep that lower bound per account and day.
+        var observed = if (task.optString("dailyReadDate") == today) {
+            maxOf(usedToday, task.optInt(AutoReadGoal.OBSERVED_SECONDS).coerceIn(0, 86_400))
+        } else 0
+        fun recordSeconds(total: Int) {
+            state.put("dailyReadDate", today).put("dailyReadMinutes", total / 60)
+                .put(AutoReadTimeLock.EXTRA_SECONDS, total % 60).put(AutoReadGoal.OBSERVED_SECONDS, observed)
+        }
+        fun goalReached() = goalSeconds != null && observed >= goalSeconds
+        fun clearBatch() {
+            state.put(KEY_READ_PENDING_BATCH, JSONObject()).put(AutoReadDuration.SELECTION, JSONObject())
+        }
+        fun skipAtGoal() = AutoReadGoal.reached(state, observed, requireNotNull(goalMinutes))
+        if (goalReached()) return skipAtGoal()
         val durationMinutes = try { AutoReadDuration.select(state, request, now, chooseDuration) }
             catch (error: IllegalArgumentException) { return Outcome("failed", error.message.orEmpty(), state) }
         val randomDuration = request.optBoolean(AutoReadDuration.RANDOM)
@@ -635,23 +754,59 @@ object CloudTaskLocalRunner {
         AutoReadTimeLock.deferredOutcome(durationMinutes, state, now, dailyLimit)?.let { return it }
         if (credential.optString("baseUrl").isBlank()) return Outcome("failed", "阅微服务器地址为空", state)
         if (credential.optString("token").isBlank()) return Outcome("paused", "阅微登录凭据无效", state)
+        var goalCheckedAt: Long? = null
+        fun refreshGoal(): String? {
+            // Confirmed uploads advance observed immediately. Recheck slower batches for other devices.
+            val lastCheck = goalCheckedAt
+            if (lastCheck != null && clock() - lastCheck in 0L until 5_000L) return null
+            val seconds = runCatching { AutoReadGoal.querySeconds(today, post) }.getOrElse {
+                rethrowTaskStop(it)
+                return "查询今日阅读时长失败：${it.message}"
+            }
+            observed = maxOf(observed, seconds)
+            goalCheckedAt = clock()
+            return null
+        }
+        recordSeconds(usedToday)
+        if (goalSeconds != null) {
+            val previous = observed
+            refreshGoal()?.let { return Outcome("failed", it, state) }
+            if (savedBatch != null && savedBatch.has(AutoReadGoal.UNCONFIRMED_SECONDS)) {
+                val pending = savedBatch.optInt(AutoReadGoal.UNCONFIRMED_SECONDS)
+                // The server may have accepted an upload even when its response was lost.
+                if (pending !in 1..(dailyLimitSeconds - usedToday) || observed < previous + pending) {
+                    return Outcome("paused", "上次上传结果待确认，待阅微统计更新后再检查", state, notify = false)
+                }
+                savedBatch.remove(AutoReadGoal.UNCONFIRMED_SECONDS)
+                usedToday += pending
+                recordSeconds(usedToday)
+                val remaining = savedBatch.optJSONArray("remainingBooks")?.length() ?: 0
+                if (!goalReached() && (usedToday >= dailyLimitSeconds || remaining == 0)) {
+                    clearBatch()
+                    return Outcome("success", "阅微统计已更新，上一批阅读已完成", state)
+                }
+            } else {
+                state.put(AutoReadGoal.OBSERVED_SECONDS, observed)
+            }
+            if (goalReached()) return skipAtGoal()
+        }
         val configuredBooks = request.optJSONArray("books") ?: JSONArray()
         val usesRecentBooks = configuredBooks.length() == 0
         val bookLimit = request.optInt("bookLimit", 10).coerceIn(1, 10)
-        val savedBatch = task.optJSONObject(KEY_READ_PENDING_BATCH)
-        val resumesBatch = savedBatch != null && savedBatch.optString("date") == today &&
+        val resumesBatch = savedBatch != null &&
             savedBatch.optString("durationContext") == durationContext &&
             savedBatch.optInt("durationMinutes") == durationMinutes && savedBatch.optInt("dailyLimit") == dailyLimit &&
             savedBatch.optInt("bookLimit") == bookLimit && savedBatch.optString("configuredBooks") == configuredBooks.toString() &&
             (savedBatch.optJSONArray("remainingBooks")?.length() ?: 0) > 0
         val books = if (resumesBatch) {
-            savedBatch!!.getJSONArray("remainingBooks")
+            savedBatch.getJSONArray("remainingBooks")
         } else if (!usesRecentBooks) {
             configuredBooks
         } else {
             val recent = runCatching { post(
-                request.optString("recentEndpoint").ifBlank { "rest/reader/get-read-record-list" },
-                JSONObject().put("pageNum", 1).put("pageSize", request.optInt("recentLimit", 1).coerceIn(1, 10)),
+                request.optString("recentEndpoint").ifBlank { "rest/reader/get-read-record-list-by-all" },
+                JSONObject().put("pageNum", 1).put("pageSize", request.optInt("recentLimit", 1).coerceIn(1, 10))
+                    .put("sortBy", 0),
                 {},
             ) }.getOrElse {
                 rethrowTaskStop(it)
@@ -674,27 +829,38 @@ object CloudTaskLocalRunner {
             .put("durationContext", durationContext)
             .put("bookLimit", bookLimit).put("configuredBooks", configuredBooks.toString()).put("remainingBooks", batchBooks)
         var completedBooks = 0
-        var completedMinutes = 0
-        state.put("dailyReadDate", today).put("dailyReadMinutes", usedToday).put("bookRotation", rotation)
-            .put(KEY_READ_PENDING_BATCH, batch)
+        var completedSeconds = 0
+        state.put("bookRotation", rotation).put(KEY_READ_PENDING_BATCH, batch)
         val names = mutableListOf<String>()
+        fun rejectedUpload() {
+            // An explicit refusal did not use the host's single daily batch. Keep this book queued.
+            if (oncePerDay && completedBooks == 0) state.put(HOST_READ_ATTEMPT_DATE, "")
+        }
         fun readingOutcome(failure: String? = null): Outcome {
-            val progress = "${names.joinToString("、")} · $completedMinutes 分钟"
+            val elapsed = AutoReadTimeLock.formatDuration(completedSeconds)
+            val progress = "${names.joinToString("、")} · $elapsed"
             val message = if (failure != null) {
                 failure + if (completedBooks > 0) "；本次已上报 $progress" else ""
             } else progress
-            val detail = JSONObject().put("图书", names.joinToString("、")).put("时长", "$completedMinutes 分钟")
-                .put("今日累计", "${usedToday + completedMinutes} 分钟")
+            val detail = JSONObject().put("图书", names.joinToString("、")).put("时长", elapsed)
+                .put("今日累计", AutoReadTimeLock.formatDuration(if (goalSeconds == null) usedToday + completedSeconds else observed))
+            if (goalMinutes != null) detail.put("每日目标", "$goalMinutes 分钟" + if (goalReached()) "（已达标）" else "")
             if (randomDuration) detail.put("随机时长", "每本 $durationMinutes 分钟")
             return Outcome(if (failure == null) "success" else "failed",
                 if (randomDuration) "随机每本 $durationMinutes 分钟；$message" else message, state, detail = detail)
         }
         for (offset in 0 until batchBooks.length()) {
-            val duration = minOf(durationMinutes, (dailyLimit - usedToday - completedMinutes).coerceAtLeast(0))
-            if (duration <= 0) break
             val book = batchBooks.optJSONObject(offset) ?: continue
             val bookId = book.optLong("bookId", if (usesRecentBooks) 0L else book.optLong("cloudBookId", 0L))
             if (bookId <= 0L) continue
+            if (goalSeconds != null) {
+                refreshGoal()?.let { return readingOutcome(it) }
+                state.put(AutoReadGoal.OBSERVED_SECONDS, observed)
+                if (goalReached() && completedBooks == 0) return skipAtGoal()
+                if (goalReached()) break
+            }
+            val duration = minOf(durationMinutes * 60, dailyLimitSeconds - usedToday - completedSeconds,
+                goalSeconds?.minus(observed) ?: Int.MAX_VALUE)
             val beforeSubmit = clock()
             if (AutoReadTimeLock.recordDate(beforeSubmit) != today) {
                 state.put("nextRunAtOverride", beforeSubmit + 60_000L)
@@ -706,37 +872,70 @@ object CloudTaskLocalRunner {
                 JSONObject()
                     .put("bookId", bookId)
                     .put("date", today)
-                    .put("duration", duration * 60)
+                    .put("duration", duration)
                     .put("verify", ""),
             ))
+            val remaining = JSONArray()
+            for (index in offset + 1 until batchBooks.length()) remaining.put(batchBooks.get(index))
+            val nextBatch = JSONObject(batch.toString()).put("remainingBooks", remaining)
+            val nextRotation = rotation + offset + 1
+            var submitted = state
             val result = runCatching { post(
                 request.optString("timeEndpoint").ifBlank { "rest/reader/update-read-time-by-date" },
                 payload,
                 {
-                    // Persist before submission: a lost response must not trigger another batch on restart.
-                    if (oncePerDay && state.optString(HOST_READ_ATTEMPT_DATE) != today) {
-                        state.put(HOST_READ_ATTEMPT_DATE, today)
-                        checkpoint(state)
-                    } else if (randomDuration) checkpoint(JSONObject(state.toString()))
+                    check(AutoReadTimeLock.recordDate(clock()) == today) { "已跨日，稍后重新检查阅读时长" }
+                    val firstAttempt = oncePerDay && state.optString(HOST_READ_ATTEMPT_DATE) != today
+                    if (firstAttempt || randomDuration || goalSeconds != null) {
+                        val attempt = JSONObject(state.toString())
+                        if (firstAttempt) attempt.put(HOST_READ_ATTEMPT_DATE, today)
+                        if (goalSeconds != null) {
+                            attempt.put("bookRotation", nextRotation)
+                                .put(KEY_READ_PENDING_BATCH, JSONObject(nextBatch.toString())
+                                    .put(AutoReadGoal.UNCONFIRMED_SECONDS, duration))
+                        }
+                        checkpoint(attempt)
+                        submitted = attempt
+                        if (firstAttempt) state.put(HOST_READ_ATTEMPT_DATE, today)
+                    }
                 }) }
-                .getOrElse { rethrowTaskStop(it); return readingOutcome("上报阅读时长失败：${it.message}") }
-            operationError(result)?.let { return readingOutcome("上报阅读时长失败：$it") }
+                .getOrElse {
+                    if (LocalTaskRequests.pausesAccount(it)) {
+                        rejectedUpload()
+                        return readingOutcome("阅微认证或限流 ${it.message}，阅读上报已暂停")
+                            .copy(result = "paused", pauseAccount = true)
+                    }
+                    rethrowTaskStop(it)
+                    return readingOutcome("上报阅读时长失败：${it.message}").copy(state = submitted)
+                }
+            if (goalSeconds != null) {
+                val code = (result.opt("code") as? Number)?.toString()?.toIntOrNull()
+                if (code == null || code in 500..599) {
+                    return readingOutcome("上报阅读时长结果待确认").copy(state = submitted)
+                }
+            }
+            operationError(result)?.let {
+                if (MerchantDeparture.explicitRejection(result) != null) rejectedUpload()
+                return readingOutcome("上报阅读时长失败：$it")
+            }
             completedBooks++
-            completedMinutes += duration
-            state.put("dailyReadMinutes", usedToday + completedMinutes).put("bookRotation", rotation + offset + 1)
-            val remaining = JSONArray()
-            for (index in offset + 1 until batchBooks.length()) remaining.put(batchBooks.get(index))
-            state.put(KEY_READ_PENDING_BATCH,
-                if (remaining.length() == 0) JSONObject() else JSONObject(batch.toString()).put("remainingBooks", remaining))
-            if (remaining.length() == 0 || usedToday + completedMinutes >= dailyLimit) {
-                state.put(AutoReadDuration.SELECTION, JSONObject())
+            completedSeconds += duration
+            observed += duration
+            val total = usedToday + completedSeconds
+            recordSeconds(total)
+            state.put("bookRotation", nextRotation)
+            val finished = offset == batchBooks.length() - 1 || total >= dailyLimitSeconds || goalReached()
+            if (finished) {
+                clearBatch()
+            } else {
+                state.put(KEY_READ_PENDING_BATCH, nextBatch)
             }
             checkpoint(state)
             names += book.optString("name").ifBlank { book.optString("bookName").ifBlank { "图书 $bookId" } }
+            if (finished) break
         }
         if (completedBooks == 0) return Outcome("failed", "没有找到可阅读的图书", state)
-        state.put(KEY_READ_PENDING_BATCH, JSONObject())
-        state.put(AutoReadDuration.SELECTION, JSONObject())
+        clearBatch()
         return readingOutcome()
     }
 
@@ -800,7 +999,7 @@ object CloudTaskLocalRunner {
             val count = (data.opt("todayPrayCount") as? Number)?.toString()?.toIntOrNull()
             if (count == null || count < 0) return BlessingCheck("今日祈禳次数无效", JSONObject())
         }
-        // B1/B2 expose no consumed flag. The daily lore is generated before its reward is claimed.
+        // The blessing has no consumed flag. Daily lore is generated before its reward is claimed.
         val reservedLuck = departure?.takeIf { activeType == BLESSING_LUCK }
         if (reservedLuck != null && !reservedLuck.loreGeneratedToday()) return skippedPrayer(MerchantDeparture.RESERVED_LUCK)
         if (blessing != null && reservedLuck == null) {
@@ -858,7 +1057,7 @@ object CloudTaskLocalRunner {
     /** Mutations require an unambiguous successful response; optInt/optBoolean coerce malformed values. */
     private fun automationError(body: JSONObject): String? {
         val code = (body.opt("code") as? Number)?.toString()?.toIntOrNull()
-        if (code != null && code in AUTH_OR_RATE_LIMIT) throw HttpResponseException(code, "")
+        if (code != null && code in LocalTaskRequests.pauseCodes) throw HttpResponseException(code, "")
         if (code == null) return "响应状态码无效"
         return operationError(body)
     }
@@ -876,22 +1075,29 @@ object CloudTaskLocalRunner {
         MerchantDeparture.explicitRejection(body) != null &&
             listOf("已领取", "已经领取", "已领过", "already claimed", "already received").any { message.contains(it, ignoreCase = true) }
 
-    private fun merchantHistorySettled(baseUrl: String, token: String, tripId: Long, transports: JSONArray?): MerchantTrip? {
-        val body = postReaMicro(baseUrl, token, JSONObject().put("page", 1).put("size", 20),
-            "rest/community/get-traveling-merchant-history")
-        val items = automationData(body).optJSONArray("items") ?: return null
-        val matched = (0 until items.length()).mapNotNull(items::optJSONObject).firstOrNull {
-            it.opt("id")?.toString()?.toLongOrNull() == tripId && it.optString("status").equals("SETTLED", ignoreCase = true)
-        } ?: return null
-        return parseMerchantTrip(JSONObject().put("trip", matched), transports)
+    private fun merchantHistory(baseUrl: String, token: String): Sequence<JSONObject> = sequence {
+        val size = 20
+        val seen = mutableSetOf<String>()
+        var page = 1
+        while (true) {
+            val history = automationData(postReaMicro(baseUrl, token, JSONObject().put("page", page).put("size", size),
+                "rest/community/get-traveling-merchant-history"))
+            val items = history.optJSONArray("items") ?: break
+            val trips = (0 until items.length()).mapNotNull(items::optJSONObject)
+                .filter { seen.add(it.optString("id").ifBlank { it.toString() }) }
+            if (trips.isEmpty()) break
+            yieldAll(trips.filter { it.optString("status").trim().equals("SETTLED", ignoreCase = true) }
+                .sortedByDescending { epochMillis(it.optLong("startTime")) })
+            val total = history.optLong("total", -1L)
+            val hasMore = if (total >= 0L) seen.size < total else items.length() >= size
+            if (!hasMore) break
+            page++
+        }
     }
-
-    private val AUTH_OR_RATE_LIMIT = setOf(401, 403, 429)
 
     private fun rethrowTaskStop(error: Throwable) {
         com.reamicro.fix.reload.TaskCancellation.rethrowIfCancelled(error)
-        if (error is HttpResponseException && error.statusCode in AUTH_OR_RATE_LIMIT ||
-            error is MerchantDeparture.CheckpointFailure) throw error
+        if (LocalTaskRequests.pausesAccount(error) || error is MerchantDeparture.CheckpointFailure) throw error
     }
 
     private fun skippedPrayer(reason: String) = BlessingCheck(
@@ -943,6 +1149,8 @@ object CloudTaskLocalRunner {
         checkpoint: (JSONObject) -> Unit, clock: () -> Long): Outcome {
         val baseUrl = credential.optString("baseUrl").ifBlank { return Outcome("failed", "阅微服务器地址为空") }
         val token = credential.optString("token").ifBlank { return Outcome("paused", "阅微登录凭据无效") }
+        val startedAt = clock()
+        val today = AutoReadTimeLock.recordDate(startedAt)
         val info = postReaMicro(
             baseUrl,
             token,
@@ -951,9 +1159,13 @@ object CloudTaskLocalRunner {
         )
         operationError(info)?.let { return Outcome("failed", "获取期物典当信息失败：$it") }
         val data = info.optJSONObject("data") ?: info
-        val remaining = data.optInt("remaining", 0).coerceAtLeast(0)
-        val maxPerDay = data.optInt("maxPerDay", 0).coerceAtLeast(0)
-        val usedToday = data.optInt("usedToday", 0).coerceAtLeast(0)
+        fun count(key: String) = data.opt(key)?.toString()?.toIntOrNull()?.takeIf { it >= 0 }
+        val remaining = count("remaining")
+        val maxPerDay = count("maxPerDay")
+        val usedToday = count("usedToday")
+        if (remaining == null || maxPerDay == null || usedToday == null || remaining != maxPerDay - usedToday) {
+            return Outcome("failed", "今日典当次数响应无效，稍后重新查询")
+        }
         val propId = data.opt("specialPropId")?.toString().orEmpty().trim()
         val propName = data.optString("specialPropName").ifBlank { "期物" }
 
@@ -961,24 +1173,26 @@ object CloudTaskLocalRunner {
             pawnPropCatalog(task),
             listOf(PawnPropChoice(propId, data.optString("specialPropName").trim(), data.optString("specialPropQuality"))),
         )
-        if (remaining <= 0) {
-            return Outcome("success", "今日可典当次数已用完（$usedToday/$maxPerDay）", pawnCatalogState(catalog), notify = false)
+        if (remaining == 0) {
+            return Outcome("success", "今日可典当次数已用完（$usedToday/$maxPerDay）",
+                pawnCatalogState(catalog).put(LocalTaskRequests.PAWN_EXHAUSTED_DATE, today))
         }
-        if (propId in forbiddenPawnPropIds(request)) {
-
+        if (propId.isBlank() || propId == "0") return Outcome("failed", "今日期物标识无效，稍后重新查询")
+        val forbidden = forbiddenPawnPropIds(request)
+        fun protectedItem(message: String) = Outcome("success", message,
+            pawnCatalogState(catalog).put(LocalTaskRequests.HOST_CHECK_AT, nextDailyRunAt("00:00", startedAt)))
+        if (propId in forbidden) {
             val hint = PROHIBITED_PAWN_PROP_HINTS[propId]
             val why = if (hint.isNullOrBlank()) "在禁当清单里" else "是$hint"
-            return Outcome("success", "今日期物「$propName」$why，跳过典当", pawnCatalogState(catalog), notify = false)
+            return protectedItem("今日期物「$propName」$why，跳过典当")
         }
-        val forbidden = forbiddenPawnPropIds(request)
-
         if ("name:$propName" in forbidden) {
             val hint = PROHIBITED_PAWN_PROP_HINTS["name:$propName"]
-            return Outcome("success", "今日期物「$propName」是$hint，跳过典当", pawnCatalogState(catalog), notify = false)
+            return protectedItem("今日期物「$propName」是$hint，跳过典当")
         }
 
         if (data.optString("specialPropQuality").trim().equals("RED", ignoreCase = true)) {
-            return Outcome("success", "今日期物「$propName」是红色品质，不自动典当", pawnCatalogState(catalog), notify = false)
+            return protectedItem("今日期物「$propName」是红色品质，不自动典当")
         }
         val materials = postReaMicro(
             baseUrl,
@@ -1001,11 +1215,11 @@ object CloudTaskLocalRunner {
             }
         }
         if (target == null) {
-            return Outcome("success", "背包里没有期物「$propName」，跳过典当", pawnCatalogState(catalog), notify = false)
+            return Outcome("success", "背包里没有期物「$propName」，跳过典当", pawnCatalogState(catalog))
         }
         val quantity = target.optInt("quantity", 0).coerceAtLeast(0)
         if (quantity <= 0) {
-            return Outcome("success", "期物「$propName」持有数量为 0，跳过典当", pawnCatalogState(catalog), notify = false)
+            return Outcome("success", "期物「$propName」持有数量为 0，跳过典当", pawnCatalogState(catalog))
         }
         val userPropId = target.opt("userPropId")?.toString()?.trim().orEmpty()
             .takeIf { it.isNotBlank() }
@@ -1013,40 +1227,48 @@ object CloudTaskLocalRunner {
         var successCount = 0
         var coin = 0L
         var failure: String? = null
-        val today = java.time.Instant.ofEpochMilli(clock()).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()
+        var pauseAccount = false
         val state = JSONObject().put("lastPawnDate", today).put("pawnUsedToday", usedToday).put("pawnLastCoin", 0L)
             .put(KEY_PAWN_PROP_CATALOG, catalog)
-        repeat(minOf(remaining, quantity)) {
-            if (failure != null) return@repeat
-            val pawn = runCatching {
+        while (successCount < minOf(remaining, quantity)) {
+            val pawn = try {
                 postReaMicro(
                     baseUrl,
                     token,
                     JSONObject().put("userPropId", userPropId.toLongOrNull() ?: userPropId),
                     request.optString("pawnEndpoint").ifBlank { "rest/community/pawn" },
+                    beforeSend = { check(AutoReadTimeLock.recordDate(clock()) == today) { "已跨日，需重新查询期物" } },
                 )
-            }.getOrElse {
-                failure = it.message ?: "典当请求失败"
-                return@repeat
+            } catch (error: Exception) {
+                com.reamicro.fix.reload.TaskCancellation.rethrowIfCancelled(error)
+                pauseAccount = LocalTaskRequests.pausesAccount(error)
+                failure = error.message ?: "典当请求失败"
+                break
             }
             val error = operationError(pawn)
             if (error != null) {
                 failure = error
-                return@repeat
+                break
             }
             val receipt = pawn.optJSONObject("data") ?: pawn
             val confirmedCoin = receipt.opt("coin")?.toString()?.toLongOrNull()
             if (receipt.opt("success") != true || confirmedCoin == null || confirmedCoin < 0L) {
                 failure = "典当回执未确认成功与金额，已停止本轮"
-                return@repeat
+                break
             }
             coin += confirmedCoin
             successCount++
             state.put("pawnUsedToday", usedToday + successCount).put("pawnLastCoin", coin)
+            if (successCount == remaining) state.put(LocalTaskRequests.PAWN_EXHAUSTED_DATE, today)
             checkpoint(state)
         }
+        val result = when {
+            pauseAccount -> "paused"
+            failure != null -> "failed"
+            else -> "success"
+        }
         if (successCount == 0) {
-            return Outcome("failed", "典当失败：${failure ?: "未知原因"}", state)
+            return Outcome(result, "典当失败：${failure ?: "未知原因"}", state, pauseAccount = pauseAccount)
         }
         val tail = if (failure != null) "（第 ${successCount + 1} 次中断：$failure）" else ""
         val detail = JSONObject()
@@ -1054,17 +1276,15 @@ object CloudTaskLocalRunner {
             .put("典当数量", "$successCount 件")
             .put("获得铜钱", "$coin 文")
             .put("今日次数", "${usedToday + successCount}/$maxPerDay")
-        return Outcome(if (failure == null) "success" else "failed", "典当「$propName」$successCount 件，获得铜钱 $coin 文$tail", state, detail = detail)
+        return Outcome(result, "典当「$propName」$successCount 件，获得铜钱 $coin 文$tail", state,
+            detail = detail, pauseAccount = pauseAccount)
     }
 
     internal fun postReaMicro(
         baseUrl: String, token: String, body: JSONObject, endpoint: String, beforeSend: () -> Unit = {},
     ): JSONObject {
-        com.reamicro.fix.reload.TaskCancellation.checkRequestCurrent()
-        if (Thread.currentThread().isInterrupted) throw InterruptedException("任务已中断，保留进度等待下次执行")
         val network = com.reamicro.fix.cloud.root.RootDirectNetwork.forRequest()
-        // A rejected request must not leave an unsent merchant action marked as awaiting confirmation.
-        beforeSend()
+        LocalTaskRequests.awaitTurn(beforeSend)
         val url = baseUrl.trimEnd('/') + "/" + endpoint.trimStart('/')
         val started = System.nanoTime()
         val raw = try {
@@ -1079,13 +1299,16 @@ object CloudTaskLocalRunner {
             )
         } catch (error: Exception) {
             runCatching {
-                com.reamicro.fix.cloud.root.RootNightDiagnostics.requestFailure(
+                com.reamicro.fix.cloud.root.RootTaskLog.requestFailure(
                     url, error, (System.nanoTime() - started) / 1_000_000L,
                 )
             }
             throw error
         }
-        return JSONObject(raw)
+        val response = JSONObject(raw)
+        val code = response.opt("code")?.toString()?.toIntOrNull()
+        if (code != null && code in LocalTaskRequests.pauseCodes) throw HttpResponseException(code, "")
+        return response
     }
 
     private fun businessError(body: JSONObject): String? {
@@ -1106,7 +1329,7 @@ object CloudTaskLocalRunner {
         val data = body.optJSONObject("data") ?: body
         val trip = data.optJSONObject("activeTrip") ?: data.optJSONObject("trip") ?: return MerchantTrip(hasTrip = false)
         val catalog = data.optJSONArray("transports") ?: fallbackTransports
-        val reportedTransport = trip.opt("transportId")?.toString()?.toLongOrNull()?.takeIf { it >= 0L }
+        val reportedTransport = MerchantTransport.reportedId(trip)
         val endTimeRaw = trip.optLong("endTime", 0L)
         val endTimeMs = if (endTimeRaw in 1 until 100_000_000_000L) endTimeRaw * 1_000L else endTimeRaw
         val startTimeRaw = trip.optLong("startTime", 0L)
@@ -1114,26 +1337,23 @@ object CloudTaskLocalRunner {
         return MerchantTrip(
             hasTrip = true,
             tripId = trip.opt("id")?.toString()?.toLongOrNull() ?: 0L,
-            status = trip.optString("status"),
+            status = trip.optString("status").trim(),
             startTimeMs = startTimeMs,
             endTimeMs = endTimeMs,
             settlementAmount = trip.optLong("settlementAmount", 0L),
-            principal = trip.optLong("principal", 0L),
-            eventTitle = trip.optString("eventTitle"),
-            eventContent = trip.optString("eventContent").ifBlank { trip.optString("content") },
+            principal = trip.opt("principal")?.toString()?.trim()?.toLongOrNull() ?: 0L,
+            eventTitle = (trip.opt("eventTitle") as? String).orEmpty(),
+            eventContent = (trip.opt("eventContent") as? String).orEmpty().ifBlank { trip.optString("content") },
 
-            cityCode = trip.optString("cityCode"),
-            transportId = trip.optLong("transportId", 0L),
+            cityCode = (trip.opt("cityCode") as? String).orEmpty().trim(),
+            transportId = reportedTransport ?: 0L,
 
             cityName = lookupName(data.optJSONArray("cities"), "code", trip.optString("cityCode"), "name"),
-            transportLabel = transportLabel(trip.optLong("transportId", 0L), catalog),
+            transportLabel = transportLabel(reportedTransport ?: 0L, catalog),
             transport = MerchantTransport.match(reportedTransport ?: 0L, catalog),
             reportedTransportId = reportedTransport,
-            rewards = trip.optLong("rewardTransportId").let { rewardId ->
-                val vehicle = if (rewardId > 0L) (0 until (catalog?.length() ?: 0)).mapNotNull { catalog?.optJSONObject(it) }
-                    .firstOrNull { it.optLong("id") == rewardId } else null
-                merchantRewardLabels(trip.optJSONObject("rewardTreasure"), rewardId > 0L, vehicle, trip.optJSONObject("rewardMaterial"))
-            },
+            rewardData = trip,
+            rewards = merchantRewardLabels(trip, catalog),
             blessingName = trip.optString("blessingName"),
             blessingEffectType = trip.optString("blessingEffectType"),
             blessingEffectValue = trip.optString("blessingEffectValue"),
@@ -1165,32 +1385,49 @@ object CloudTaskLocalRunner {
     }
 
     internal fun merchantProfitText(eventTitle: String, settlementAmount: Long, principal: Long): String {
-        val delta = settlementAmount - principal
-        val profit = if (delta >= 0L) "收益 +$delta" else "亏损 $delta"
         val title = eventTitle.ifBlank { "行商" }
-        return "$title · $profit"
+        return "$title · ${merchantDeltaText(settlementAmount - principal)}"
     }
+
+    private fun merchantDeltaText(delta: Long): String = if (delta >= 0L) "收益 +$delta" else "亏损 $delta"
 
     internal fun merchantSettlementText(trip: MerchantTrip): String {
         if (trip.rewards.isEmpty()) return merchantProfitText(trip.eventTitle, trip.settlementAmount, trip.principal)
-        val heading = if (trip.settlementAmount == trip.principal) trip.eventTitle.ifBlank { "行商" }
-            else merchantProfitText(trip.eventTitle, trip.settlementAmount, trip.principal)
-        return "$heading · ${trip.rewards.joinToString("、")}"
+        val event = trip.eventTitle.ifBlank { "行商" }
+        val heading = event.takeUnless { it.startsWith("【获得") && trip.rewards.any { reward -> reward.startsWith("【获得") } }
+        val profit = if (trip.settlementAmount != trip.principal) {
+            merchantDeltaText(trip.settlementAmount - trip.principal)
+        } else null
+        return (listOfNotNull(heading, profit) + trip.rewards).joinToString(" · ")
     }
 
-    internal fun acquiredMerchantRewards(receipt: JSONObject): List<String> {
-        val vehicle = receipt.optJSONObject("acquiredTransport")
-        return merchantRewardLabels(receipt.optJSONObject("acquiredTreasure"), vehicle != null, vehicle, receipt.optJSONObject("acquiredMaterial"))
-    }
-
-    private fun merchantRewardLabels(treasure: JSONObject?, hasVehicle: Boolean, vehicle: JSONObject?, material: JSONObject?): List<String> = buildList {
+    private fun merchantRewardLabels(trip: JSONObject?, catalog: JSONArray?, receipt: JSONObject? = null): List<String> = buildList {
+        val vehicle = receipt?.optJSONObject("acquiredTransport")
+        val rewardId = vehicle?.optLong("id")?.takeIf { it > 0L } ?: trip?.optLong("rewardTransportId") ?: 0L
+        if (vehicle != null || rewardId > 0L) {
+            val entry = catalog?.let { list ->
+                (0 until list.length()).asSequence().mapNotNull(list::optJSONObject)
+                    .firstOrNull { rewardId > 0L && it.optLong("id") == rewardId }
+            }
+            val type = MerchantTransport.from(vehicle?.optString("transportType")).takeUnless { it == MerchantTransport.NONE }
+                ?: MerchantTransport.from(entry?.optString("transportType"))
+            val label = when (type) {
+                MerchantTransport.HORSE -> "马"
+                MerchantTransport.SHIP -> "船"
+                MerchantTransport.NONE -> merchantPrizeTag.find(trip?.optString("eventTitle").orEmpty())
+                    ?.groupValues?.get(1)?.takeIf { it == "马" || it == "船" } ?: "奖励"
+            }
+            val name = (vehicle?.opt("name") as? String)?.takeIf { it.isNotBlank() } ?: entry?.opt("name") as? String
+            val eventName = trip?.optString("eventTitle")?.substringAfter("【获得$label】", "").orEmpty()
+            add("【获得$label】" + name.orEmpty().ifBlank { eventName })
+        }
+        val treasure = receipt?.optJSONObject("acquiredTreasure") ?: trip?.optJSONObject("rewardTreasure")
         val treasureName = treasure?.opt("name") as? String
-        val vehicleName = vehicle?.opt("name") as? String
-        if (!treasureName.isNullOrBlank()) add("宝物「$treasureName」")
-        else if (hasVehicle) add(if (vehicleName.isNullOrBlank()) "舆舸奖励" else "舆舸「$vehicleName」")
+        if (!treasureName.isNullOrBlank()) add("【获得宝物】$treasureName")
+        val material = receipt?.optJSONObject("acquiredMaterial") ?: trip?.optJSONObject("rewardMaterial")
         val materialName = material?.opt("name") as? String
         val count = material?.optLong("quantity") ?: 0L
-        if (!materialName.isNullOrBlank() && count > 0L) add("期物「$materialName」×$count")
+        if (!materialName.isNullOrBlank() && count > 0L) add("$materialName×$count")
     }
 
     private fun formatMerchantEpoch(epochMs: Long): String =
@@ -1219,6 +1456,7 @@ object CloudTaskLocalRunner {
                 name,
                 speed.takeIf { it != 0L }?.let { "速度 ${if (it > 0) "+" else ""}$it%" },
                 trait.takeIf { it.isNotBlank() },
+                "剩余 ${item.optLong("rentalUses").coerceAtLeast(0L)} 次".takeIf { item.optString("traitCode") == "RENTAL" },
             ).joinToString(" · ")
         }
         return "车马 $transportId"
@@ -1254,11 +1492,15 @@ object CloudTaskLocalRunner {
         val transportLabel: String = "",
         val transport: MerchantTransport = MerchantTransport.NONE,
         val reportedTransportId: Long? = null,
+        val rewardData: JSONObject? = null,
         val rewards: List<String> = emptyList(),
         val blessingName: String = "",
         val blessingEffectType: String = "",
         val blessingEffectValue: String = "",
-    )
+    ) {
+        fun config(): MerchantConfig? = MerchantConfig(cityCode, reportedTransportId ?: -1L, principal)
+            .takeIf { it.isComplete }
+    }
 
     internal data class Outcome(
         val result: String,
@@ -1267,6 +1509,7 @@ object CloudTaskLocalRunner {
         val notify: Boolean = true,
 
         val detail: JSONObject = JSONObject(),
+        val pauseAccount: Boolean = false,
     )
 
     internal const val REAMICRO_BASE_URL = "https://api.reamicro.zhendong.ltd/"
@@ -1277,7 +1520,7 @@ object CloudTaskLocalRunner {
     internal const val KEY_LORE_PRAYER_ATTEMPT_DATE = "lorePrayerAttemptDate"
 
     internal val PROHIBITED_PAWN_PROP_HINTS = mapOf(
-        // B1 TempleWay.materials: LUCK 1/15/3, SAFETY 12/14/4, WEALTH 12/10/2.
+        // TempleWay.materials: LUCK 1/15/3, SAFETY 12/14/4, WEALTH 12/10/2.
         "1" to "祈禳消耗物品",
         "2" to "祈禳消耗物品",
         "3" to "祈禳消耗物品",
@@ -1387,10 +1630,11 @@ object CloudTaskLocalRunner {
         token: String,
         baseUrl: String = REAMICRO_BASE_URL,
         request: JSONObject = JSONObject(),
+        known: JSONObject = JSONObject(),
     ): PawnCatalogFetch {
         if (token.isBlank()) throw IllegalStateException("阅微登录凭据无效")
         val errors = mutableListOf<String>()
-        var catalog = JSONObject()
+        var catalog = known
         runCatching {
             val info = postReaMicro(
                 baseUrl,
@@ -1411,7 +1655,10 @@ object CloudTaskLocalRunner {
                     ),
                 ),
             )
-        }.onFailure { errors += "当日期物：${it.message ?: "读取失败"}" }
+        }.onFailure {
+            rethrowTaskStop(it)
+            errors += "当日期物：${it.message ?: "读取失败"}"
+        }
         runCatching {
             val materials = postReaMicro(
                 baseUrl,
@@ -1424,7 +1671,10 @@ object CloudTaskLocalRunner {
                 ?: materials.optJSONArray("materials")
                 ?: JSONArray()
             catalog = mergePawnPropCatalog(catalog, bagPawnPropChoices(list))
-        }.onFailure { errors += "背包：${it.message ?: "读取失败"}" }
+        }.onFailure {
+            rethrowTaskStop(it)
+            errors += "背包：${it.message ?: "读取失败"}"
+        }
         return PawnCatalogFetch(catalog, errors.takeIf { it.isNotEmpty() }?.joinToString("；"))
     }
 
@@ -1440,7 +1690,7 @@ object CloudTaskLocalRunner {
     )
 
     internal fun hostExpectedTransportType(routeType: String): String =
-        if (routeType.trim() == "LAND") "HORSE" else "SHIP"
+        if (routeType.trim().equals("LAND", ignoreCase = true)) "HORSE" else "SHIP"
 
     internal fun merchantCityAccepts(
         city: MerchantCityOption,
@@ -1458,11 +1708,15 @@ object CloudTaskLocalRunner {
         val transportType: String,
         val carryingCapacity: Long,
         val speedPercent: Long,
-    )
+        val rentalUses: Long? = null,
+    ) {
+        val available: Boolean get() = owned && rentalUses != 0L
+        fun rentalNote(): String = rentalUses?.let { "，租借「$label」剩余 $it 次" }.orEmpty()
+    }
 
     internal fun selectableMerchantTransports(
         transports: List<MerchantTransportOption>,
-    ): List<MerchantTransportOption> = transports.filter { it.owned }
+    ): List<MerchantTransportOption> = transports.filter { it.available }
 
     internal fun merchantTransportChoices(
         transports: List<MerchantTransportOption>,
@@ -1480,7 +1734,43 @@ object CloudTaskLocalRunner {
 
         val noTransportCapacity: Long,
         val error: String?,
-    )
+    ) {
+        fun transport(id: Long): MerchantTransportOption? = transports.firstOrNull { it.id == id.toString() }
+
+        fun updated(data: JSONObject): MerchantOptionsFetch {
+            if (!data.has("cities") && !data.has("transports") && !data.has("noTransportCapacity")) return this
+            val fresh = merchantOptions(data)
+            return copy(
+                cities = if (data.optJSONArray("cities") != null) fresh.cities else cities,
+                transports = if (data.optJSONArray("transports") != null) fresh.transports else transports,
+                noTransportCapacity = data.optLong("noTransportCapacity", noTransportCapacity),
+            )
+        }
+
+        fun capacityFor(id: Long): Long = if (id == 0L) noTransportCapacity
+            else transport(id)?.takeIf { it.available }?.carryingCapacity ?: 0L
+
+        fun departureError(config: MerchantConfig): String? {
+            val city = cities.firstOrNull { it.code == config.cityCode }
+            val vehicle = transport(config.transportId)
+            return when {
+                !config.isComplete -> merchantStartHint(config)
+                city == null || city.routeType.isBlank() -> "未查到城池路线，请刷新城池"
+                config.transportId > 0L && vehicle?.available != true -> "所选车马不可用，请刷新车马"
+                !merchantCityAccepts(city, vehicle) -> "所选车马与路线不匹配"
+                config.principal < MerchantTransport.MIN_PRINCIPAL -> "本金或运力不足 10 铜"
+                config.principal > (vehicle?.carryingCapacity ?: noTransportCapacity) -> "本金超过当前运力"
+                else -> null
+            }
+        }
+
+        fun restoreMessage(config: MerchantConfig, nextTrip: Boolean = false): String {
+            val vehicle = transport(config.transportId)?.label ?: "徒步"
+            val city = cities.firstOrNull { it.code == config.cityCode }?.label ?: config.cityCode
+            val action = if (nextTrip) "下一趟改用" else "改用"
+            return "租借次数已耗尽，$action$vehicle，城池 $city，本金 ${config.principal} 铜"
+        }
+    }
 
     internal fun fetchMerchantOptions(
         token: String,
@@ -1489,7 +1779,10 @@ object CloudTaskLocalRunner {
         if (token.isBlank()) throw IllegalStateException("阅微登录凭据无效")
         val info = postReaMicro(baseUrl, token, JSONObject(), "rest/community/get-traveling-merchant")
         operationError(info)?.let { throw IllegalStateException(it) }
-        val data = info.optJSONObject("data") ?: info
+        return merchantOptions(info.optJSONObject("data") ?: info)
+    }
+
+    internal fun merchantOptions(data: JSONObject): MerchantOptionsFetch {
         val cities = data.optJSONArray("cities") ?: JSONArray()
         val transports = data.optJSONArray("transports") ?: JSONArray()
         val trip = data.optJSONObject("activeTrip")
@@ -1501,28 +1794,32 @@ object CloudTaskLocalRunner {
                     MerchantCityOption(
                         code = code,
                         label = city.optString("name").trim().ifBlank { code },
-                        requiredTransportType = city.optString("requiredTransportType").trim(),
-                        routeType = city.optString("routeType").trim(),
+                        requiredTransportType = (city.opt("requiredTransportType") as? String).orEmpty().trim().uppercase(),
+                        routeType = (city.opt("routeType") as? String).orEmpty().trim().uppercase(),
                         baseDurationMinutes = city.optLong("baseDurationMinutes", 0L),
                     )
                 }
             },
             transports = (0 until transports.length()).mapNotNull { index ->
                 transports.optJSONObject(index)?.let { transport ->
-                    val id = transport.opt("id")?.toString().orEmpty().trim()
+                    val id = transport.opt("id")?.toString()?.toLongOrNull()?.takeIf { it > 0L }?.toString()
+                        ?: return@mapNotNull null
                     MerchantTransportOption(
                         id = id,
                         label = transport.optString("name").trim().ifBlank { id },
-                        owned = transport.optBoolean("owned", false),
-                        transportType = transport.optString("transportType").trim(),
+                        owned = transport.opt("owned") == true,
+                        transportType = transport.optString("transportType").trim().uppercase(),
                         carryingCapacity = transport.optLong("carryingCapacity", 0L),
                         speedPercent = transport.optLong("speedPercent", 0L),
+                        rentalUses = if (transport.optString("traitCode").trim().equals("RENTAL", ignoreCase = true)) {
+                            transport.opt("rentalUses")?.toString()?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        } else null,
                     )
                 }
             },
             activeCityCode = trip?.optString("cityCode").orEmpty().trim(),
             activeTransportId = trip?.optLong("transportId", 0L) ?: 0L,
-            noTransportCapacity = data.optLong("noTransportCapacity", 0L),
+            noTransportCapacity = data.optLong("noTransportCapacity", MerchantTransport.DEFAULT_CAPACITY),
             error = null,
         )
     }

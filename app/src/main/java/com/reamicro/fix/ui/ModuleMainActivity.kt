@@ -137,13 +137,16 @@ import com.reamicro.fix.cloud.local.LocalTaskAccount
 import com.reamicro.fix.cloud.local.LocalTaskCredentials
 import com.reamicro.fix.cloud.local.localTaskAccount
 import com.reamicro.fix.cloud.local.AutoReadDuration
+import com.reamicro.fix.cloud.local.AutoReadGoal
 import com.reamicro.fix.cloud.local.LocalTaskRecord
 import com.reamicro.fix.cloud.local.LocalTaskRunner
 import com.reamicro.fix.cloud.local.LocalTaskStore
+import com.reamicro.fix.cloud.local.MerchantTransport
 import com.reamicro.fix.cloud.local.localTaskFromJson
 import com.reamicro.fix.cloud.local.localTaskRecordFromJson
 import com.reamicro.fix.cloud.local.localTaskRuntimeState
 import com.reamicro.fix.cloud.local.nextLocalTaskAt
+import com.reamicro.fix.cloud.local.accountRequestPauseUntil
 import com.reamicro.fix.cloud.root.RootModuleStatus
 import com.reamicro.fix.cloud.root.RootTaskBridge
 import com.reamicro.fix.hook.LOCAL_AUTOMATION_TASKS
@@ -155,6 +158,8 @@ import com.reamicro.fix.notification.CloudTaskNotifications
 import com.reamicro.fix.notification.LiveNotificationRenderer
 import com.reamicro.fix.notification.NotificationDeviceCapabilities
 import com.reamicro.fix.notification.NotificationRecord
+import com.reamicro.fix.notification.MerchantPreviewResult
+import com.reamicro.fix.notification.WishResultPreview
 import com.reamicro.fix.notification.NotificationRecordStore
 import com.reamicro.fix.notification.NotificationStyle
 import com.reamicro.fix.notification.NotificationStyleConfig
@@ -275,6 +280,7 @@ class ModuleMainActivity : ComponentActivity() {
     private var tasksAccount by mutableStateOf<String?>(null)
     private val accountsUi = ModuleAccountsUi()
     private val nicknameRefreshAttempts = mutableMapOf<String, String>()
+    private var nicknameRetryAt = 0L
     private var nicknameRefreshJob: Job? = null
     private fun accountLabel(id: String): String = accounts.firstOrNull { it.id == id }?.label ?: id
     private fun visibleRecords(): List<ModuleRecordRow> = recordRows.value.filter { recordsAccount == null || it.accountId == recordsAccount }
@@ -363,6 +369,7 @@ class ModuleMainActivity : ComponentActivity() {
 
     private val recordsNavigationRequest = mutableIntStateOf(0)
     private val homeNavigationRequest = mutableIntStateOf(0)
+    private var openNotificationRecords = false
 
     private val splashExit = ModuleSplashExit(this)
     private val uiRefreshLifetime = SupervisorJob()
@@ -497,11 +504,12 @@ class ModuleMainActivity : ComponentActivity() {
                 recordsNavigationRequest.intValue++
                 incoming.action = Intent.ACTION_MAIN
             }
-            LiveNotificationRenderer.ACTION_OPEN_MODULE -> {
+            LiveNotificationRenderer.ACTION_OPEN_MODULE, CloudTaskNotifications.ACTION_OPEN_NOTIFICATION_RECORDS -> {
                 textDialog.value = null
                 editorDialog.value = null
                 accountsUi.close()
                 exitRecordSelection()
+                openNotificationRecords = incoming.action == CloudTaskNotifications.ACTION_OPEN_NOTIFICATION_RECORDS
                 homeNavigationRequest.intValue++
                 incoming.action = Intent.ACTION_MAIN
             }
@@ -520,7 +528,10 @@ class ModuleMainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        nicknameRefreshAttempts.clear()
+        if (nicknameRefreshJob?.isActive != true && SystemClock.elapsedRealtime() >= nicknameRetryAt) {
+            nicknameRefreshAttempts.clear()
+            nicknameRetryAt = SystemClock.elapsedRealtime() + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
+        }
         aboutEffectResumed.value = true
         notificationStyleConfig = NotificationStyleStore.read(applicationContext)
         notificationCapabilities = NotificationStyleStore.inspectCapabilities(applicationContext)
@@ -630,11 +641,13 @@ class ModuleMainActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         val rows = taskAccounts.flatMap { account ->
             val accountId = account.id
-            val tasks = accounts.getJSONObject(accountId).getJSONObject("tasks")
+            val rawAccount = accounts.getJSONObject(accountId)
+            val tasks = rawAccount.getJSONObject("tasks")
             val checkin = tasks.optJSONObject("yeshe_checkin") ?: JSONObject()
+            val pausedUntil = rawAccount.accountRequestPauseUntil()
             tasks.keys().asSequence().mapNotNull { type ->
                 val rawTask = tasks.optJSONObject(type) ?: return@mapNotNull null
-                val task = localTaskFromJson(type, rawTask).copy(accountGeneration = account.generation)
+                val task = localTaskFromJson(type, rawTask, pausedUntil).copy(accountGeneration = account.generation)
                 val state = localTaskRuntimeState(rawTask)
                 val spec = specOf(task.taskType)
                 val effectiveNext = nextLocalTaskAt(task, state, checkin, now) ?: 0L
@@ -765,7 +778,7 @@ class ModuleMainActivity : ComponentActivity() {
         LaunchedEffect(overlayOpen, aboutEffectResumed.value) {
             if (!overlayOpen && aboutEffectResumed.value) showPendingNotificationPermission()
         }
-        val userScrollEnabled = themeConfig.effectivePageUserScroll && isMainRoute && !overlayOpen && !taskDragging && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsDeleting
+        val userScrollEnabled = themeConfig.effectivePageUserScroll && isMainRoute && !overlayOpen && !taskDragging && !taskSortPopupOpen && !accountFilterPopupOpen && !recordsSelecting && !recordsDeleting
         BackHandler(enabled = isMainRoute && recordsSelecting && !overlayOpen && !recordsDeleting) { exitRecordSelection() }
         LaunchedEffect(pagerState.settledPage) {
             tab.intValue = pagerState.settledPage
@@ -849,6 +862,8 @@ class ModuleMainActivity : ComponentActivity() {
         LaunchedEffect(homeNavigationRequest.intValue) {
             if (homeNavigationRequest.intValue > 0) {
                 while (backStack.size > 1) backStack.removeLastOrNull()
+                if (openNotificationRecords) backStack.add(ModuleRoute.NotificationRecords)
+                openNotificationRecords = false
             }
         }
         val currentPage = selectedPage.coerceIn(0, TAB_TITLE_RES.lastIndex)
@@ -906,14 +921,31 @@ class ModuleMainActivity : ComponentActivity() {
             CouiIcons.Filled.Setting,
             CouiIcons.Filled.Info,
         ) else emptyList()
+        val recordSelectionToolbar: @Composable () -> Unit = {
+            ModuleSelectionDeleteBar(
+                canDelete = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
+                systemBottomInset = true,
+                backdrop = if (recordBackdrop) backdrop else null,
+                onDelete = { recordsDeleteConfirmation = true },
+            )
+        }
         val couiBottomBar: @Composable () -> Unit = {
-            CouiModuleBottomBar(
-                titles = tabTitles,
-                outlinedIcons = couiOutlinedIcons,
-                filledIcons = couiFilledIcons,
-                selectedIndex = currentPage,
-                onSelect = animateToTab,
-                visible = themeConfig.effectiveShowNavigation,
+            ModuleBottomBarTransition(
+                selectionActive = currentPage == TAB_RECORDS && recordsSelecting,
+                hasNavigationBar = themeConfig.effectiveShowNavigation,
+                selectionBar = recordSelectionToolbar,
+                navigationBar = { navVisible ->
+                    Box(modifier = Modifier.fillMaxWidth().moduleBottomNavShowHide(navVisible)) {
+                        CouiModuleBottomBar(
+                            titles = tabTitles,
+                            outlinedIcons = couiOutlinedIcons,
+                            filledIcons = couiFilledIcons,
+                            selectedIndex = currentPage,
+                            onSelect = { if (navVisible) animateToTab(it) },
+                            visible = themeConfig.effectiveShowNavigation,
+                        )
+                    }
+                },
             )
         }
         val mainContent: @Composable (PaddingValues) -> Unit = { padding ->
@@ -958,48 +990,64 @@ class ModuleMainActivity : ComponentActivity() {
                     else -> configListState
                 }
                 val pageNavIcon: @Composable () -> Unit = {
-                    if (page == TAB_RECORDS && recordsSelecting) {
-                        ModuleToolbarAction(
-                            icon = ModuleActionIcon.Close,
-                            description = uiText(R.string.records_selection_exit),
-                            onClick = ::exitRecordSelection,
-                            enabled = !recordsDeleting,
-                        )
+                    if (page == TAB_RECORDS) {
+                        ModuleSelectionActionSwap(
+                            selecting = recordsSelecting,
+                            label = "recordsSelectionNavIcon",
+                        ) { selecting ->
+                            if (selecting) {
+                                ModuleToolbarAction(
+                                    icon = ModuleActionIcon.Close,
+                                    description = uiText(R.string.records_selection_exit),
+                                    onClick = ::exitRecordSelection,
+                                    enabled = !recordsDeleting,
+                                )
+                            }
+                        }
                     }
                 }
                 val pageActions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-                    if (page == TAB_RECORDS && recordsSelecting) {
-                        val visible = visibleRecords()
-                        val allSelected = visible.isNotEmpty() && visible.all { it.key in selectedRecordKeys }
-                        ModuleToolbarAction(
-                            icon = ModuleActionIcon.SelectAll,
-                            description = uiText(if (allSelected) R.string.records_deselect_all else R.string.records_select_all),
-                            onClick = {
-                                selectedRecordKeys = if (allSelected) emptySet()
-                                else visible.mapTo(linkedSetOf()) { it.key }
-                            },
-                            enabled = !recordsDeleting,
-                        )
-                        ModuleToolbarAction(
-                            icon = ModuleActionIcon.Delete,
-                            description = uiText(R.string.records_delete_action),
-                            onClick = { recordsDeleteConfirmation = true },
-                            enabled = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
-                            tint = moduleDangerColor(),
-                        )
-                    } else if (page == TAB_RECORDS || page == TAB_TASKS) {
-                        val selectedAccountId = if (page == TAB_RECORDS) recordsAccount else tasksAccount
+                    if (page == TAB_RECORDS) {
+                        ModuleSelectionActionSwap(
+                            selecting = recordsSelecting,
+                            label = "recordsSelectionActions",
+                        ) { selecting ->
+                            if (selecting) {
+                                val visible = visibleRecords()
+                                val allSelected = visible.isNotEmpty() && visible.all { it.key in selectedRecordKeys }
+                                ModuleToolbarAction(
+                                    icon = if (allSelected) ModuleActionIcon.Close else ModuleActionIcon.SelectAll,
+                                    description = uiText(
+                                        if (allSelected) R.string.records_deselect_all else R.string.records_select_all,
+                                    ),
+                                    onClick = {
+                                        selectedRecordKeys = if (allSelected) emptySet()
+                                        else visible.mapTo(linkedSetOf()) { it.key }
+                                    },
+                                    enabled = !recordsDeleting,
+                                )
+                            } else {
+                                ModuleAccountFilterAction(
+                                    accounts = accounts,
+                                    selectedAccountId = recordsAccount,
+                                    onSelectAccount = { id ->
+                                        exitRecordSelection()
+                                        recordsAccount = id
+                                    },
+                                    onManageAccounts = { accountsUi.show(AccountDialog.Manage) },
+                                    enabled = !overlayOpen && !taskDragging && !pullRefreshing,
+                                    canActivate = page == currentPage && pagerState.settledPage == page &&
+                                        !isNavigating && !pagerState.isScrollInProgress &&
+                                        !overlayOpen && !taskDragging && !pullRefreshing,
+                                    onExpandedChange = { accountFilterPopupOpen = it },
+                                )
+                            }
+                        }
+                    } else if (page == TAB_TASKS) {
                         ModuleAccountFilterAction(
                             accounts = accounts,
-                            selectedAccountId = selectedAccountId,
-                            onSelectAccount = { id ->
-                                if (page == TAB_RECORDS) {
-                                    exitRecordSelection()
-                                    recordsAccount = id
-                                } else {
-                                    tasksAccount = id
-                                }
-                            },
+                            selectedAccountId = tasksAccount,
+                            onSelectAccount = { id -> tasksAccount = id },
                             onManageAccounts = { accountsUi.show(AccountDialog.Manage) },
                             enabled = !overlayOpen && !taskDragging && !pullRefreshing,
                             canActivate = page == currentPage && pagerState.settledPage == page &&
@@ -1007,7 +1055,7 @@ class ModuleMainActivity : ComponentActivity() {
                                 !overlayOpen && !taskDragging && !pullRefreshing,
                             onExpandedChange = { accountFilterPopupOpen = it },
                         )
-                        if (page == TAB_TASKS) ModuleTaskSortAction(
+                        ModuleTaskSortAction(
                             mode = taskOrder.mode,
                             onSelect = ::setTaskSortMode,
                             enabled = taskRows.value.isNotEmpty() &&
@@ -1367,13 +1415,21 @@ class ModuleMainActivity : ComponentActivity() {
                     bottomBar = {
                         if (isMainRoute) {
                             Box(Modifier.then(if (recordBackdrop) Modifier.layerBackdrop(bottomBackdrop) else Modifier)) {
-                                ModuleBottomBar(
-                                    titles = tabTitles,
-                                    icons = TAB_ICONS,
-                                    selectedIndex = currentPage,
-                                    onSelect = animateToTab,
-                                    config = themeConfig,
-                                    backdrop = backdrop,
+                                ModuleBottomBarTransition(
+                                    selectionActive = currentPage == TAB_RECORDS && recordsSelecting,
+                                    hasNavigationBar = themeConfig.effectiveShowNavigation,
+                                    selectionBar = recordSelectionToolbar,
+                                    navigationBar = { navVisible ->
+                                        ModuleBottomBar(
+                                            titles = tabTitles,
+                                            icons = TAB_ICONS,
+                                            selectedIndex = currentPage,
+                                            onSelect = animateToTab,
+                                            config = themeConfig,
+                                            backdrop = backdrop,
+                                            visible = navVisible,
+                                        )
+                                    },
                                 )
                             }
                         }
@@ -1392,6 +1448,10 @@ class ModuleMainActivity : ComponentActivity() {
         listState: LazyListState,
     ) {
         val list = visibleRecords()
+        val selectionProgress by rememberSelectionModeProgress(
+            selecting = recordsSelecting,
+            enterDelayMs = if (themeConfig.effectiveShowNavigation) ModuleSelectionMotion.NAV_HANDOFF_DELAY_MS else 0L,
+        )
         LaunchedEffect(recordsAccount, scrollBehavior) {
             listState.scrollToItem(0)
             scrollBehavior?.state?.heightOffset = 0f
@@ -1446,7 +1506,7 @@ class ModuleMainActivity : ComponentActivity() {
                         if (index == 0 || dayLabel(list[index - 1].record.at) != day) {
                             GroupTitle(day)
                         }
-                        RecordCard(row)
+                        RecordCard(row, selectionProgress = { selectionProgress })
                     }
                 }
             }
@@ -1454,7 +1514,10 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun RecordCard(row: ModuleRecordRow) {
+    private fun RecordCard(
+        row: ModuleRecordRow,
+        selectionProgress: () -> Float,
+    ) {
         val record = row.record
         val failed = record.result != "success"
         val selected = row.key in selectedRecordKeys
@@ -1464,12 +1527,12 @@ class ModuleMainActivity : ComponentActivity() {
         val dangerColor = moduleDangerColor()
         val targetBackground = when {
             deleting -> if (coui) dangerColor.copy(alpha = 0.14f) else colors.errorContainer
-            selected -> if (coui) CouiTheme.colorScheme.accent.copy(alpha = if (CouiTheme.isDark) 0.22f else 0.14f) else colors.tertiaryContainer
+            selected -> moduleSelectionRowColor()
             else -> moduleCardColor()
         }
         val background by animateColorAsState(
             targetValue = targetBackground,
-            animationSpec = tween(140),
+            animationSpec = tween(ModuleSelectionMotion.BOTTOM_MENU_FADE_MS),
             label = "recordSelectionSurface",
         )
         val haptic = LocalHapticFeedback.current
@@ -1500,29 +1563,31 @@ class ModuleMainActivity : ComponentActivity() {
                 }
             },
             trailing = {
-                if (recordsSelecting) {
-                    ModuleCheckbox(
-                        checked = selected,
-                        onCheckedChange = { toggleRecordSelection(row.key) },
-                        enabled = !recordsDeleting,
-                        modifier = Modifier.semantics {
-                            contentDescription = "${accountLabel(row.accountId)} ${taskTitle(record.taskType)} ${formatDateTime(record.at)}"
-                        },
-                    )
-                } else if (coui) {
-                    CouiText(
-                        text = formatClock(record.at),
-                        kind = CouiTextKind.ItemSummary,
-                        color = moduleSecondaryTextColor(),
-                        maxLines = 1,
-                    )
-                } else {
-                    Text(
-                        formatClock(record.at),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight(550),
-                        color = moduleSecondaryTextColor(),
-                    )
+                ModuleSelectionTrailingSlot(
+                    selecting = recordsSelecting,
+                    progress = selectionProgress,
+                    checked = selected,
+                    enabled = !recordsDeleting,
+                    onCheckedChange = { toggleRecordSelection(row.key) },
+                    checkboxModifier = Modifier.semantics {
+                        contentDescription = "${accountLabel(row.accountId)} ${taskTitle(record.taskType)} ${formatDateTime(record.at)}"
+                    },
+                ) {
+                    if (coui) {
+                        CouiText(
+                            text = formatClock(record.at),
+                            kind = CouiTextKind.ItemSummary,
+                            color = moduleSecondaryTextColor(),
+                            maxLines = 1,
+                        )
+                    } else {
+                        Text(
+                            formatClock(record.at),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight(550),
+                            color = moduleSecondaryTextColor(),
+                        )
+                    }
                 }
             },
             description = accountLabel(row.accountId) + record.message.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty(),
@@ -1532,7 +1597,7 @@ class ModuleMainActivity : ComponentActivity() {
                     else showRecordDetail(row.accountId, record)
                 }
             },
-            onLongPress = selectRecord,
+            onLongPress = if (recordsSelecting) null else selectRecord,
         )
     }
 
@@ -1902,18 +1967,20 @@ class ModuleMainActivity : ComponentActivity() {
         rootSyncError.value = ""
         runBg(
             work = {
-                runCatching {
+                val result = runCatching {
                     check(RootTaskBridge.isEnabled(applicationContext)) {
                         applicationContext.getString(R.string.root_sync_disabled)
                     }
-                    RootTaskBridge.synchronize(applicationContext) to System.currentTimeMillis()
+                    RootTaskBridge.synchronize(applicationContext)
                 }
+                result to inspectAfterRootAction(result.exceptionOrNull())
             },
-            then = { result ->
+            then = { (result, status) ->
                 rootSyncing.value = false
                 rootBusy.value = false
-                result.onSuccess { (active, at) ->
-                    rootSyncedAt.value = at
+                rootUi.value = status
+                result.onSuccess { active ->
+                    rootSyncedAt.value = if (active) System.currentTimeMillis() else 0L
                     toast(uiText(if (active) R.string.root_sync_success else R.string.root_sync_stopped))
                 }.onFailure {
                     rootSyncError.value = it.message ?: it.javaClass.simpleName
@@ -2269,7 +2336,7 @@ class ModuleMainActivity : ComponentActivity() {
         val editor = TaskEditor(accountId, task, spec)
         fun put(label: String, value: String) {
             editor.values[label] = value
-            if (label in setOf(FIELD_DURATION, FIELD_READ_MIN, FIELD_READ_MAX, FIELD_BOOKS, FIELD_DRAW_LIMIT)) {
+            if (label in setOf(FIELD_DURATION, FIELD_READ_MIN, FIELD_READ_MAX, AutoReadGoal.MINUTES, FIELD_BOOKS, FIELD_DRAW_LIMIT)) {
                 editor.textFields[label] = TextFieldState(initialText = value)
             }
         }
@@ -2279,6 +2346,8 @@ class ModuleMainActivity : ComponentActivity() {
             put(FIELD_READ_RANDOM, task.randomReadDuration.toString())
             put(FIELD_READ_MIN, task.minReadDurationMinutes.toString())
             put(FIELD_READ_MAX, task.maxReadDurationMinutes.toString())
+            put(AutoReadGoal.ENABLED, task.stopAtReadGoal.toString())
+            put(AutoReadGoal.MINUTES, task.dailyReadGoalMinutes.toString())
             put(FIELD_BOOKS, task.books.joinToString("\n") { "${it.bookId}|${it.name}" })
         }
         if (spec?.rewardTriggered == true) {
@@ -2288,20 +2357,12 @@ class ModuleMainActivity : ComponentActivity() {
         if (spec?.taskType == "courtyard_care") {
             put(FIELD_COURTYARD_WATERING, task.courtyardWateringEnabled.toString())
             put(FIELD_COURTYARD_FEEDING, task.courtyardFeedingEnabled.toString())
+            put(FIELD_COURTYARD_RENEW_FLOWERS, task.courtyardRenewFlowers.toString())
+            put(FIELD_COURTYARD_RENEW_FISH, task.courtyardRenewFish.toString())
         }
         if (spec?.taskType == "pawn") {
             put(FIELD_PAWN, task.forbiddenPawnPropIds.sorted().joinToString(","))
             editor.multiOptions[FIELD_PAWN] = pawnOptionsFromState(accountId)
-
-            runBg(work = { runCatching { fetchPawnOptions(accountId, task.accountGeneration) } }, then = { result ->
-                if (editorDialog.value !== editor) return@runBg
-                val updated = result.getOrNull()
-                if (updated != null) {
-                    editor.multiOptions[FIELD_PAWN] = updated
-                } else {
-                    toast(result.exceptionOrNull()?.message ?: uiText(R.string.error_pawn_load))
-                }
-            })
         }
         if (spec?.merchant == true) {
             put(FIELD_CITY, task.merchantCityCode)
@@ -2309,17 +2370,21 @@ class ModuleMainActivity : ComponentActivity() {
             put(FIELD_TRANSPORT, task.merchantTransportId.toString())
 
             editor.merchantLoading = true
-            runBg(work = { runCatching { fetchMerchantChoices(accountId, task.accountGeneration) } }, then = { result ->
+            runBg(work = { runCatching { fetchMerchantChoices(accountId, task) } }, then = { result ->
                 if (editorDialog.value !== editor) return@runBg
                 editor.merchantLoading = false
-                val fetched = result.getOrNull()
-                if (fetched == null) {
+                val choices = result.getOrNull()
+                if (choices == null) {
                     toast(result.exceptionOrNull()?.message ?: uiText(R.string.error_merchant_load))
                 } else {
-                    editor.merchantCities = fetched.cities
-                    editor.merchantTransports = fetched.transports
-                    editor.merchantOptionsLoaded = true
-                    editor.merchantNoTransportCapacity = fetched.noTransportCapacity
+                    val (fetched, previous) = choices
+                    editor.merchantOptions = fetched
+                    if (previous != null && restored == null && !editor.saving) {
+                        editor.values[FIELD_CITY] = previous.cityCode
+                        editor.values[FIELD_TRANSPORT] = previous.transportId.toString()
+                        editor.values[FIELD_PRINCIPAL] = previous.principal.toString()
+                        editor.restoredTransport = previous.transportId.toString()
+                    }
                 }
             })
         }
@@ -2359,54 +2424,43 @@ class ModuleMainActivity : ComponentActivity() {
         }
     }
 
-    private fun fetchPawnOptions(accountId: String, generation: String): List<ModulePawnOption> {
+    private fun fetchPawnOptions(accountId: String, generation: String): Pair<List<ModulePawnOption>, String?> {
         val pawnStore = LocalTaskStore { applicationContext }
-        check(pawnStore.accountGeneration(accountId) == generation) { "账号已变更，请重新打开配置" }
-        val token = pawnStore.token(accountId)
-        if (token.isBlank()) {
-            throw IllegalStateException(uiText(R.string.error_credential_invalid))
+        val fetched = pawnStore.requestAccountData(accountId, generation) {
+            val token = pawnStore.token(accountId)
+            check(token.isNotBlank()) { uiText(R.string.error_credential_invalid) }
+            val known = CloudTaskLocalRunner.pawnPropCatalog(pawnStore.runtimeState(accountId, "pawn"))
+            CloudTaskLocalRunner.fetchPawnPropCatalog(token, known = known)
         }
-        val fetched = CloudTaskLocalRunner.fetchPawnPropCatalog(token)
-        fetched.error?.let { reason ->
-            runOnUiThread { toast(uiText(R.string.toast_pawn_partial, reason)) }
-        }
-
-        val fresh = fetched.catalog.keys().asSequence().mapNotNull { propId ->
-            fetched.catalog.optJSONObject(propId)?.let { entry ->
-                CloudTaskLocalRunner.PawnPropChoice(
-                    propId,
-                    entry.optString("name"),
-                    entry.optString("quality"),
-                )
-            }
-        }.toList()
-        val state = pawnStore.runtimeState(accountId, "pawn")
-        val merged = CloudTaskLocalRunner.mergePawnPropCatalog(
-            state.optJSONObject(CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG) ?: JSONObject(),
-            fresh,
-        )
-        val patch = JSONObject().put(CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG, merged)
+        val patch = JSONObject().put(CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG, fetched.catalog)
             .put(com.reamicro.fix.cloud.local.LocalTaskRuntimeMerge.ACCOUNT_CONTEXT, generation)
         pawnStore.recordState(accountId, "pawn", patch)
-        return CloudTaskLocalRunner.pawnPropChoices(patch).map {
-            ModulePawnOption(it.propId, it.name, cloudTaskQualityColor(it.quality), it.hint)
-        }
+        check(pawnStore.accountGeneration(accountId) == generation) { "账号已变更，请重新打开配置" }
+        return pawnOptionsFromState(accountId) to fetched.error
     }
 
-    private fun fetchMerchantChoices(accountId: String, generation: String): CloudTaskLocalRunner.MerchantOptionsFetch {
+    private fun fetchMerchantChoices(
+        accountId: String,
+        task: LocalTask,
+    ): Pair<CloudTaskLocalRunner.MerchantOptionsFetch, CloudTaskLocalRunner.MerchantConfig?> {
         val store = LocalTaskStore { applicationContext }
-        check(store.accountGeneration(accountId) == generation) { "账号已变更，请重新打开配置" }
-        val token = store.token(accountId)
-        return CloudTaskLocalRunner.fetchMerchantOptions(token).also {
-            check(store.accountGeneration(accountId) == generation) { "账号已变更，请重新打开配置" }
+        val options = store.requestAccountData(accountId, task.accountGeneration) {
+            CloudTaskLocalRunner.fetchMerchantOptions(store.token(accountId))
         }
+        val state = store.runtimeState(accountId, task.taskType)
+        check(store.accountGeneration(accountId) == task.accountGeneration) { "账号已变更，请重新打开配置" }
+        val selected = options.transport(task.merchantTransportId)
+        val exhausted = selected?.rentalUses == 0L || selected == null &&
+            MerchantTransport.rental(state, task.merchantTransportId)?.optLong("rentalUses") == 0L
+        val previous = if (exhausted) MerchantTransport.beforeRental(state, options) else null
+        return options to previous?.takeIf { options.departureError(it) == null }
     }
 
     private fun saveTaskEdits(editor: TaskEditor) {
         if (editor.saving || editor.multiOpenLabel != null || editorDialog.value !== editor) return
         val values = editor.values.mapValues { (key, value) -> editor.textFields[key]?.text?.toString() ?: value }
         val fields = values.mapValues { (_, value) -> { value } }
-        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields, editor.merchantTransports.takeIf { editor.merchantOptionsLoaded })
+        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields, editor.merchantOptions?.transports)
         if (draft == null) {
             toast(uiText(R.string.error_invalid_fields))
             return
@@ -2705,6 +2759,20 @@ class ModuleMainActivity : ComponentActivity() {
             },
         )
     }
+    private fun inspectAfterRootAction(failure: Throwable?): RootModuleStatus {
+        if (failure is com.reamicro.fix.cloud.root.RootAccessException) {
+            return RootModuleStatus(access = failure.report, error = failure.report.detail)
+        }
+        return runCatching {
+            RootTaskBridge.inspect(applicationContext, authorizationTimeoutSeconds = 15)
+        }.getOrElse { error ->
+            (RootTaskBridge.lastInspection ?: RootModuleStatus()).copy(
+                inspectionComplete = false,
+                error = error.message ?: error.javaClass.simpleName,
+            )
+        }
+    }
+
     private fun rootAction(block: () -> String) {
         if (rootBusy.value) {
             toast(uiText(R.string.execution_operation_pending))
@@ -2714,24 +2782,18 @@ class ModuleMainActivity : ComponentActivity() {
         runBg(
             work = {
                 val result = runCatching(block)
-                val failure = result.exceptionOrNull()
-                val status = if (failure is com.reamicro.fix.cloud.root.RootAccessException) {
-                    com.reamicro.fix.cloud.root.RootModuleStatus(access = failure.report, error = failure.report.detail)
-                } else {
-                    runCatching { RootTaskBridge.inspect(applicationContext) }.getOrElse { error ->
-                        (RootTaskBridge.lastInspection ?: com.reamicro.fix.cloud.root.RootModuleStatus()).copy(
-                            inspectionComplete = false,
-                            error = error.message ?: error.javaClass.simpleName,
-                        )
-                    }
-                }
+                val status = inspectAfterRootAction(result.exceptionOrNull())
                 result to status
             },
             then = { (result, status) ->
                 rootBusy.value = false
                 toast(result.getOrElse { it.message ?: it.javaClass.simpleName })
                 rootUi.value = status
-                if (result.isSuccess && !status.inspectionComplete) toast(status.error)
+                if (result.isSuccess) {
+                    rootSyncError.value = ""
+                    rootSyncedAt.value = 0L
+                    if (!status.inspectionComplete) toast(status.error)
+                }
                 refresh()
             },
         )
@@ -2765,6 +2827,7 @@ class ModuleMainActivity : ComponentActivity() {
         RootModuleDialog(
             show = rootModuleDialog.value, busy = rootBusy.value, status = rootUi.value,
             lastError = RootTaskBridge.lastOperationError(applicationContext),
+            customSuPath = RootTaskBridge.customSuPath(applicationContext),
             onClose = { rootModuleDialog.value = false },
             onInstall = { rootModuleDialog.value = false; rootAction { RootTaskBridge.installOrUpdate(uiContext) } },
             onSuPath = { rootModuleDialog.value = false; suPathDialog.value = TextFieldState(RootTaskBridge.customSuPath(applicationContext)) },
@@ -2821,6 +2884,8 @@ class ModuleMainActivity : ComponentActivity() {
                                 result.onSuccess {
                                     suPathDialog.value = null
                                     rootUi.value = null
+                                    rootSyncError.value = ""
+                                    rootSyncedAt.value = 0L
                                 }.onFailure { toast(it.message.orEmpty()) }
                             },
                         )
@@ -2870,7 +2935,9 @@ class ModuleMainActivity : ComponentActivity() {
         val spec = editor.spec
         val autoRead = remember(editor) { if (spec?.autoRead == true) editor.autoReadDrafts() else null }
         val randomRead = editor.values[FIELD_READ_RANDOM] == "true"
-        val valid = autoRead == null || (autoRead.validDuration(randomRead) && autoRead.parsedBooks.isValid)
+        val stopAtGoal = editor.values[AutoReadGoal.ENABLED] == "true"
+        val valid = autoRead == null || (autoRead.validDuration(randomRead) && autoRead.parsedBooks.isValid &&
+            (!stopAtGoal || autoRead.goalMinutes != null))
         val taskTextStyles = MiuixTheme.textStyles.copy(
             body2 = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 20.sp),
         )
@@ -2911,6 +2978,8 @@ class ModuleMainActivity : ComponentActivity() {
                 if (autoRead != null) {
                     AutoReadTaskEditor(
                         randomRead = randomRead,
+                        stopAtGoal = stopAtGoal,
+                        onStopAtGoalChange = { if (!editor.saving) editor.values[AutoReadGoal.ENABLED] = it.toString() },
                         fallbackFixedMinutes = editor.task.durationMinutes,
                         timeOfDay = editor.values[FIELD_TIME].orEmpty(),
                         drafts = autoRead,
@@ -2933,22 +3002,21 @@ class ModuleMainActivity : ComponentActivity() {
                     )
                 }
                 if (spec?.taskType == "courtyard_care") {
-                    ModuleSwitchPreference(
-                        title = uiText(R.string.task_courtyard_watering),
-                        summary = uiText(R.string.task_courtyard_watering_hint),
-                        checked = editor.values[FIELD_COURTYARD_WATERING] == "true",
-                        enabled = !editor.saving,
-                        onCheckedChange = { if (!editor.saving) editor.values[FIELD_COURTYARD_WATERING] = it.toString() },
-                        insideMargin = taskEditorRowPadding(),
-                    )
-                    ModuleSwitchPreference(
-                        title = uiText(R.string.task_courtyard_feeding),
-                        summary = uiText(R.string.task_courtyard_feeding_hint),
-                        checked = editor.values[FIELD_COURTYARD_FEEDING] == "true",
-                        enabled = !editor.saving,
-                        onCheckedChange = { if (!editor.saving) editor.values[FIELD_COURTYARD_FEEDING] = it.toString() },
-                        insideMargin = taskEditorRowPadding(),
-                    )
+                    @Composable
+                    fun option(field: String, title: Int, hint: Int) {
+                        ModuleSwitchPreference(
+                            title = uiText(title),
+                            summary = uiText(hint),
+                            checked = editor.values[field] == "true",
+                            enabled = !editor.saving,
+                            onCheckedChange = { if (!editor.saving) editor.values[field] = it.toString() },
+                            insideMargin = taskEditorRowPadding(),
+                        )
+                    }
+                    option(FIELD_COURTYARD_WATERING, R.string.task_courtyard_watering, R.string.task_courtyard_watering_hint)
+                    option(FIELD_COURTYARD_FEEDING, R.string.task_courtyard_feeding, R.string.task_courtyard_feeding_hint)
+                    option(FIELD_COURTYARD_RENEW_FLOWERS, R.string.task_courtyard_renew_flowers, R.string.task_courtyard_renew_flowers_hint)
+                    option(FIELD_COURTYARD_RENEW_FISH, R.string.task_courtyard_renew_fish, R.string.task_courtyard_renew_fish_hint)
                 }
                 if (spec?.rewardTriggered == true) {
                     Text(
@@ -3064,6 +3132,7 @@ class ModuleMainActivity : ComponentActivity() {
         emptyLabel: String,
         choices: List<DropdownChoice>,
         enabled: Boolean,
+        unknownLabel: String = value.ifBlank { emptyLabel },
         onSelect: (String) -> Unit,
     ) {
         val focusManager = LocalFocusManager.current
@@ -3074,14 +3143,14 @@ class ModuleMainActivity : ComponentActivity() {
             var expanded by remember { mutableStateOf(false) }
             val canOpen = enabled && choices.isNotEmpty()
             val couiColors = CouiPageDefaults.themeColors()
-            val selectedLabel = choices.firstOrNull { it.value == value }?.label ?: value.ifBlank { emptyLabel }
-            val menuItems = remember(choices, value, emptyLabel, known, enabled) {
+            val selectedLabel = choices.firstOrNull { it.value == value }?.label ?: unknownLabel
+            val menuItems = remember(choices, value, unknownLabel, known, enabled) {
                 buildList {
                     if (!known) {
                         add(
                             CouiMenuItem<String?>(
                                 value = null,
-                                text = value.ifBlank { emptyLabel },
+                                text = unknownLabel,
                                 selected = true,
                                 enabled = false,
                             ),
@@ -3143,7 +3212,7 @@ class ModuleMainActivity : ComponentActivity() {
             return
         }
         val entry = DropdownEntry(buildList {
-            if (!known) add(DropdownItem(text = value.ifBlank { emptyLabel }, enabled = false, selected = true))
+            if (!known) add(DropdownItem(text = unknownLabel, enabled = false, selected = true))
             choices.forEach { choice ->
                 add(DropdownItem(text = choice.label, enabled = enabled, selected = choice.value == value, onClick = { onSelect(choice.value) }))
             }
@@ -3205,7 +3274,8 @@ class ModuleMainActivity : ComponentActivity() {
             title = uiText(R.string.field_city),
             summary = when {
                 loading -> uiText(R.string.merchant_cities_loading)
-                selectedCity != null -> uiText(R.string.merchant_estimate, formatMerchantDuration(selectedCity, selectedTransport))
+                selectedCity != null && selectedTransport?.available != false ->
+                    uiText(R.string.merchant_estimate, formatMerchantDuration(selectedCity, selectedTransport))
                 else -> uiText(R.string.merchant_cities_count, compatible.size)
             },
             value = editor.values[FIELD_CITY].orEmpty(),
@@ -3236,42 +3306,32 @@ class ModuleMainActivity : ComponentActivity() {
         // 选择与当前城池不兼容的车马后，下面的 onSelect 会清空城池并重新展示兼容城池。
         val compatible = CloudTaskLocalRunner.merchantTransportChoices(editor.merchantTransports, selectedCity)
 
-        val selected = compatible.firstOrNull { it.id == editor.values[FIELD_TRANSPORT].orEmpty() }
-        val isNoTransport = editor.values[FIELD_TRANSPORT].orEmpty().let { it.isBlank() || it == MERCHANT_NO_TRANSPORT }
+        val id = editor.values[FIELD_TRANSPORT].orEmpty().ifBlank { MERCHANT_NO_TRANSPORT }
+        val selected = editor.merchantTransports.firstOrNull { it.id == id }
+        fun label(option: CloudTaskLocalRunner.MerchantTransportOption): String =
+            option.rentalUses?.let { uiText(R.string.merchant_rental_remaining, option.label, it) } ?: option.label
         ChoiceDropdownField(
             title = uiText(R.string.field_transport),
             summary = when {
                 loading -> uiText(R.string.merchant_transports_loading)
-                selected != null -> uiText(R.string.merchant_transport_stats, selected.speedPercent, selected.carryingCapacity)
-
-                isNoTransport -> uiText(R.string.merchant_transport_capacity_only, editor.merchantNoTransportCapacity)
+                editor.restoredTransport == id -> uiText(R.string.merchant_rental_fallback,
+                    selected?.label ?: uiText(R.string.merchant_on_foot), editor.principalScale().upper)
+                selected?.rentalUses == 0L -> uiText(R.string.merchant_rental_depleted)
+                selected?.available == true -> uiText(R.string.merchant_transport_stats, selected.speedPercent, selected.carryingCapacity)
+                id == MERCHANT_NO_TRANSPORT -> uiText(R.string.merchant_transport_capacity_only, editor.merchantNoTransportCapacity)
                 else -> uiText(R.string.merchant_transports_count, compatible.size)
             },
-            value = editor.values[FIELD_TRANSPORT].orEmpty().ifBlank { MERCHANT_NO_TRANSPORT },
+            value = id,
+            unknownLabel = selected?.let(::label) ?: id,
             emptyLabel = uiText(R.string.merchant_transport_none),
             choices = listOf(DropdownChoice(MERCHANT_NO_TRANSPORT, uiText(R.string.merchant_transport_none))) +
-                compatible.map { DropdownChoice(it.id, it.label) },
-            enabled = !editor.saving,
-            onSelect = { id ->
-                if (editor.saving) return@ChoiceDropdownField
-                if (id == MERCHANT_NO_TRANSPORT) {
-                    editor.values[FIELD_TRANSPORT] = MERCHANT_NO_TRANSPORT
-
-                    val current = editor.merchantCities.firstOrNull { it.code == editor.values[FIELD_CITY].orEmpty() }
-                    if (current != null && !cityAccepts(current, null)) {
-                        editor.values[FIELD_CITY] = ""
-                    }
-                    return@ChoiceDropdownField
-                }
-                editor.values[FIELD_TRANSPORT] = id
-                val transport = compatible.firstOrNull { it.id == id } ?: return@ChoiceDropdownField
-                val current = editor.merchantCities.firstOrNull {
-                    it.code == editor.values[FIELD_CITY].orEmpty()
-                }
-
-                if (current != null && !cityAccepts(current, transport)) {
-                    editor.values[FIELD_CITY] = ""
-                }
+                compatible.map { DropdownChoice(it.id, label(it)) },
+            enabled = !editor.saving && !loading && editor.merchantOptions != null,
+            onSelect = { newId ->
+                if (editor.saving || newId == id) return@ChoiceDropdownField
+                val options = editor.merchantOptions ?: return@ChoiceDropdownField
+                editor.restoredTransport = null
+                selectMerchantTransport(editor.values, options, newId.toLong())
             },
         )
     }
@@ -3351,22 +3411,19 @@ class ModuleMainActivity : ComponentActivity() {
     private fun MultiSelectOverlay(editor: TaskEditor, label: String, show: Boolean, onDismissFinished: () -> Unit) {
         val options = editor.multiOptions[label].orEmpty()
         val picked = editor.pawnDraft
-        var refreshing by remember { mutableStateOf(false) }
 
-        LaunchedEffect(label) {
-            refreshing = true
+        LaunchedEffect(editor, label) {
+            if (editor.pawnLoading || editor.pawnLoaded) return@LaunchedEffect
+            editor.pawnLoading = true
             runBg(
-                work = { runCatching { fetchPawnOptions(editor.accountId, editor.task.accountGeneration) } },
-                then = { result ->
+                work = { fetchPawnOptions(editor.accountId, editor.task.accountGeneration) },
+                then = { (updated, error) ->
                     if (editorDialog.value !== editor) return@runBg
-                    refreshing = false
-                    val updated = result.getOrNull()
-                    if (result.isFailure) {
-                        toast(result.exceptionOrNull()?.message ?: uiText(R.string.error_list_load))
-                    } else if (updated != null) {
-                        editor.multiOptions[label] = updated
-                    }
+                    editor.multiOptions[label] = updated
+                    editor.pawnLoaded = error == null
+                    if (error != null) toast(uiText(R.string.toast_pawn_partial, error))
                 },
+                onFinish = { editor.pawnLoading = false },
             )
         }
 
@@ -3390,7 +3447,7 @@ class ModuleMainActivity : ComponentActivity() {
                 uiContext = uiContext,
                 options = options,
                 picked = picked,
-                refreshing = refreshing,
+                refreshing = editor.pawnLoading,
                 enabled = !editor.saving,
             )
         }
@@ -3437,16 +3494,20 @@ class ModuleMainActivity : ComponentActivity() {
         runCatching { startActivity(intent) }.onFailure { requestNotificationPermission() }
     }
 
-    private fun sendProgressPreviewNotification() {
-        if (LiveNotificationRenderer.sendProgressPreview(applicationContext)) {
+    private fun sendProgressPreviewNotification(taskType: String?, transport: MerchantTransport) {
+        val sent = if (taskType == null) LiveNotificationRenderer.sendProgressPreview(applicationContext)
+            else LiveNotificationRenderer.sendTaskProgressPreview(applicationContext, taskType, transport)
+        if (sent) {
             toast(uiText(R.string.toast_notification_test_sent))
         } else {
             toast(uiText(R.string.permission_notification_denied))
         }
     }
 
-    private fun sendResultPreviewNotification() {
-        runBg(work = { LiveNotificationRenderer.sendResultPreview(applicationContext) }, then = { sent ->
+    private fun sendResultPreviewNotification(taskType: String?, merchantResult: MerchantPreviewResult) {
+        runBg(work = {
+            LiveNotificationRenderer.sendResultPreview(applicationContext, taskType ?: WishResultPreview.TASK_TYPE, merchantResult)
+        }, then = { sent ->
             toast(uiText(if (sent) R.string.toast_notification_test_sent else R.string.permission_notification_denied))
         })
     }
@@ -3600,21 +3661,22 @@ class ModuleMainActivity : ComponentActivity() {
 
         val textFields = mutableStateMapOf<String, TextFieldState>()
         val multiOptions = mutableStateMapOf<String, List<ModulePawnOption>>()
+        var pawnLoading by mutableStateOf(false)
+        var pawnLoaded = false
 
-        var merchantCities: List<CloudTaskLocalRunner.MerchantCityOption> by mutableStateOf(emptyList())
-        var merchantTransports: List<CloudTaskLocalRunner.MerchantTransportOption> by mutableStateOf(emptyList())
-
-        var merchantNoTransportCapacity: Long by mutableLongStateOf(0L)
+        var merchantOptions by mutableStateOf<CloudTaskLocalRunner.MerchantOptionsFetch?>(null)
+        val merchantCities get() = merchantOptions?.cities.orEmpty()
+        val merchantTransports get() = merchantOptions?.transports.orEmpty()
+        val merchantNoTransportCapacity get() = merchantOptions?.noTransportCapacity ?: 0L
+        var restoredTransport: String? by mutableStateOf(null)
 
         fun principalScale(): MerchantPrincipalScale {
-            val id = values[FIELD_TRANSPORT].orEmpty()
-            val capacity = if (id.isBlank() || id == MERCHANT_NO_TRANSPORT) merchantNoTransportCapacity
-                else merchantTransports.firstOrNull { it.owned && it.id == id }?.carryingCapacity ?: 0L
-            return MerchantPrincipalScale(MERCHANT_MIN_PRINCIPAL, capacity)
+            val id = values[FIELD_TRANSPORT]?.toLongOrNull() ?: 0L
+            val capacity = merchantOptions?.capacityFor(id) ?: 0L
+            return MerchantPrincipalScale(MerchantTransport.MIN_PRINCIPAL, capacity)
         }
 
         var merchantLoading: Boolean by mutableStateOf(false)
-        var merchantOptionsLoaded = false
 
         val pawnDraft = mutableStateListOf<String>()
         var multiOpenLabel: String? by mutableStateOf(null)
@@ -3624,6 +3686,7 @@ class ModuleMainActivity : ComponentActivity() {
             minState = textFields.getValue(FIELD_READ_MIN),
             maxState = textFields.getValue(FIELD_READ_MAX),
             booksState = textFields.getValue(FIELD_BOOKS),
+            goalState = textFields.getValue(AutoReadGoal.MINUTES),
         )
 
         fun saveDraft(): Bundle = Bundle().apply {
@@ -3683,6 +3746,8 @@ class ModuleMainActivity : ComponentActivity() {
         const val FIELD_DRAW_CUSTOM_TIME = "drawAtCustomTime"
         const val FIELD_COURTYARD_WATERING = LocalTaskStore.KEY_COURTYARD_WATERING
         const val FIELD_COURTYARD_FEEDING = LocalTaskStore.KEY_COURTYARD_FEEDING
+        const val FIELD_COURTYARD_RENEW_FLOWERS = LocalTaskStore.KEY_COURTYARD_RENEW_FLOWERS
+        const val FIELD_COURTYARD_RENEW_FISH = LocalTaskStore.KEY_COURTYARD_RENEW_FISH
         const val FIELD_PAWN = "forbiddenPawnPropIds"
         const val FIELD_CITY = "merchantCityCode"
         const val FIELD_PRINCIPAL = "merchantPrincipal"
@@ -3690,7 +3755,6 @@ class ModuleMainActivity : ComponentActivity() {
 
         const val MERCHANT_NO_TRANSPORT = "0"
 
-        const val MERCHANT_MIN_PRINCIPAL = 10L
         const val FIELD_BLESSING = "blessingType"
     }
 }

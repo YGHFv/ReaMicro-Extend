@@ -359,7 +359,7 @@ internal fun SubpageBackButton(onClick: () -> Unit) {
                 imageVector = CouiIcons.Outlined.Back,
                 contentDescription = description,
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(24.dp)
                     .graphicsLayer { scaleX = if (rtl) -1f else 1f },
                 tint = CouiTheme.colorScheme.onSurface,
             )
@@ -373,7 +373,7 @@ internal fun SubpageBackButton(onClick: () -> Unit) {
             symbol = if (glass) MiuixIcons.Symbol.ChevronBackward else MiuixIcons.Symbol.Back,
             opticalSpec = if (glass) ToolbarBackOpticalSpecs.GlassBack else ToolbarBackOpticalSpecs.StandardBack,
             description = stringResource(R.string.action_back),
-            iconSize = if (glass) 28.dp else 24.dp,
+            iconSize = ModuleDeskClockBarSpec.IconSize,
             tint = if (glass) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.onBackground,
             mirrorRtl = rtl,
         )

@@ -3,6 +3,7 @@ package com.reamicro.fix.cloud.root
 import com.reamicro.fix.cloud.local.LocalTask
 import com.reamicro.fix.cloud.local.LocalTaskRecord
 import com.reamicro.fix.cloud.local.LocalTaskRepository
+import com.reamicro.fix.cloud.local.LocalTaskRequests
 import com.reamicro.fix.cloud.local.LocalTaskRuntimeMerge
 import com.reamicro.fix.cloud.local.LocalTaskStore
 import com.reamicro.fix.cloud.local.LocalTaskAccountBundle
@@ -12,6 +13,7 @@ import com.reamicro.fix.cloud.local.applyLocalTaskExecution
 import com.reamicro.fix.cloud.local.applyLocalTaskRecordDeletionCounts
 import com.reamicro.fix.cloud.local.applyLocalTaskRecordsSnapshot
 import com.reamicro.fix.cloud.local.clearLocalTaskRecordsBefore
+import com.reamicro.fix.cloud.local.expiredTaskRecordsThrough
 import com.reamicro.fix.cloud.local.localTaskFromJson
 import com.reamicro.fix.cloud.local.localTaskRuntimeState
 import com.reamicro.fix.cloud.local.localTaskAccountStateCurrent
@@ -19,7 +21,10 @@ import com.reamicro.fix.cloud.local.mergeLocalTaskSnapshot
 import com.reamicro.fix.cloud.local.mergeRestoredLocalTaskRecords
 import com.reamicro.fix.cloud.local.nextLocalTaskAt
 import com.reamicro.fix.cloud.local.normalizeModuleMerchantConfig
+import com.reamicro.fix.cloud.local.pruneLocalTaskRecords
 import com.reamicro.fix.cloud.local.recoveredAutoReadSchedule
+import com.reamicro.fix.cloud.local.recoveredCourtyardSchedule
+import com.reamicro.fix.cloud.local.accountRequestPauseUntil
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -40,11 +45,16 @@ internal class RootTaskRepository(
     private var cachedStamp: Triple<Any?, FileTime, Long>? = null
     private var cachedRoot: JSONObject? = null
     private var cachedText: String? = null
+    private var cachedExpiry: Long? = null
 
     override fun accountIds(): List<String> = access { accounts(it).keys().asSequence().toList() }
     override fun list(accountId: String): List<LocalTask> = access { root ->
-        val tasks = account(root, accountId)?.optJSONObject("tasks") ?: return@access emptyList()
-        tasks.keys().asSequence().mapNotNull { type -> tasks.optJSONObject(type)?.let { localTaskFromJson(type, it) } }.toList()
+        val account = account(root, accountId) ?: return@access emptyList()
+        val tasks = account.optJSONObject("tasks") ?: return@access emptyList()
+        val pausedUntil = account.accountRequestPauseUntil()
+        tasks.keys().asSequence().mapNotNull { type ->
+            tasks.optJSONObject(type)?.let { localTaskFromJson(type, it, pausedUntil) }
+        }.toList()
     }
     fun accountLabel(accountId: String): String = access { root ->
         account(root, accountId)?.let { com.reamicro.fix.cloud.local.localTaskAccount(accountId, it).label } ?: accountId
@@ -72,6 +82,17 @@ internal class RootTaskRepository(
             val account = account(root, accountId) ?: return@access
             if (!localTaskAccountStateCurrent(account, state)) return@access
             val current = task(root, accountId, task.taskType) ?: return@access
+            // A tap while this run was in flight is satisfied by its successful commit.
+            if (record.result == "success" && current.optLong("configUpdatedAt") == task.configUpdatedAt) {
+                val pending = root.optJSONArray("requests")
+                if (pending != null) for (index in pending.length() - 1 downTo 0) {
+                    val request = pending.optJSONObject(index) ?: continue
+                    if (request.optString("accountId") == accountId && request.optString("taskType") == task.taskType &&
+                        request.optString("accountGeneration") == account.optString("accountGeneration")) {
+                        pending.remove(index)
+                    }
+                }
+            }
             applyLocalTaskExecution(current, task, state)
             appendLocalTaskRecord(account, record)
             root.put("lastRunAt", record.at)
@@ -152,6 +173,10 @@ internal class RootTaskRepository(
                     val source = incoming.optJSONObject(accountId) ?: return@forEach
                     val target = account(root, accountId) ?: JSONObject().also { accounts(root).put(accountId, it) }
                     target.put("accountGeneration", source.optString("accountGeneration"))
+                    val pause = source.optLong(LocalTaskRequests.PAUSED_UNTIL)
+                    if (pause > target.optLong(LocalTaskRequests.PAUSED_UNTIL)) {
+                        target.put(LocalTaskRequests.PAUSED_UNTIL, pause)
+                    }
                     target.put("nickname", source.optString("nickname")).put("remark", source.optString("remark"))
                     applyLocalTaskRecordDeletionCounts(target, source)
                     clearLocalTaskRecordsBefore(target, source.optLong("recordsClearedAt"))
@@ -199,6 +224,12 @@ internal class RootTaskRepository(
                 ) { "账号或任务已删除，拒绝排入旧请求" }
             }
             val requests = root.optJSONArray("requests") ?: JSONArray()
+            if ((0 until requests.length()).any { index ->
+                val queued = requests.optJSONObject(index) ?: return@any false
+                queued.optString("accountId") == accountId && queued.optString("taskType") == taskType &&
+                    queued.optString("accountGeneration") == request.optString("accountGeneration") &&
+                    queued.optBoolean("force") == request.optBoolean("force")
+            }) return@access
             require(requests.length() < 32) { "待执行请求过多，请稍后重试" }
             requests.put(JSONObject(request.toString()))
             root.put("requests", requests)
@@ -264,16 +295,19 @@ internal class RootTaskRepository(
         if (root.has("kick") || (root.optJSONArray("requests")?.length() ?: 0) > 0) return 1L
         val now = clock()
         return accounts(root).keys().asSequence().flatMap { accountId ->
-            val tasks = account(root, accountId)?.optJSONObject("tasks") ?: JSONObject()
+            val account = account(root, accountId) ?: return@flatMap emptySequence()
+            val tasks = account.optJSONObject("tasks") ?: JSONObject()
             val checkin = tasks.optJSONObject("yeshe_checkin") ?: JSONObject()
+            val pausedUntil = account.accountRequestPauseUntil()
             tasks.keys().asSequence().mapNotNull { taskType ->
                 val state = tasks.optJSONObject(taskType) ?: return@mapNotNull null
-                val task = localTaskFromJson(taskType, state)
+                val task = localTaskFromJson(taskType, state, pausedUntil)
                 if (persistRecovery) {
                     // Save the corrected deadline before arming the helper. Recomputing it at wake-up can skip today.
-                    recoveredAutoReadSchedule(task, state, now)?.let { recovery ->
+                    val recovery = recoveredAutoReadSchedule(task, state, now) ?: recoveredCourtyardSchedule(task, state, now)
+                    if (recovery != null) {
                         LocalTaskRuntimeMerge.patch(state, recovery, now)
-                        return@mapNotNull recovery.getLong(LocalTaskStore.KEY_NEXT_RUN_AT).coerceAtLeast(1L)
+                        return@mapNotNull maxOf(1L, recovery.getLong(LocalTaskStore.KEY_NEXT_RUN_AT), pausedUntil)
                     }
                 }
                 nextLocalTaskAt(task, state, checkin, now)
@@ -293,6 +327,16 @@ internal class RootTaskRepository(
         return true
     }
 
+    private fun pruneRecords(root: JSONObject, through: Long): Boolean {
+        var changed = false
+        val accounts = accounts(root)
+        accounts.keys().forEach { id ->
+            val account = accounts.optJSONObject(id) ?: return@forEach
+            if (pruneLocalTaskRecords(account, through)) changed = true
+        }
+        return changed
+    }
+
     private fun <Result> access(
         write: Boolean = false, initialize: Boolean = false, block: (JSONObject) -> Result,
     ): Result = synchronized(LOCK) {
@@ -310,9 +354,21 @@ internal class RootTaskRepository(
                     accounts(it).keys().forEach { id -> account(it, id)?.let(::normalizeModuleMerchantConfig) }
                 }
                 try {
+                    // First access after activation must not replay a manual command from the old module.
+                    val reset = File(directory, "reset-queue")
+                    val upgrading = reset.isFile
+                    if (upgrading) {
+                        // Account state includes task progress and records. Unacknowledged results
+                        // still need delivery even if the manager updated while the app was offline.
+                        val retained = setOf("schema", "enabled", "accounts", "notifications")
+                        root.keys().asSequence().filterNot(retained::contains).toList().forEach(root::remove)
+                    }
+                    val expiry = expiredTaskRecordsThrough(clock())
+                    val pruned = !write && (cachedRoot == null || cachedExpiry != expiry) && pruneRecords(root, expiry)
                     val result = block(root)
                     var updated = original
-                    if (write) {
+                    if (write || upgrading) {
+                        if (write) pruneRecords(root, expiry)
                         Files.deleteIfExists(File(directory, ".state.json.tmp").toPath())
                         Files.deleteIfExists(File(directory, ".next-run-at.tmp").toPath())
                         // The helper arms whole wall-clock seconds. Rounding down can launch
@@ -323,7 +379,13 @@ internal class RootTaskRepository(
                         if (updated != original) atomicWrite("state.json", updated)
                         val schedule = File(directory, "next-run-at")
                         if (!schedule.isFile || schedule.readText(Charsets.UTF_8) != next) atomicWrite("next-run-at", next)
+                        if (upgrading) Files.deleteIfExists(reset.toPath())
+                    } else if (pruned) {
+                        Files.deleteIfExists(File(directory, ".state.json.tmp").toPath())
+                        updated = root.toString()
+                        atomicWrite("state.json", updated)
                     }
+                    cachedExpiry = expiry
                     cachedRoot = root
                     cachedText = updated
                     cachedStamp = stateStamp()

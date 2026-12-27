@@ -117,6 +117,11 @@ import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.MerchantTransport
 import com.reamicro.fix.core.HostPackages
 import com.reamicro.fix.notification.BookshelfUpdateNotifications
+import com.reamicro.fix.cloud.local.LocalTaskRunner
+import com.reamicro.fix.notification.MerchantPreviewResult
+import com.reamicro.fix.notification.courtyardCareSample
+import com.reamicro.fix.notification.taskResultSample
+import com.reamicro.fix.notification.taskResultTitle
 import com.reamicro.fix.notification.CloudTaskNotifications
 import com.reamicro.fix.notification.IslandGlyphMotion
 import com.reamicro.fix.notification.IslandStatusCopy
@@ -152,14 +157,14 @@ import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-internal enum class NotificationPreviewScene {
+internal enum class NotificationPreviewScene(val taskType: String? = null) {
     ONLINE_DOWNLOAD,
-    TASK_MERCHANT,
-    TASK_PAWN,
-    TASK_WISH,
-    TASK_DAILY_LORE,
-    TASK_COURTYARD,
-    TASK_AUTO_READ,
+    TASK_MERCHANT("traveling_merchant"),
+    TASK_PAWN("pawn"),
+    TASK_WISH(WishResultPreview.TASK_TYPE),
+    TASK_DAILY_LORE("yeshe_checkin"),
+    TASK_COURTYARD("courtyard_care"),
+    TASK_AUTO_READ("cloud_auto_read"),
     BOOKSHELF_UPDATE,
     HOT_RELOAD,
 }
@@ -224,7 +229,8 @@ internal fun UnifiedPreviewViewport(
     styleConfig: NotificationStyleConfig,
     launcherIconStyle: ModuleIconStyle,
     darkTheme: Boolean,
-    merchantTransport: MerchantTransport = MerchantTransport.NONE,
+    merchantTransport: MerchantTransport,
+    merchantResult: MerchantPreviewResult,
     modifier: Modifier = Modifier,
 ) {
     val stageBgBrush = remember(activeStyle, darkTheme) {
@@ -253,7 +259,7 @@ internal fun UnifiedPreviewViewport(
         ) { page ->
             val scene = scenes[page]
             val sampleTransport = if (scene == NotificationPreviewScene.TASK_MERCHANT) merchantTransport else MerchantTransport.NONE
-            val allSteps = buildLifecyclePreviewSteps(scene, sampleTransport)
+            val allSteps = buildLifecyclePreviewSteps(scene, sampleTransport, merchantResult)
             val islandSteps = remember(allSteps) { allSteps.filter { it.island != null } }
             val isCurrentPage = pagerState.currentPage == page
             val activeSteps = if (activeStyle == NotificationStyle.MI_ISLAND) islandSteps else allSteps
@@ -315,7 +321,11 @@ private fun showcaseStageBrush(
 }
 
 @Composable
-private fun buildLifecyclePreviewSteps(scene: NotificationPreviewScene, merchantTransport: MerchantTransport): List<PreviewCardSpec> {
+private fun buildLifecyclePreviewSteps(
+    scene: NotificationPreviewScene,
+    merchantTransport: MerchantTransport,
+    merchantResult: MerchantPreviewResult,
+): List<PreviewCardSpec> {
     val context = LocalContext.current
     val canReturnToHost = remember(context) {
         HostPackages.all.any { context.packageManager.getLaunchIntentForPackage(it) != null }
@@ -333,8 +343,8 @@ private fun buildLifecyclePreviewSteps(scene: NotificationPreviewScene, merchant
         remember(context) { observeWishResultPreview(context.applicationContext) }
             .collectAsState(initial = WishResultPreview.example).value
     } else WishResultPreview.example
-    return remember(scene, strings, canReturnToHost, wish, merchantTransport) {
-        buildNotificationPreviewSpecs(scene, strings, canReturnToHost, wish, merchantTransport)
+    return remember(scene, strings, canReturnToHost, wish, merchantTransport, merchantResult) {
+        buildNotificationPreviewSpecs(scene, strings, canReturnToHost, wish, merchantTransport, merchantResult)
     }
 }
 
@@ -345,55 +355,39 @@ internal fun buildNotificationPreviewSpecs(
     canReturnToHost: Boolean = true,
     wish: WishResultPreview = WishResultPreview.example,
     merchantTransport: MerchantTransport = MerchantTransport.NONE,
+    merchantResult: MerchantPreviewResult = MerchantPreviewResult.TREASURE,
 ): List<PreviewCardSpec> = when (scene) {
     NotificationPreviewScene.ONLINE_DOWNLOAD -> buildOnlineDownloadLifecycleSteps(strings)
-    NotificationPreviewScene.TASK_MERCHANT -> buildSingleTaskLifecycleSteps(
-        taskType = "traveling_merchant",
-        taskName = "自动行商",
-        resultRaw = "大丰收 · 收益 +420，已领取行商奖励，已开启新行商，结束时间 04-12 18:30",
-        resultItemsJson = "",
-        strings = strings,
-        merchantTransport = merchantTransport,
-    )
-    NotificationPreviewScene.TASK_PAWN -> buildSingleTaskLifecycleSteps(
-        taskType = "pawn",
-        taskName = "期物典当",
-        resultRaw = "典当「蓖麻」3 件，获得铜钱 15 文",
-        resultItemsJson = "",
-        strings = strings,
-    )
     NotificationPreviewScene.TASK_WISH -> buildSingleTaskLifecycleSteps(
         taskType = WishResultPreview.TASK_TYPE,
-        taskName = "自动祈愿",
         resultRaw = wish.text,
         resultItemsJson = wish.displayItems,
         strings = strings.copy(taskSubText = wish.subText),
         fullTitle = wish.title,
         result = wish.result,
     )
-    NotificationPreviewScene.TASK_DAILY_LORE -> buildSingleTaskLifecycleSteps(
-        taskType = "yeshe_checkin",
-        taskName = "每日轶闻",
-        resultRaw = "轶闻奖励已领取 · 已祈禳：求运（彩筹 x3、铜钱 x7、阅历 x4）",
-        resultItemsJson = """[{"name":"彩筹","count":3},{"name":"铜钱","count":7},{"name":"阅历","count":4}]""",
-        strings = strings,
-    )
-    NotificationPreviewScene.TASK_COURTYARD -> buildSingleTaskLifecycleSteps(
-        taskType = "courtyard_care",
-        taskName = "庭院养护",
-        resultRaw = "浇水：发生变异（第1棵：青莲 → 金莲，5/7 次）",
-        resultItemsJson = "",
-        strings = strings,
-    )
-    NotificationPreviewScene.TASK_AUTO_READ -> buildSingleTaskLifecycleSteps(
-        taskType = "cloud_auto_read",
-        taskName = "自动阅读",
-        resultRaw = "随机每本 15 分钟；诡秘之主、道诡异仙 · 30 分钟",
-        resultItemsJson = "",
-        strings = strings,
-    )
     NotificationPreviewScene.BOOKSHELF_UPDATE -> buildBookshelfLifecycleSteps(strings)
     NotificationPreviewScene.HOT_RELOAD -> buildHotReloadLifecycleSteps(strings, canReturnToHost)
+    else -> {
+        val type = requireNotNull(scene.taskType)
+        val sample = taskResultSample(type, merchantResult)
+        val courtyard = scene == NotificationPreviewScene.TASK_COURTYARD
+        val first = if (courtyard) courtyardCareSample else sample
+        val steps = buildSingleTaskLifecycleSteps(
+            taskType = type,
+            resultRaw = first.text,
+            resultItemsJson = first.items,
+            strings = strings,
+            merchantTransport = merchantTransport,
+        )
+        if (courtyard) steps + taskResultPreview(
+            taskType = type,
+            fullTitle = "主号 · ${taskResultTitle(type, sample.text, "success")}",
+            resultRaw = sample.text,
+            resultItemsJson = sample.items,
+            strings = strings,
+        ) else steps
+    }
 }
 
 private fun buildOnlineDownloadLifecycleSteps(strings: PreviewSceneStrings): List<PreviewCardSpec> {
@@ -450,7 +444,7 @@ private fun buildOnlineCompletionPreviewStep(
         subText = onlineCompletionStageSubText(status, done, bookName, notificationKey),
         liveSubText = LiveNotificationRenderer.onlineDownloadLiveSubText(status, done, bookName, notificationKey),
         liveChipText = LiveNotificationRenderer.onlineDownloadLiveChipText(progress, status, done, bookName, notificationKey),
-        liveProgress = (live.progressInTotal / 100f).takeUnless { live.hasPending },
+        liveProgress = (live.progressInTotal / 100f).takeIf { live.showLiveProgress },
         standardProgress = (progress / 100f).takeUnless {
             done || live.isSuccess || live.isFailed || live.isPaused || live.isCancelled
         },
@@ -470,16 +464,13 @@ private fun buildOnlineCompletionPreviewStep(
 
 private fun buildSingleTaskLifecycleSteps(
     taskType: String,
-    taskName: String,
     resultRaw: String,
     resultItemsJson: String,
     strings: PreviewSceneStrings,
-    fullTitle: String = "主号 · $taskName",
+    fullTitle: String = "主号 · ${LocalTaskRunner.localTaskTitle(taskType)}",
     merchantTransport: MerchantTransport = MerchantTransport.NONE,
     result: String = "success",
 ): List<PreviewCardSpec> {
-    val resultShort = LiveNotificationRenderer.taskResultShortText(taskType, result, resultRaw)
-    val resultBody = cloudTaskNotificationBody(resultRaw, resultItemsJson, taskType, result).text
     val progressTitle = if (result == "success") fullTitle else fullTitle.removeSuffix("异常")
     val wakingSpec = LiveNotificationRenderer.taskProgressLiveSpec("waking")
     val runningSpec = LiveNotificationRenderer.taskProgressLiveSpec("running")
@@ -489,16 +480,12 @@ private fun buildSingleTaskLifecycleSteps(
     val runningIsland = CloudTaskNotifications.progressIslandPayload(
         taskType, "running", progressTitle, outerGlow = true, merchantTransport = merchantTransport,
     )
-    val resultIsland = CloudTaskNotifications.resultIslandPayload(
-        fullTitle, resultRaw, taskType, result, outerGlow = true, itemsJson = resultItemsJson,
-        merchantTransport = merchantTransport,
-    )
     val wakingBody = IslandStatusCopy.taskProgressContent("waking", taskType)
     val runningBody = IslandStatusCopy.taskProgressContent("running", taskType)
     return listOf(
         // Stage 1: Waking local engine
         PreviewCardSpec(
-            stageDurationMs = 1850L,
+            stageDurationMs = LiveNotificationRenderer.TASK_PREVIEW_WAKE_MS,
             island = wakingIsland,
             title = progressTitle,
             body = wakingBody,
@@ -545,31 +532,47 @@ private fun buildSingleTaskLifecycleSteps(
             glyphMotion = runningIsland.glyphMotion,
             isLiveOngoing = true,
         ),
-        // Stage 3: Result settled
-        PreviewCardSpec(
-            stageDurationMs = 3000L,
-            island = resultIsland,
-            title = fullTitle,
-            body = resultBody,
-            liveBody = resultBody,
-            pipelineLine = null,
-            subText = strings.taskSubText,
-            liveSubText = strings.taskSubText,
-            liveChipText = resultShort,
-            liveProgress = null,
-            badgeKind = LiveNotificationRenderer.taskResultBadgeKind(result, taskType),
-            isResultType = true,
-            taskResult = result,
-            taskType = taskType,
-            isSuccess = false,
-            isCyanAccent = false,
-            rewardItemsJson = resultItemsJson,
-            segments = emptyList(),
-            milestoneFractions = emptyList(),
-            actions = listOf(strings.recordsAction to true),
-            accentHex = resultIsland.accentHex,
-            glyphMotion = resultIsland.glyphMotion,
-        ),
+        taskResultPreview(taskType, fullTitle, resultRaw, resultItemsJson, strings, merchantTransport, result),
+    )
+}
+
+private fun taskResultPreview(
+    taskType: String,
+    fullTitle: String,
+    resultRaw: String,
+    resultItemsJson: String,
+    strings: PreviewSceneStrings,
+    merchantTransport: MerchantTransport = MerchantTransport.NONE,
+    result: String = "success",
+): PreviewCardSpec {
+    val resultBody = cloudTaskNotificationBody(resultRaw, resultItemsJson, taskType, result).text
+    val resultIsland = CloudTaskNotifications.resultIslandPayload(
+        fullTitle, resultBody, taskType, result, outerGlow = true, itemsJson = resultItemsJson,
+        merchantTransport = merchantTransport,
+    )
+    return PreviewCardSpec(
+        stageDurationMs = 3000L,
+        island = resultIsland,
+        title = fullTitle,
+        body = resultBody,
+        liveBody = resultBody,
+        pipelineLine = null,
+        subText = strings.taskSubText,
+        liveSubText = strings.taskSubText,
+        liveChipText = resultIsland.shortText,
+        liveProgress = null,
+        badgeKind = resultIsland.badgeKind,
+        isResultType = true,
+        taskResult = result,
+        taskType = taskType,
+        isSuccess = false,
+        isCyanAccent = false,
+        rewardItemsJson = resultItemsJson,
+        segments = emptyList(),
+        milestoneFractions = emptyList(),
+        actions = listOf(strings.recordsAction to true),
+        accentHex = resultIsland.accentHex,
+        glyphMotion = resultIsland.glyphMotion,
     )
 }
 
@@ -1540,12 +1543,7 @@ private fun PreviewSemanticBadge(
         contentAlignment = Alignment.Center,
     ) {
         if (glyphMotion != null) {
-            Icon(
-                painter = painterResource(glyphMotion.vectorRes),
-                contentDescription = null,
-                modifier = Modifier.size(badgeSize * 0.62f),
-                tint = glyphColor,
-            )
+            PreviewBadgeGlyph(glyphMotion, glyphColor, badgeSize * 0.62f)
         } else {
             OpticallyAlignedNotificationSymbol(
                 kind = kind,
@@ -1554,6 +1552,16 @@ private fun PreviewSemanticBadge(
                 tint = glyphColor,
             )
         }
+    }
+}
+
+@Composable
+private fun PreviewBadgeGlyph(motion: IslandGlyphMotion, tint: Color, size: Dp) {
+    if (motion == IslandGlyphMotion.COURTYARD_RESULT || motion == IslandGlyphMotion.PAWN_RESULT) {
+        val icon = remember(motion, tint) { motion.createIcon(tint.toArgb()) }
+        FocusIcon(icon, size)
+    } else {
+        Icon(painterResource(motion.vectorRes), null, Modifier.size(size), tint = tint)
     }
 }
 
@@ -2066,12 +2074,7 @@ private fun Android16LargeIcon(
         contentAlignment = Alignment.Center,
     ) {
         if (glyphMotion != null) {
-            Icon(
-                painter = painterResource(glyphMotion.vectorRes),
-                contentDescription = null,
-                modifier = Modifier.size(size * 0.56f),
-                tint = glyphColor,
-            )
+            PreviewBadgeGlyph(glyphMotion, glyphColor, size * 0.56f)
         } else {
             OpticallyAlignedNotificationSymbol(
                 kind = kind,

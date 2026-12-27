@@ -14,8 +14,8 @@ from app.audit import audit_event, task_log
 from app.backups import create_server_snapshot
 from app.retention import run_retention
 from app.config_store import bounded_config_int, load_config, public_merchant_transport
-from app.crypto import decrypt_secret
-from app.executors import execute_task, redact_message
+from app.crypto import decrypt_secret, encrypt_secret
+from app.executors import execute_task, merchant_request_for_save, redact_message
 from app.releases import sync_module_release
 from app.responses import response
 from app.state import (
@@ -48,6 +48,9 @@ def upsert_task_configuration(tasks: dict[str, dict[str, Any]], proposed: dict[s
     for key in TASK_CONFIGURATION_FIELDS - {"id", "createdAt", "status", "nextRunAt"}:
         if key in proposed:
             task[key] = proposed[key]
+    if task.get("taskType") == "traveling_merchant" and proposed.get("requestEncrypted"):
+        request = decrypt_secret(proposed["requestEncrypted"])
+        task["requestEncrypted"] = encrypt_secret(merchant_request_for_save(previous, request))
     task["id"] = task_id
     task["updatedAt"] = max(now, bounded_config_int(previous.get("updatedAt", 0), 0, 0) + 1)
     if not task.get("enabled", True):

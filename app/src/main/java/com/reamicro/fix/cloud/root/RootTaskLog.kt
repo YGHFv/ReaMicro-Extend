@@ -9,12 +9,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import java.nio.file.Files
+import java.text.SimpleDateFormat
 import java.util.Collections
+import java.util.Date
 import java.util.IdentityHashMap
+import java.util.Locale
 
-internal object RootNightDiagnostics {
+internal object RootTaskLog {
     private val directory = File(RootTaskRepository.STATE_DIRECTORY)
-    private val log = File(directory, "night-diagnostic.jsonl")
+    private val log = File(directory, "root.log")
     private var startedAt = 0L
     private var failureProbed = false
     @Volatile private var enabled = false
@@ -23,7 +27,7 @@ internal object RootNightDiagnostics {
         enabled = Process.myUid() == 0
         startedAt = SystemClock.elapsedRealtime()
         failureProbed = false
-        capture("run_start", JSONObject()
+        capture("TASK", "run_start", JSONObject()
             .put("manufacturer", Build.MANUFACTURER).put("brand", Build.BRAND).put("model", Build.MODEL)
             .put("sdkInt", Build.VERSION.SDK_INT).put("appVersionCode", BuildConfig.VERSION_CODE)
             .put("appBuildTimeMs", BuildConfig.BUILD_TIME)
@@ -31,7 +35,10 @@ internal object RootNightDiagnostics {
     }
 
     fun finish(records: List<LocalTaskRecord>) {
-        capture("run_end", JSONObject().put("attemptedCount", records.size)
+        for (record in records) {
+            capture("TASK", "result", JSONObject().put("type", record.taskType).put("result", record.result))
+        }
+        capture("TASK", "run_end", JSONObject().put("attemptedCount", records.size)
             .put("successCount", records.count { it.result == "success" })
             .put("failedCount", records.count { it.result == "failed" })
             .put("pausedCount", records.count { it.result == "paused" }))
@@ -39,12 +46,12 @@ internal object RootNightDiagnostics {
     }
 
     fun abort(error: Throwable) {
-        capture("run_aborted", JSONObject().put("errorType", error.javaClass.name))
+        capture("TASK", "run_aborted", JSONObject().put("errorType", error.javaClass.name))
         enabled = false
     }
 
     fun networkPreparation(event: RootNetworkEvent) {
-        capture(event.name, stateJson(event.state)
+        capture("NETWORK", event.name, stateJson(event.state)
             .put("preparationElapsedMs", event.elapsedMs).put("vendor", event.vendor)
             .put("dnsReady", event.dns?.ready ?: JSONObject.NULL)
             .put("dnsError", event.dns?.errorType.orEmpty())
@@ -83,7 +90,7 @@ internal object RootNightDiagnostics {
             }
             detail.put("failureNetwork", stateJson(state))
         }
-        capture("request_failure", detail)
+        capture("NETWORK", "request_failure", detail)
     }
 
     internal fun exceptionChain(error: Throwable): JSONArray {
@@ -115,32 +122,29 @@ internal object RootNightDiagnostics {
         .put("oplusNetworkRestricted", state.oplusNetworkRestricted)
         .put("xiaomiSleep", state.xiaomiSleep ?: JSONObject.NULL)
 
-    @Synchronized
-    private fun capture(event: String, detail: JSONObject) {
+    private fun capture(tag: String, event: String, detail: JSONObject) {
         if (!enabled) return
-        runCatching {
-            val entry = JSONObject().put("diagnosticSchema", 8).put("event", event)
-                .put("wallTimeMs", System.currentTimeMillis()).put("elapsedRealtimeMs", SystemClock.elapsedRealtime())
-                .put("sinceRunStartMs", SystemClock.elapsedRealtime() - startedAt)
-                .put("uid", Process.myUid()).put("pid", Process.myPid()).put("detail", detail)
-            for (name in listOf("heartbeat", "wake-at", "wake-mode", "next-run-at")) {
-                val value = runCatching {
-                    File(directory, name).reader().use { reader ->
-                        val buffer = CharArray(128)
-                        val size = reader.read(buffer)
-                        if (size > 0) String(buffer, 0, size).trim() else ""
-                    }
-                }.getOrDefault("")
-                entry.put(name, value)
-            }
-            if (log.length() >= 1024 * 1024) {
-                val previous = File(directory, "night-diagnostic.previous.jsonl")
-                previous.delete()
-                check(log.renameTo(previous))
-            }
-            log.appendText(entry.toString() + "\n", Charsets.UTF_8)
-            log.setReadable(false, false); log.setWritable(false, false)
-            log.setReadable(true, true); log.setWritable(true, true)
+        val elapsed = SystemClock.elapsedRealtime() - startedAt
+        val fields = detail.keys().asSequence().filter { !detail.isNull(it) && detail.opt(it) != "" }
+            .joinToString(" ") { "$it=${detail.opt(it)}" }
+        write(tag, "$event +${elapsed}ms $fields")
+    }
+
+    fun notification(message: String) = write("NOTIFY", message)
+
+    @Synchronized
+    private fun write(tag: String, message: String) {
+        if (Process.myUid() != 0) return
+        try {
+            if (!directory.isDirectory || Files.isSymbolicLink(directory.toPath()) ||
+                Files.isSymbolicLink(log.toPath())) return
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            val line = message.replace('\n', ' ').replace('\r', ' ')
+            val label = "[$tag]".padEnd(9)
+            log.appendText("$stamp $label $line\n", Charsets.UTF_8)
+            android.system.Os.chmod(log.path, android.system.OsConstants.S_IRUSR or android.system.OsConstants.S_IWUSR)
+        } catch (_: Exception) {
+            // Logging must not turn a completed task into a retry.
         }
     }
 }

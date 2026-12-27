@@ -3,7 +3,9 @@ package com.reamicro.fix.cloud.local
 import android.content.Context
 import android.os.Looper
 import android.widget.Toast
+import com.reamicro.fix.cloud.api.CloudTaskNotificationPoller
 import com.reamicro.fix.core.HostPackages
+import com.reamicro.fix.notification.CloudTaskNotifications
 import com.reamicro.fix.reload.ModuleResources
 import com.reamicro.fix.reload.TaskCancellation
 import com.reamicro.fix.xposed.HookRuntime
@@ -47,6 +49,7 @@ internal object HostLocalTaskRunner {
                                     }.onFailure { HookRuntime.logError("ReaMicro host task completion toast failed", it) }
                                 }
                             }
+                            deliverResults(app, store, accountId, current)
                         }
                     }
                 } catch (_: java.util.concurrent.CancellationException) {
@@ -63,6 +66,26 @@ internal object HostLocalTaskRunner {
     }
 
     fun cancel() { cancellation?.cancel() }
+
+    private fun deliverResults(app: Context, store: LocalTaskStore, accountId: String, current: () -> Boolean) {
+        if (!current()) return
+        val generation = store.accountGeneration(accountId)
+        for (item in store.pendingNotifications(accountId)) {
+            if (!current()) return
+            val id = item.optString("id")
+            val type = item.optString("taskType")
+            if (id.isBlank() || type !in LocalTaskCredentials.taskTypes || item.optString("accountId") != accountId ||
+                item.optString("accountGeneration") != generation) continue
+            val result = item.optString("result")
+            val title = LocalTaskRunner.localTaskTitle(type) + if (result == "success") "" else "异常"
+            val messageId = "host_$id"
+            val intent = CloudTaskNotifications.intent(messageId, title, item.optString("message"), result,
+                item.optString("items"), accountLabel = item.optString("accountLabel"), taskType = type,
+                merchantTransportType = item.optString(MerchantTransport.TYPE))
+            if (!CloudTaskNotificationPoller.confirmModuleDelivery(app, intent, messageId)) return
+            store.acknowledgeNotifications(accountId, setOf(id))
+        }
+    }
 }
 
 internal class HostTaskLaunchGate(private val read: () -> String?, private val write: (String) -> Boolean) {
@@ -77,18 +100,53 @@ internal class HostTaskLaunchGate(private val read: () -> String?, private val w
 internal fun runHostTaskBatch(
     engine: LocalTaskEngine, isCurrent: () -> Boolean, onCompleted: () -> Unit,
 ): List<LocalTaskRecord> {
-    val records = engine.runDue(maxTasks = LocalTaskCredentials.taskTypes.size, force = true, hostBatch = true)
+    val records = engine.runDue(maxTasks = LocalTaskCredentials.taskTypes.size, hostBatch = true)
     if (records.isNotEmpty() && !Thread.currentThread().isInterrupted &&
         TaskCancellation.current()?.isCancelled != true && isCurrent()) onCompleted()
     return records
 }
 
-/** Host execution cannot enumerate other accounts or publish the module app's notification outbox. */
+/** Cold starts have no timer. A wish still belongs to one confirmed reward on this account. */
+internal fun LocalTaskRepository.readyAtHostLaunch(accountId: String, task: LocalTask, now: Long): Boolean {
+    if (!task.enabled || task.taskType !in LocalTaskCredentials.taskTypes || task.requestPausedUntil > now) return false
+    val state = runtimeState(accountId, task.taskType)
+    if (task.taskType == "yeshe_draw_card") {
+        val loreId = claimedLoreIdToday(runtimeState(accountId, "yeshe_checkin"), now)
+        return loreId > 0L && state.optBoolean("drawPending") && state.optLong("drawRewardLoreId") == loreId &&
+            task.nextRunAt <= now
+    }
+    // The host has no daily timer. A newly enabled task can have a future standalone schedule.
+    if (task.lastRunAt in 1L..now && task.configUpdatedAt <= task.lastRunAt &&
+        state.optLong(LocalTaskRequests.HOST_CHECK_AT) > now) return false
+    if (confirmedTaskWait(task, state, now) != null) return false
+    return when (task.taskType) {
+        AutoReadTimeLock.TASK_TYPE -> !task.hostReadOncePerDay || !hostReadAlreadyAttempted(state, now)
+        CourtyardCare.TASK_TYPE -> task.renewsCourtyard || CourtyardCare.deferredOutcome(state, now) == null
+        else -> true
+    }
+}
+
+internal fun hostTaskCheckAt(task: LocalTask, outcome: CloudTaskLocalRunner.Outcome, candidate: Long, now: Long): Long {
+    if (outcome.result != "success") return candidate
+    val state = outcome.state
+    val override = state.optLong("nextRunAtOverride")
+    val recheck = now + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
+    return when (task.taskType) {
+        "yeshe_checkin" -> minOf(override, nextDailyRunAt("00:00", now))
+        "traveling_merchant" -> {
+            val end = state.optLong(LocalTaskStore.KEY_MERCHANT_END_TIME)
+            minOf(override, recheck, end.takeIf { it > now } ?: Long.MAX_VALUE)
+        }
+        "pawn" -> minOf(state.optLong(LocalTaskRequests.HOST_CHECK_AT, recheck), nextDailyRunAt("00:00", now))
+        CourtyardCare.TASK_TYPE -> override.takeIf { it > 0L } ?: recheck
+        else -> 0L
+    }
+}
+
+/** Only the current host account owns this outbox. The module receives display text and a receipt ID. */
 internal fun hostTaskRepository(
     store: LocalTaskRepository, accountId: String, isCurrent: () -> Boolean,
 ): LocalTaskRepository = object : LocalTaskRepository by store {
     override fun accountIds(): List<String> = listOf(accountId)
     override fun executionEnabled(): Boolean = isCurrent()
-    override fun recordExecution(accountId: String, task: LocalTask, state: JSONObject, record: LocalTaskRecord, notify: Boolean) =
-        store.recordExecution(accountId, task, state, record, notify = false)
 }

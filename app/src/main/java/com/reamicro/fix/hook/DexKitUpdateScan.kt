@@ -16,7 +16,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 
-internal enum class StartupScanPresentation { Hidden, PreparingTheme, HostThemed }
+internal enum class StartupScanPresentation { Hidden, PreparingTheme, HostThemed, Fallback }
 
 internal fun startupScanPresentation(
     hasResumedActivity: Boolean,
@@ -24,11 +24,14 @@ internal fun startupScanPresentation(
     hostUiReady: Boolean,
     applicationThemeReady: Boolean,
     visiblePresentation: StartupScanPresentation = StartupScanPresentation.Hidden,
+    uiChecked: Boolean = false,
+    finished: Boolean = false,
 ): StartupScanPresentation = when {
     !hasResumedActivity || !hasSession -> StartupScanPresentation.Hidden
-    visiblePresentation == StartupScanPresentation.HostThemed -> visiblePresentation
-    hostUiReady && applicationThemeReady -> StartupScanPresentation.HostThemed
+    applicationThemeReady || visiblePresentation == StartupScanPresentation.HostThemed -> StartupScanPresentation.HostThemed
+    finished || visiblePresentation == StartupScanPresentation.Fallback -> StartupScanPresentation.Fallback
     hostUiReady -> StartupScanPresentation.PreparingTheme
+    uiChecked -> StartupScanPresentation.Fallback
     else -> StartupScanPresentation.Hidden
 }
 
@@ -51,6 +54,7 @@ internal object DexKitUpdateScan {
     private var displayedHook: ReaMicroSettingsHook? = null
     private var applicationTheme: AutoCloseable? = null
     private var themeActivity: Activity? = null
+    private var uiChecked = false
     @Volatile private var session: Session? = null
     @Volatile private var attempted: HostScanUpdateStamp? = null
     private val readiness = HostScanReadiness()
@@ -95,6 +99,7 @@ internal object DexKitUpdateScan {
     /** 在启动查询开始时检查更新，首个页面恢复前台即可提示，不再重复强制扫描。 */
     fun beginStartup(context: Context) {
         readiness.beginStartup()
+        uiChecked = false
         startupInstallation = null
         startupReason = null
         main.post { notifyBusyChanged(isBusy()) }
@@ -102,7 +107,8 @@ internal object DexKitUpdateScan {
             val result = runCatching {
                 val installation = readInstallation(context)
                 startupInstallation = installation
-                val previous = recordAutomaticAttempt(context, installation.stamp)
+                val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val previous = previousAutomaticAttempt(prefs, installation.stamp)
                 startupReason = installation.stamp.takeIf { it.needsScan(previous, attempted) }
                     ?.changeReason(previous)
                 installation to previous
@@ -132,6 +138,7 @@ internal object DexKitUpdateScan {
 
     fun onUiReady() {
         main.post {
+            uiChecked = true
             showSession()
         }
     }
@@ -181,10 +188,9 @@ internal object DexKitUpdateScan {
         worker.execute {
             val result = runCatching {
                 val installation = readInstallation(context)
-                val previous = recordAutomaticAttempt(context, installation.stamp)
-                val pending = HostScanUpdateStamp.decode(
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PENDING, null),
-                )
+                val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val previous = previousAutomaticAttempt(prefs, installation.stamp)
+                val pending = HostScanUpdateStamp.decode(prefs.getString(PENDING, null))
                 if (!installation.stamp.needsScan(previous, attempted)) {
                     HostAutoScanner.restoreCachedReport(installation.hostPath, installation.dataDir)
                 }
@@ -268,10 +274,16 @@ internal object DexKitUpdateScan {
 
     fun isManualScanning(): Boolean = session?.let { it.manual && !it.finished } == true
 
-    private fun recordAutomaticAttempt(context: Context, current: HostScanUpdateStamp): HostScanUpdateStamp? =
-        recordAutomaticAttempt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), current) {
-            HookRuntime.logAlways("ReaMicro DexKit automatic attempt could not be persisted")
+    private fun recordShownAttempt(context: Context, stamp: HostScanUpdateStamp) {
+        worker.execute {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val encoded = stamp.encode()
+            if (prefs.getString(DEXKIT_ATTEMPTED_UPDATE, null) != encoded &&
+                !prefs.edit().putString(DEXKIT_ATTEMPTED_UPDATE, encoded).commit()) {
+                HookRuntime.logAlways("ReaMicro DexKit automatic attempt could not be persisted")
+            }
         }
+    }
 
     /** 启动扫描必须验证开始和结束时的同一安装，才能给当前进程放行自动任务。 */
     private fun recordStartupValidation(context: Context): Installation {
@@ -398,6 +410,8 @@ internal object DexKitUpdateScan {
             hostUiReady = hostUiReady,
             applicationThemeReady = applicationThemeReady,
             visiblePresentation = if (hasVisibleDialog) displayedPresentation else StartupScanPresentation.Hidden,
+            uiChecked = uiChecked,
+            finished = current.finished,
         )
         if (presentation == StartupScanPresentation.Hidden) return false
         if (presentation == StartupScanPresentation.PreparingTheme) {
@@ -498,6 +512,8 @@ internal object DexKitUpdateScan {
             HookRuntime.logError("ReaMicro DexKit update dialog failed", it)
             return false
         }
+        if (!replacement.isShowing) return false
+        if (!current.manual) recordShownAttempt(activity.applicationContext, current.installation.stamp)
         val previous = dialog
         dialog = replacement
         displayedActivity = activity

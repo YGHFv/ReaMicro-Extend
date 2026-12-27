@@ -149,7 +149,7 @@ internal class AccountAdvancedSettings(
             })
             HookRuntime.deoptimize(method)
         }
-        HookRuntime.deoptimize(host.method("member"))
+        host.memberCheck?.let(HookRuntime::deoptimize)
         HookRuntime.deoptimize(predicate)
     }
 

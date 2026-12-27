@@ -75,7 +75,7 @@ internal open class HostComposeDialog(
     private val content: @Composable (HostComposeDialog, HostDialogLook) -> Unit,
 ) : Dialog(InjectedModuleContext.create(activity), R.style.EpubFullScreenDialog) {
     private val owner = ModuleComposeOwner(activity) { dismiss() }
-    private var dark by mutableStateOf(if (useApplicationTheme) false else HostEmbeddedStyle.isDark(activity))
+    private var dark by mutableStateOf(HostEmbeddedStyle.isDark(activity))
     private var configEpoch by mutableIntStateOf(0)
     private var compose: ComposeView? = null
     @Volatile private var closed = false
@@ -83,7 +83,7 @@ internal open class HostComposeDialog(
     private var configurationRegistered = false
     private val configuration = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) {
-            if (!useApplicationTheme) dark = HostEmbeddedStyle.isDark(activity)
+            dark = HostEmbeddedStyle.isDark(activity)
             configEpoch++
         }
 
@@ -175,13 +175,8 @@ internal open class HostComposeDialog(
     @Composable
     private fun DialogBody() {
         val epoch = configEpoch
-        val palette = if (useApplicationTheme) {
-            HostEmbeddedStyle.Palette(checkNotNull(HostThemeColors.applicationSnapshot()) {
-                "Host application palette has not been captured"
-            })
-        } else {
-            HostEmbeddedStyle.palette(activity, dark)
-        }
+        val applicationTheme = if (useApplicationTheme) HostThemeColors.applicationSnapshot() else null
+        val palette = applicationTheme?.let { HostEmbeddedStyle.Palette(it) } ?: HostEmbeddedStyle.palette(activity, dark)
         val scale = EmbeddedHostUi.scale(activity).takeIf { it.isFinite() && it > 0f } ?: 1f
         val typography = remember(scale, epoch, LocalConfiguration.current) {
             BookImageDialogStyle.typography(activity, scale)

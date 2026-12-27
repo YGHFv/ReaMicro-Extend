@@ -5,6 +5,8 @@ import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 
+private val taskZone = ZoneId.of("Asia/Shanghai")
+
 interface LocalTaskRepository {
     fun accountIds(): List<String>
     fun list(accountId: String): List<LocalTask>
@@ -17,7 +19,7 @@ interface LocalTaskRepository {
     fun executionEnabled(): Boolean = true
 }
 
-internal fun localTaskFromJson(taskType: String, obj: JSONObject): LocalTask {
+internal fun localTaskFromJson(taskType: String, obj: JSONObject, pausedUntil: Long = 0L): LocalTask {
     val duration = obj.optInt("durationMinutes", 30).coerceIn(1, 720)
     val randomDuration = obj.optBoolean(AutoReadDuration.RANDOM)
     fun readBound(key: String): Int = if (!obj.has(key)) duration
@@ -44,17 +46,24 @@ internal fun localTaskFromJson(taskType: String, obj: JSONObject): LocalTask {
         randomReadDuration = randomDuration,
         minReadDurationMinutes = minDuration,
         maxReadDurationMinutes = maxDuration,
+        stopAtReadGoal = obj.optBoolean(AutoReadGoal.ENABLED),
+        dailyReadGoalMinutes = if (obj.has(AutoReadGoal.MINUTES)) readBound(AutoReadGoal.MINUTES) else AutoReadGoal.DEFAULT_MINUTES,
         dailyDrawLimit = obj.optInt("dailyLimit", 3).coerceIn(0, 20),
         drawAtCustomTime = obj.optBoolean("drawAtCustomTime", false),
         hostReadOncePerDay = obj.optBoolean("hostReadOncePerDay", true),
         courtyardWateringEnabled = obj.opt(LocalTaskStore.KEY_COURTYARD_WATERING) == true,
         courtyardFeedingEnabled = obj.opt(LocalTaskStore.KEY_COURTYARD_FEEDING) == true,
+        courtyardRenewFlowers = obj.opt(LocalTaskStore.KEY_COURTYARD_RENEW_FLOWERS) == true,
+        courtyardRenewFish = obj.opt(LocalTaskStore.KEY_COURTYARD_RENEW_FISH) == true,
+        courtyardFlowerMatureAt = obj.optLong(CourtyardCare.FLOWER_MATURE_AT),
+        courtyardFishMatureAt = obj.optLong(CourtyardCare.FISH_MATURE_AT),
         books = books,
         merchantAutoComplete = obj.optBoolean("merchantAutoComplete", false),
         merchantCityCode = obj.optString("merchantCityCode"),
         merchantPrincipal = obj.optLong("merchantPrincipal", 0L).coerceAtLeast(0L),
         merchantTransportId = obj.optLong("merchantTransportId", 0L).coerceAtLeast(0L),
         merchantTransportType = obj.optString(MerchantTransport.TYPE),
+        merchantTransportRental = obj.optBoolean(MerchantTransport.IS_RENTAL),
 
         forbiddenPawnPropIds = localPawnProtectionIds(obj),
         blessingType = obj.optString("blessingType").trim().uppercase(),
@@ -63,6 +72,7 @@ internal fun localTaskFromJson(taskType: String, obj: JSONObject): LocalTask {
         lastRunAt = obj.optLong("lastRunAt", 0L),
         configUpdatedAt = obj.optLong("configUpdatedAt", 0L),
         scheduleUpdatedAt = obj.optLong(LocalTaskRuntimeMerge.SCHEDULE_UPDATED_AT),
+        requestPausedUntil = pausedUntil,
     )
 }
 
@@ -86,7 +96,12 @@ internal fun normalizeModuleMerchantConfig(account: JSONObject): JSONObject = ac
 
 internal fun applyLocalTaskExecution(
     current: JSONObject, task: LocalTask, state: JSONObject, now: Long = System.currentTimeMillis(),
-) = LocalTaskRuntimeMerge.complete(current, task.configUpdatedAt, state, now)
+) {
+    LocalTaskRuntimeMerge.complete(current, task.configUpdatedAt, state, now)
+    if (task.taskType == "traveling_merchant" && state.optLong(LocalTaskStore.KEY_LAST_RUN_AT) >= current.optLong(LocalTaskStore.KEY_LAST_RUN_AT)) {
+        MerchantTransport.applyRestore(current, state, task)
+    }
+}
 
 internal fun appendLocalTaskRecord(root: JSONObject, record: LocalTaskRecord) {
     val records = root.optJSONArray("records") ?: JSONArray()
@@ -101,12 +116,20 @@ internal fun appendLocalTaskRecord(root: JSONObject, record: LocalTaskRecord) {
 
 internal fun localTaskRuntimeState(task: JSONObject): JSONObject = JSONObject().apply {
     for (key in LocalTaskStore.RUNTIME_STATE_KEYS) if (task.has(key)) put(key, task.get(key))
+    // Read alongside the runtime state, but only configuration saves own this snapshot.
+    task.optJSONObject(MerchantTransport.BEFORE_RENTAL)?.let { put(MerchantTransport.BEFORE_RENTAL, it) }
+}
+
+internal fun claimedLoreIdToday(checkin: JSONObject, now: Long): Long {
+    val today = AutoReadTimeLock.recordDate(now)
+    val loreDate = checkin.optString("lastCheckinDate")
+    if (checkin.optString("claimCompletedDate") != today || (loreDate.isNotBlank() && loreDate != today)) return 0L
+    return checkin.optLong("claimLoreId")
 }
 
 internal fun pendingRewardDrawState(checkin: JSONObject, draw: JSONObject, now: Long): JSONObject? {
-    val today = Instant.ofEpochMilli(now).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()
-    val loreId = checkin.optLong("claimLoreId")
-    if (loreId <= 0L || checkin.optString("claimCompletedDate") != today || draw.optLong("drawRewardLoreId") == loreId) return null
+    val loreId = claimedLoreIdToday(checkin, now)
+    if (loreId <= 0L || draw.optLong("drawRewardLoreId") == loreId) return null
     return JSONObject().put("drawRewardLoreId", loreId).put("drawPending", true).put("nextRunAt", now)
 }
 
@@ -121,28 +144,49 @@ internal fun localTaskClaimCompletedAt(previous: JSONObject, loreId: Long, claim
 
 /** Only the standalone schedule uses the configured daily time; host batches run at launch. */
 internal fun recoveredCourtyardSchedule(task: LocalTask, state: JSONObject, now: Long): JSONObject? {
-    if (task.taskType != CourtyardCare.TASK_TYPE || !task.enabled ||
-        state.optInt(CourtyardCare.SCHEDULE_VERSION_KEY) >= CourtyardCare.SCHEDULE_VERSION) return null
+    if (task.taskType != CourtyardCare.TASK_TYPE || !task.enabled) return null
+    val version = state.optInt(CourtyardCare.SCHEDULE_VERSION_KEY)
+    val migrating = version < CourtyardCare.SCHEDULE_VERSION
+    val oldCheck = state.optLong(CourtyardCare.MATURITY_CHECK_AT)
+    val needsTimes = !state.has(CourtyardCare.FLOWER_MATURE_AT) && !state.has(CourtyardCare.FISH_MATURE_AT) &&
+        task.lastRunAt > 0L && oldCheck <= 0L
+    // Version 1 rounded overnight maturity to 06:00, sometimes merging it with the daily run.
+    val knownMaturity = (task.courtyardRenewFlowers && task.courtyardFlowerMatureAt > 0L) ||
+        (task.courtyardRenewFish && task.courtyardFishMatureAt > 0L)
+    val planMaturity = task.renewsCourtyard &&
+        (task.configUpdatedAt > task.lastRunAt || needsTimes || (migrating && knownMaturity))
+    if (!migrating && !planMaturity) return null
     val retryDelay = task.nextRunAt - task.lastRunAt
-    val pending = (state.optJSONObject(CourtyardCare.PENDING)?.length() ?: 0) > 0
-    val retry = task.lastRunAt > 0L && retryDelay in
+    val pending = CourtyardCare.hasPendingWork(state)
+    val retry = task.lastRunAt > 0L && oldCheck != task.nextRunAt && retryDelay in
         setOf(CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS, 3_600_000L)
     val next = when {
-        pending || retry -> task.nextRunAt
         task.nextRunAt <= 0L -> nextDailyRunAt(CourtyardCare.safeTime(task.timeOfDay), now)
+        version >= 1 || pending || retry -> task.nextRunAt
         else -> {
             // Keep the intended day so an already missed daily run remains due after upgrading.
-            val start = Instant.ofEpochMilli(task.nextRunAt).atZone(ZoneId.of("Asia/Shanghai"))
-                .toLocalDate().atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+            val start = Instant.ofEpochMilli(task.nextRunAt).atZone(taskZone)
+                .toLocalDate().atStartOfDay(taskZone).toInstant().toEpochMilli()
             nextDailyRunAt(CourtyardCare.safeTime(task.timeOfDay), start - 1L)
         }
     }
-    return JSONObject().put(LocalTaskStore.KEY_NEXT_RUN_AT, CourtyardCare.clampNextAt(next, now))
+    val scheduled = CourtyardCare.scheduledAt(task, state, next, now)
+    if (planMaturity && !retry && scheduled > now && (!pending || knownMaturity)) {
+        CourtyardCare.planMaturity(task, state, scheduled, now)?.let { return it }
+    }
+    if (!migrating) return null
+    return JSONObject().put(LocalTaskStore.KEY_NEXT_RUN_AT, scheduled)
         .put(CourtyardCare.SCHEDULE_VERSION_KEY, CourtyardCare.SCHEDULE_VERSION)
 }
 
 internal fun nextLocalTaskAt(task: LocalTask, state: JSONObject, checkin: JSONObject, now: Long): Long? {
     if (!task.enabled) return null
+    val scheduled = scheduledTaskAt(task, state, checkin, now) ?: return null
+    val wait = confirmedTaskWait(task, state, now)
+    return maxOf(scheduled, task.requestPausedUntil, wait?.until ?: 0L)
+}
+
+private fun scheduledTaskAt(task: LocalTask, state: JSONObject, checkin: JSONObject, now: Long): Long? {
     if (task.taskType == CourtyardCare.TASK_TYPE && task.nextRunAt <= 0L &&
         state.optInt(CourtyardCare.SCHEDULE_VERSION_KEY) < CourtyardCare.SCHEDULE_VERSION) return now
     if (task.taskType == "yeshe_draw_card") {
@@ -158,9 +202,12 @@ internal fun nextLocalTaskAt(task: LocalTask, state: JSONObject, checkin: JSONOb
     if (autoReadRecovery != null) {
         return autoReadRecovery.optLong(LocalTaskStore.KEY_NEXT_RUN_AT).coerceAtLeast(1L)
     }
-    val next = recoveredCourtyardSchedule(task, state, now)?.getLong(LocalTaskStore.KEY_NEXT_RUN_AT) ?: task.nextRunAt
-    if (task.taskType == CourtyardCare.TASK_TYPE) return CourtyardCare.clampNextAt(next.coerceAtLeast(1L), now)
-    return AutoReadTimeLock.clampNextAt(task, state, next.coerceAtLeast(1L), now)
+    val next = task.nextRunAt.coerceAtLeast(1L)
+    if (task.taskType == CourtyardCare.TASK_TYPE) {
+        return recoveredCourtyardSchedule(task, state, now)?.getLong(LocalTaskStore.KEY_NEXT_RUN_AT)
+            ?: CourtyardCare.scheduledAt(task, state, next, now)
+    }
+    return AutoReadTimeLock.clampNextAt(task, state, next, now)
 }
 
 internal fun mergeLocalTaskSnapshot(current: JSONObject?, incoming: JSONObject): JSONObject =
@@ -212,8 +259,11 @@ internal fun rescheduleLocalTasks(store: LocalTaskRepository, now: Long): Int {
                 val daily = AutoReadDuration.nextDailyAt(task, now)
                 minOf(task.nextRunAt.takeIf { it > 0L } ?: daily, daily).coerceAtLeast(now)
             } else rescheduledNextRunAt(task.taskType, task.timeOfDay, task.nextRunAt.takeIf { it > 0L }, now, pendingClaim)
-            val next = if (task.taskType == CourtyardCare.TASK_TYPE) CourtyardCare.clampNextAt(candidate, now)
-                else AutoReadTimeLock.clampNextAt(task, state, candidate, now)
+            val next = if (task.taskType == CourtyardCare.TASK_TYPE) {
+                val plan = courtyardRecovery?.takeIf { it.has(CourtyardCare.MATURITY_CHECK_AT) } ?: state
+                CourtyardCare.scheduledAt(task, plan, candidate, now)
+            } else maxOf(AutoReadTimeLock.clampNextAt(task, state, candidate, now),
+                confirmedTaskWait(task, state, now)?.until ?: 0L)
             if (next == task.nextRunAt && courtyardRecovery == null) continue
             store.recordState(accountId, task.taskType, (courtyardRecovery ?: JSONObject()).put("nextRunAt", next)
                 .put(LocalTaskRuntimeMerge.CONFIG_CONTEXT, task.configUpdatedAt)
@@ -224,16 +274,27 @@ internal fun rescheduleLocalTasks(store: LocalTaskRepository, now: Long): Int {
     return updated
 }
 
-internal fun clearLocalTaskRecordsBefore(account: JSONObject, clearedAt: Long) {
-    if (clearedAt <= account.optLong("recordsClearedAt")) return
-    account.put("recordsClearedAt", clearedAt)
-    val records = account.optJSONArray("records") ?: JSONArray()
+// Keep today and the previous six task days. Expiry must not advance a user's manual clear marker.
+internal fun expiredTaskRecordsThrough(now: Long = System.currentTimeMillis()): Long =
+    Instant.ofEpochMilli(now).atZone(taskZone).toLocalDate().minusDays(6)
+        .atStartOfDay(taskZone).toInstant().toEpochMilli() - 1L
+
+internal fun pruneLocalTaskRecords(account: JSONObject, through: Long = expiredTaskRecordsThrough()): Boolean {
+    val records = account.optJSONArray("records") ?: return false
+    if ((0 until records.length()).all { (records.optJSONObject(it)?.optLong("at") ?: 0L) > through }) return false
     val remaining = JSONArray()
     for (index in 0 until records.length()) {
         val record = records.optJSONObject(index) ?: continue
-        if (record.optLong("at") > clearedAt) remaining.put(record)
+        if (record.optLong("at") > through) remaining.put(record)
     }
     account.put("records", remaining)
+    return true
+}
+
+internal fun clearLocalTaskRecordsBefore(account: JSONObject, clearedAt: Long) {
+    if (clearedAt <= account.optLong("recordsClearedAt")) return
+    account.put("recordsClearedAt", clearedAt)
+    pruneLocalTaskRecords(account, clearedAt)
 }
 
 internal fun applyLocalTaskRecordsSnapshot(current: JSONObject, incoming: JSONObject) {

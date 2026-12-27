@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.reamicro.fix.association.network.HttpResponseException
+import com.reamicro.fix.reload.TaskCancellation
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -44,6 +46,14 @@ data class LocalTask(
     val maxReadDurationMinutes: Int = durationMinutes,
     val scheduleUpdatedAt: Long = 0L,
     val merchantTransportType: String = "",
+    val stopAtReadGoal: Boolean = false,
+    val dailyReadGoalMinutes: Int = AutoReadGoal.DEFAULT_MINUTES,
+    val courtyardRenewFlowers: Boolean = false,
+    val courtyardRenewFish: Boolean = false,
+    val courtyardFlowerMatureAt: Long = 0L,
+    val courtyardFishMatureAt: Long = 0L,
+    val merchantTransportRental: Boolean = false,
+    val requestPausedUntil: Long = 0L,
 )
 
 data class LocalTaskBook(
@@ -96,13 +106,17 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         val account = previous?.let { JSONObject(it.toString()) } ?: JSONObject()
         if (previous == null) account.put("accountGeneration", java.util.UUID.randomUUID().toString())
         account.put(KEY_TOKEN, ciphertext)
-        if (credential.account.nickname.isNotBlank()) account.put("nickname", credential.account.nickname)
+        account.remove(KEY_NICKNAME_RETRY_AT)
+        if (credential.account.nickname.isNotBlank()) {
+            account.put("nickname", credential.account.nickname).put(KEY_NICKNAME_CHECKED_AT, System.currentTimeMillis())
+        } else account.remove(KEY_NICKNAME_CHECKED_AT)
         val tasks = account.optJSONObject(KEY_TASKS) ?: JSONObject()
         for (type in LocalTaskCredentials.taskTypes) {
             if (!tasks.has(type)) tasks.put(type, writeTaskConfig(LocalTask(type,
                 forbiddenPawnPropIds = if (type == "pawn") CloudTaskLocalRunner.PROHIBITED_PAWN_PROP_HINTS.keys else emptySet()))
                 .put(KEY_CONFIG_UPDATED_AT, System.currentTimeMillis()))
         }
+        pruneLocalTaskRecords(account)
         return normalizeModuleMerchantConfig(account.put(KEY_TASKS, tasks))
     }
 
@@ -119,19 +133,71 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
     internal fun refreshAccountNickname(accountId: String, generation: String): Boolean {
         val account = readAccount(accountId) ?: return false
         if (account.optString("accountGeneration") != generation || account.optString("remark").isNotBlank()) return false
+        val now = System.currentTimeMillis()
+        if (account.accountRequestPauseUntil() > now || account.optLong(KEY_NICKNAME_RETRY_AT) > now) return false
+        if (now - account.optLong(KEY_NICKNAME_CHECKED_AT) in 0L until 86_400_000L &&
+            localTaskNickname(account, accountId).isNotBlank()) return false
         val ciphertext = account.optString(KEY_TOKEN)
         val token = decrypt(ciphertext).takeIf { it.isNotBlank() } ?: return false
-        val nickname = CloudTaskLocalRunner.fetchAccountNickname(accountId, token)
+        val nickname = try {
+            requestAccountData(accountId, generation, isCurrent = {
+                val current = readAccount(accountId)
+                current != null && current.optString(KEY_TOKEN) == ciphertext && current.optString("remark").isBlank()
+            }) { CloudTaskLocalRunner.fetchAccountNickname(accountId, token) }
+        } catch (error: Exception) {
+            TaskCancellation.rethrowIfCancelled(error)
+            editAccount(accountId) { root, _ ->
+                if (root.optString("accountGeneration") == generation && root.optString(KEY_TOKEN) == ciphertext) {
+                    root.put(KEY_NICKNAME_RETRY_AT, System.currentTimeMillis() + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS)
+                }
+            }
+            throw error
+        }
         return applyAccountNickname(accountId, generation, ciphertext, localTaskNickname(account, accountId), nickname)
+    }
+
+    /** Recheck the account after waiting for a request slot, including between catalog pages. */
+    internal fun <T> requestAccountData(
+        accountId: String, generation: String = accountGeneration(accountId),
+        isCurrent: () -> Boolean = { true }, fetch: () -> T,
+    ): T {
+        val account = readAccount(accountId)
+        val host = com.reamicro.fix.core.HostPackages.contains(contextProvider()?.packageName.orEmpty())
+        fun matches(current: JSONObject?): Boolean = current?.optString("accountGeneration").orEmpty() == generation &&
+            (host || current != null && current.optString(KEY_TOKEN) == account?.optString(KEY_TOKEN))
+        check(matches(account)) { "账号已变更，请重新打开配置" }
+        requestPauseMessage(account?.accountRequestPauseUntil() ?: 0L, System.currentTimeMillis())?.let { error(it) }
+        val active = TaskCancellation(checkActive = { true }, requestAllowed = {
+            val current = readAccount(accountId)
+            matches(current) && isCurrent() && (current?.accountRequestPauseUntil() ?: 0L) <= System.currentTimeMillis()
+        })
+        try {
+            return TaskCancellation.current()?.register(active::cancel).use { active.run(fetch) }
+        } catch (error: HttpResponseException) {
+            if (LocalTaskRequests.pausesAccount(error) && isCurrent()) {
+                editAccount(accountId, create = host) { root, _ ->
+                    if (!matches(root)) return@editAccount
+                    val until = System.currentTimeMillis() + LocalTaskRequests.PAUSE_MS
+                    root.put(LocalTaskRequests.PAUSED_UNTIL, maxOf(until, root.optLong(LocalTaskRequests.PAUSED_UNTIL)))
+                }
+                syncRootConfiguration()
+            }
+            throw error
+        } finally {
+            active.cancel()
+        }
     }
 
     internal fun applyAccountNickname(accountId: String, generation: String, ciphertext: String, previous: String, nickname: String): Boolean {
         val normalized = normalizeLocalTaskNickname(nickname)
-        if (normalized.isBlank() || normalized == previous) return false
+        if (normalized.isBlank()) return false
         var updated = false
         editAccount(accountId) { root, _ ->
             if (root.optString("accountGeneration") != generation || root.optString(KEY_TOKEN) != ciphertext ||
                 root.optString("remark").isNotBlank() || localTaskNickname(root, accountId) != previous) return@editAccount
+            root.put(KEY_NICKNAME_CHECKED_AT, System.currentTimeMillis())
+            root.remove(KEY_NICKNAME_RETRY_AT)
+            if (normalized == previous) return@editAccount
             root.put("nickname", normalized)
             updated = true
         }
@@ -158,8 +224,11 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         if (accountId.isBlank()) return emptyList()
         val root = readAccount(accountId) ?: return emptyList()
         val tasks = root.optJSONObject(KEY_TASKS) ?: return emptyList()
+        val pausedUntil = root.accountRequestPauseUntil()
         return tasks.keys().asSequence().mapNotNull { type ->
-            tasks.optJSONObject(type)?.let { localTaskFromJson(type, it).copy(accountGeneration = root.optString("accountGeneration")) }
+            tasks.optJSONObject(type)?.let {
+                localTaskFromJson(type, it, pausedUntil).copy(accountGeneration = root.optString("accountGeneration"))
+            }
         }.toList()
     }
 
@@ -240,11 +309,7 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
 
     override fun runtimeState(accountId: String, taskType: String): JSONObject {
         val obj = readAccount(accountId)?.optJSONObject(KEY_TASKS)?.optJSONObject(taskType) ?: return JSONObject()
-        val state = JSONObject()
-        for (stateKey in RUNTIME_STATE_KEYS) {
-            if (obj.has(stateKey)) state.put(stateKey, obj.get(stateKey))
-        }
-        return state
+        return localTaskRuntimeState(obj)
     }
 
     override fun accountIds(): List<String> = storedAccountIds()
@@ -290,7 +355,7 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
     fun snapshotPayload(accountId: String? = null, recordLimit: Int = 20): JSONObject {
         val accounts = JSONObject()
         val selectedAccounts = storedAccountIds().filter { accountId == null || it == accountId }
-        val limit = recordLimit.coerceIn(0, 100)
+        val limit = recordLimit.coerceIn(0, MAX_RECORDS)
         for (accountId in selectedAccounts) {
             val root = readAccount(accountId) ?: continue
             val records = root.optJSONArray(KEY_RECORDS) ?: JSONArray()
@@ -298,6 +363,7 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
             for (index in (records.length() - limit).coerceAtLeast(0) until records.length()) recent.put(records.get(index))
             accounts.put(accountId, JSONObject()
                 .put(KEY_TASKS, root.optJSONObject(KEY_TASKS) ?: JSONObject())
+                .put(LocalTaskRequests.PAUSED_UNTIL, root.optLong(LocalTaskRequests.PAUSED_UNTIL))
                 .put("nickname", localTaskNickname(root, accountId))
                 .put("remark", root.optString("remark"))
                 .put("accountGeneration", root.optString("accountGeneration"))
@@ -327,9 +393,11 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         }
     }
 
-    internal fun pendingNotifications(): List<JSONObject> = accountIds().flatMap { accountId ->
+    internal fun pendingNotifications(): List<JSONObject> = accountIds().flatMap { pendingNotifications(it) }
+
+    internal fun pendingNotifications(accountId: String): List<JSONObject> {
         val pending = readAccount(accountId)?.optJSONArray("notifications") ?: JSONArray()
-        (0 until pending.length()).mapNotNull { pending.optJSONObject(it) }
+        return (0 until pending.length()).mapNotNull { pending.optJSONObject(it) }
     }
     internal fun acknowledgeNotifications(accountId: String, ids: Set<String>) {
         editAccount(accountId) { root, _ ->
@@ -375,9 +443,7 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
 
     internal fun exportAccountBundle(accountId: String): JSONObject = synchronized(WRITE_LOCK) {
         val preferences = prefs() ?: error("本地任务状态不可用")
-        val raw = preferences.getString(accountKey(accountId), null)
-        val account = raw?.let { JSONObject(it) }
-        LocalTaskAccountBundle.export(accountId, account)
+        LocalTaskAccountBundle.export(accountId, readStoredAccount(preferences, accountId))
     }
 
     internal fun prepareAccountBundle(accountId: String, token: String, payload: JSONObject): PreparedAccountBundle {
@@ -431,20 +497,53 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         .put(KEY_HOST_READ_ONCE_PER_DAY, task.hostReadOncePerDay)
         .put(KEY_COURTYARD_WATERING, task.courtyardWateringEnabled)
         .put(KEY_COURTYARD_FEEDING, task.courtyardFeedingEnabled)
+        .apply {
+            if (task.taskType == CourtyardCare.TASK_TYPE) {
+                put(KEY_COURTYARD_RENEW_FLOWERS, task.courtyardRenewFlowers)
+                put(KEY_COURTYARD_RENEW_FISH, task.courtyardRenewFish)
+            }
+        }
         .put(KEY_BOOKS, JSONArray(task.books.map { JSONObject().put("bookId", it.bookId).put("name", it.name) }))
         .put(KEY_MERCHANT_AUTO_COMPLETE, task.merchantAutoComplete)
         .put(KEY_MERCHANT_CITY_CODE, task.merchantCityCode)
         .put(KEY_MERCHANT_PRINCIPAL, task.merchantPrincipal)
         .put(KEY_MERCHANT_TRANSPORT_ID, task.merchantTransportId)
-        .apply { if (task.taskType == "traveling_merchant") put(MerchantTransport.TYPE, task.merchantTransportType) }
+        .apply {
+            if (task.taskType == "traveling_merchant") {
+                put(MerchantTransport.TYPE, task.merchantTransportType)
+                put(MerchantTransport.IS_RENTAL, task.merchantTransportRental)
+            }
+        }
         .put(KEY_FORBIDDEN_PAWN_PROP_IDS, JSONArray(task.forbiddenPawnPropIds.sorted()))
         .put(KEY_BLESSING_TYPE, task.blessingType.trim().uppercase())
         .apply { if (task.taskType == "pawn") put(KEY_PAWN_PROTECTION_VERSION, 1) }
-        .apply { if (task.taskType == AutoReadTimeLock.TASK_TYPE) AutoReadDuration.range(localTaskRequest(task)) }
+        .apply {
+            if (task.taskType == AutoReadTimeLock.TASK_TYPE) {
+                AutoReadDuration.range(localTaskRequest(task))
+                require(!task.stopAtReadGoal || task.dailyReadGoalMinutes in AutoReadGoal.RANGE) { "每日阅读目标应为 1–1440 分钟" }
+                put(AutoReadGoal.ENABLED, task.stopAtReadGoal)
+                put(AutoReadGoal.MINUTES, task.dailyReadGoalMinutes)
+            }
+        }
 
     private fun readAccount(accountId: String): JSONObject? {
-        val raw = prefs()?.getString(accountKey(accountId), null) ?: return null
-        return runCatching { JSONObject(raw).also(::normalizeAccountConfig) }.getOrNull()
+        val preferences = prefs() ?: return null
+        return runCatching { readStoredAccount(preferences, accountId)?.also(::normalizeAccountConfig) }.getOrNull()
+    }
+
+    private fun readStoredAccount(preferences: SharedPreferences, accountId: String): JSONObject? {
+        val key = accountKey(accountId)
+        val raw = preferences.getString(key, null) ?: return null
+        val account = JSONObject(raw)
+        if (pruneLocalTaskRecords(account)) {
+            synchronized(WRITE_LOCK) {
+                // A concurrent save or account deletion takes precedence over this read.
+                if (preferences.getString(key, null) == raw) {
+                    preferences.edit().putString(key, account.toString()).apply()
+                }
+            }
+        }
+        return account
     }
 
     private fun normalizeAccountConfig(account: JSONObject) {
@@ -472,6 +571,7 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
             block(root, tasks)
             root.put(KEY_TASKS, tasks)
             normalizeAccountConfig(root)
+            pruneLocalTaskRecords(root)
             val after = root.toString()
             if (after != before) {
                 val key = accountKey(accountId)
@@ -532,6 +632,8 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         const val PREFS_NAME = "reamicro_local_tasks"
         internal const val KEY_ACCOUNT_PREFIX = "account_"
         private const val KEY_ACCOUNTS = "accounts"
+        private const val KEY_NICKNAME_CHECKED_AT = "nicknameCheckedAt"
+        private const val KEY_NICKNAME_RETRY_AT = "nicknameRetryAt"
         internal const val KEY_TASKS = "tasks"
         internal const val KEY_TOKEN = "token"
         private const val KEY_TASK_TYPE = "taskType"
@@ -543,6 +645,8 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         private const val KEY_HOST_READ_ONCE_PER_DAY = "hostReadOncePerDay"
         internal const val KEY_COURTYARD_WATERING = "courtyardWateringEnabled"
         internal const val KEY_COURTYARD_FEEDING = "courtyardFeedingEnabled"
+        internal const val KEY_COURTYARD_RENEW_FLOWERS = "courtyardRenewFlowers"
+        internal const val KEY_COURTYARD_RENEW_FISH = "courtyardRenewFish"
         private const val KEY_BOOKS = "books"
         private const val KEY_MERCHANT_AUTO_COMPLETE = "merchantAutoComplete"
         private const val KEY_MERCHANT_CITY_CODE = "merchantCityCode"
@@ -559,23 +663,27 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
 
         internal val RUNTIME_STATE_KEYS = setOf(
             KEY_NEXT_RUN_AT, KEY_LAST_MESSAGE, KEY_LAST_RUN_AT,
+            LocalTaskRequests.PAUSED_UNTIL, LocalTaskRequests.HOST_CHECK_AT, LocalTaskRequests.PAWN_EXHAUSTED_DATE,
             LocalTaskRuntimeMerge.UPDATED_AT,
             "dailyCounterDate", "dailyCounter", "lastDrawItems", "lastDrawResult", "lastDrawAt",
             "drawPending", "drawRewardLoreId", "drawScheduleVersion", LocalTaskRuntimeMerge.DRAW_TRIGGER_CONTEXT,
             "dailyReadDate", "dailyReadMinutes", "bookRotation",
+            AutoReadTimeLock.EXTRA_SECONDS, AutoReadGoal.OBSERVED_SECONDS,
             HOST_READ_ATTEMPT_DATE,
             CloudTaskLocalRunner.KEY_LORE_PRAYER_ATTEMPT_DATE,
             CloudTaskLocalRunner.KEY_READ_PENDING_BATCH,
             AutoReadDuration.SELECTION,
             AutoReadDuration.SCHEDULE_VERSION_KEY,
             "lastPawnDate", "pawnUsedToday", "pawnLastCoin",
-            CourtyardCare.PENDING, CourtyardCare.RESULTS, CourtyardCare.SCHEDULE_VERSION_KEY,
+            CourtyardCare.PENDING, CourtyardCare.PENDING_RENEWAL, CourtyardCare.RESULTS,
+            CourtyardCare.FLOWER_MATURE_AT, CourtyardCare.FISH_MATURE_AT, CourtyardCare.CLOCK_OFFSET,
+            CourtyardCare.SCHEDULE_VERSION_KEY, CourtyardCare.MATURITY_CHECK_AT,
 
             CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG,
             "lastCheckinDate", "lastCheckinAt", "claimDueAt", "claimCompletedDate", "claimCompletedAt", "claimLoreId", "automationStateVersion",
             CloudTaskLocalRunner.KEY_MERCHANT_NOTIFIED_TRIP, "merchantPausedUntil", "merchantStartAfterSettle",
             CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE, KEY_MERCHANT_ACTIVE_TRIP,
-            MerchantTransport.OBSERVED,
+            MerchantTransport.OBSERVED, MerchantTransport.RENTAL, MerchantTransport.LAST_PERMANENT,
 
             KEY_MERCHANT_SETTLED_TRIP, KEY_MERCHANT_RESTART_AFTER, KEY_MERCHANT_BLESSED_TRIP, KEY_MERCHANT_END_TIME,
 
@@ -599,9 +707,11 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
             KEY_ENABLED, KEY_TIME_OF_DAY, KEY_DURATION_MINUTES, KEY_DAILY_DRAW_LIMIT, KEY_DRAW_AT_CUSTOM_TIME, KEY_BOOKS,
             KEY_HOST_READ_ONCE_PER_DAY,
             KEY_COURTYARD_WATERING, KEY_COURTYARD_FEEDING,
+            KEY_COURTYARD_RENEW_FLOWERS, KEY_COURTYARD_RENEW_FISH,
             AutoReadDuration.RANDOM, AutoReadDuration.MIN, AutoReadDuration.MAX,
+            AutoReadGoal.ENABLED, AutoReadGoal.MINUTES,
             KEY_MERCHANT_AUTO_COMPLETE, KEY_MERCHANT_CITY_CODE, KEY_MERCHANT_PRINCIPAL, KEY_MERCHANT_TRANSPORT_ID,
-            MerchantTransport.TYPE,
+            MerchantTransport.TYPE, MerchantTransport.IS_RENTAL, MerchantTransport.BEFORE_RENTAL,
             KEY_FORBIDDEN_PAWN_PROP_IDS, KEY_PAWN_PROTECTION_VERSION,
             KEY_BLESSING_TYPE,
         )
@@ -609,6 +719,9 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         internal fun mergeSavedTask(taskType: String, current: JSONObject?, incoming: JSONObject, now: Long): JSONObject {
             val config = JSONObject(incoming.toString())
                 .put(LocalTaskRuntimeMerge.SCHEDULE_UPDATED_AT, current?.optLong(LocalTaskRuntimeMerge.SCHEDULE_UPDATED_AT) ?: 0L)
+            if (taskType == "traveling_merchant" && current != null) {
+                MerchantTransport.preservePrevious(current, config)
+            }
             if (taskType == CourtyardCare.TASK_TYPE) config.put(KEY_TIME_OF_DAY,
                 CourtyardCare.safeTime(config.optString(KEY_TIME_OF_DAY)))
             if (current != null && !LocalTaskRuntimeMerge.configurationChanged(taskType, current, config)) {

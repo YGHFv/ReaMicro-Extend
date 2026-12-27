@@ -1,7 +1,6 @@
 package com.reamicro.fix.notification
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
@@ -26,6 +25,7 @@ class OnlineCompletionNotificationService : Service() {
         val title: String,
         val text: String,
         val progress: Int,
+        val style: NotificationStyle,
     )
 
     private var foregroundId: Int = 0
@@ -109,6 +109,8 @@ class OnlineCompletionNotificationService : Service() {
                 title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { ONLINE_COMPLETION_TITLE },
                 text = intent.getStringExtra(EXTRA_TEXT).orEmpty(),
                 progress = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 100),
+                style = intent.getStringExtra(NotificationStyleValues.KEY_STYLE)?.let { NotificationStyle.fromWireValue(it) }
+                    ?: NotificationStyleStore.resolveEffectiveStyle(this),
             )
             activeNotifications[id] = task
             liveness.track(id, key, SystemClock.elapsedRealtime())
@@ -246,8 +248,7 @@ class OnlineCompletionNotificationService : Service() {
     }
 
     private fun startForegroundCompat(id: Int, task: DownloadProgress) {
-        val notification = buildNotification(id, task)
-        val foregroundNotification = NotificationDismissals.forForeground(this, notification, ONLINE_COMPLETION_NOTIFICATION_CHANNEL)
+        val foregroundNotification = buildNotification(id, task)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 startForeground(id, foregroundNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -272,56 +273,27 @@ class OnlineCompletionNotificationService : Service() {
     }
 
     private fun buildNotification(id: Int, task: DownloadProgress): Notification {
-        ensureChannel()
-        val manager = notificationManager()
-        if (manager != null) {
-            return LiveNotificationRenderer.buildOnlineCompletionNotification(
-                context = this,
-                manager = manager,
-                standardChannelId = ONLINE_COMPLETION_NOTIFICATION_CHANNEL,
-                id = id,
-                key = task.key,
-                cancellable = task.cancellable,
-                bookName = task.title,
-                status = task.text,
-                progress = task.progress,
-                done = false,
-                isForegroundService = true,
-            )
-        }
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, ONLINE_COMPLETION_NOTIFICATION_CHANNEL)
+        // A dismissed task can become the foreground owner again. Build a clean, quiet notification in that case.
+        val dismissed = NotificationDismissals.isDismissed(this, NotificationDismissals.downloadToken(id, task.key))
+        val style = if (dismissed) NotificationStyle.STANDARD else task.style
+        val channelId = if (style == NotificationStyle.STANDARD) {
+            notificationManager()?.let { LiveNotificationRenderer.ensureDownloadChannel(it, style) }
+            LiveNotificationRenderer.DOWNLOAD_CHANNEL_ID
         } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
+            LiveNotificationRenderer.LIVE_CHANNEL_ID
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        }
-        builder
-            .setReaMicroSmallIcon()
-            .setContentTitle(onlineCompletionDownloadTitle(task.progress, task.text))
-            .setContentText(onlineCompletionDownloadText(task.title, task.text))
-            .setStyle(Notification.BigTextStyle().bigText(onlineCompletionDownloadBigText(task.title, task.text, task.progress)))
-            .setContentIntent(LiveNotificationRenderer.openModuleIntent(this, requestCode = 4300 + (id and 0xFF)))
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setProgress(100, task.progress, false)
-        if (task.cancellable) {
-            OnlineCompletionNotificationActions.addTo(builder, this, id, task.key)
-        }
-        NotificationDismissals.attach(this, builder, NotificationDismissals.downloadToken(id, task.key))
-        return builder.build()
-    }
-
-    private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        notificationManager()?.createNotificationChannel(
-            NotificationChannel(
-                ONLINE_COMPLETION_NOTIFICATION_CHANNEL,
-                ONLINE_COMPLETION_TITLE,
-                NotificationManager.IMPORTANCE_LOW,
-            ),
+        return LiveNotificationRenderer.buildOnlineCompletionNotification(
+            context = this,
+            config = NotificationStyleStore.read(this).copy(style = style),
+            channelId = channelId,
+            id = id,
+            key = task.key,
+            cancellable = task.cancellable,
+            bookName = task.title,
+            status = task.text,
+            progress = task.progress,
+            done = false,
+            isForegroundService = true,
         )
     }
 
@@ -342,7 +314,6 @@ class OnlineCompletionNotificationService : Service() {
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_DONE = "done"
         const val ONLINE_COMPLETION_TITLE = "\u5728\u7ebf\u8865\u5168"
-        const val ONLINE_COMPLETION_NOTIFICATION_CHANNEL = "reamicro_online_completion_download"
         const val FALLBACK_NOTIFICATION_ID = 4300
         const val WAKE_LOCK_TAG = "ReaMicro:OnlineCompletion"
         const val WAKE_LOCK_TIMEOUT_MS = 15 * 60 * 1_000L

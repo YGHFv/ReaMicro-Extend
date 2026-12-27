@@ -1,5 +1,7 @@
 package com.reamicro.fix.notification
 
+import com.reamicro.fix.cloud.local.CourtyardCare
+
 /**
  * Super Island summary & expanded-card copy rules grounded in Xiaomi HyperOS 3 template budgets
  * (`templates.pdf`, `MIUISystemUIPlugin` `iconTextInfo` `maxEms=12` / single-line `content | subContent`,
@@ -41,13 +43,20 @@ internal object IslandStatusCopy {
         val plantIndices: List<String>,
         val species: String?,
     ) {
-        fun label(): String = when {
+        fun label(compact: Boolean = false): String = when {
             unconfirmed -> "${kind}待确认"
             mutated && plantIndices.size > 1 -> "${kind}${plantIndices.size}棵变异"
             mutated && plantIndices.size == 1 -> "${kind}第${plantIndices.single()}棵变异"
-            mutated && kind == "喂食" -> "喂食锦鲤变异"
+            mutated && kind == CourtyardCare.FEED_KOI -> "${kind}变异"
             mutated -> "${kind}发生变异"
-            species != null -> "$kind${species.replace(" ×", "×")}"
+            species != null -> {
+                val clean = species.replace(" ×", "×")
+                when {
+                    kind == CourtyardCare.FEED_KOI && (compact || clean.startsWith("锦鲤")) -> "投食$clean"
+                    compact && kind == CourtyardCare.WATER_FLOWERS -> "浇灌$clean"
+                    else -> "$kind · $clean"
+                }
+            }
             else -> "${kind}完成"
         }
     }
@@ -80,8 +89,8 @@ internal object IslandStatusCopy {
 
     private val MERCHANT_SIGNED_DELTA_REGEX = Regex("(收益\\s*\\+(\\d+)|亏损\\s*(-\\d+))")
     private val MERCHANT_PROFIT_REGEX = Regex("(?:收益\\s*\\+\\d+|亏损\\s*-?\\d+)")
-    private val MERCHANT_REWARD_REGEX = Regex("(?:宝物|舆舸|期物)「[^」]+」(?:\\s*[×xX]\\s*\\d+)?|舆舸奖励")
-    private val MERCHANT_MATERIAL_REGEX = Regex("^期物「([^」]+)」(?:\\s*[×xX]\\s*(\\d+))?$")
+    private val MERCHANT_MATERIAL_REGEX = Regex("""[×xX]\s*\d+""")
+    private val MERCHANT_RENTAL_REGEX = Regex("""租借「[^」]+」剩余 \d+ 次|租借次数已耗尽，(?:下一趟)?改用[^，；]+""")
     private val MERCHANT_END_TIME_REGEX = Regex("结束时间\\s*([^，,；;（(]+)")
     private val MERCHANT_FAILURE_PAREN_REGEX = Regex("^(.+?)\\s*·\\s*(?:收益|亏损)[^（(]*[（(]([^）)]+)[）)]$")
     private val HTTP_STATUS_REGEX = Regex("""(?:HTTP(?:/\d+(?:\.\d+)?)?|状态码|错误码|code)\s*[:：=]?\s*(\d{3})(?!\d)""", RegexOption.IGNORE_CASE)
@@ -156,7 +165,11 @@ internal object IslandStatusCopy {
         itemsJson: String = "",
     ): TaskResultPresentation {
         val normalized = notificationResult(taskType, result.trim().lowercase(), rawText)
-        val compact = rawText.replace(WHITESPACE_REGEX, " ").trim()
+        val text = if (taskType == "traveling_merchant") merchantNotificationText(rawText) else rawText
+        val compact = text.replace(WHITESPACE_REGEX, " ").trim()
+        if (taskType == CourtyardCare.TASK_TYPE && CourtyardCare.hasSale(compact)) {
+            return presentCourtyardSale(compact, normalized)
+        }
         if (taskType == WishResultPreview.TASK_TYPE && normalized in setOf("failed", "paused")) {
             val partial = listOf("；本次已祈愿 ", "；已获得：").firstOrNull(compact::contains)
             if (partial != null) {
@@ -241,10 +254,10 @@ internal object IslandStatusCopy {
                 it.isNotEmpty() && !it.contains("收益") && !it.contains("亏损") &&
                     it != "行商" && !it.contains("当前没有")
             }
-        val namedRewards = MERCHANT_REWARD_REGEX.findAll(compact.substringAfter(" · ", ""))
-            .map { compactMerchantRewardLabel(it.value) }
-            .toList()
-        val rewardText = namedRewards.joinToString("、")
+        val settlement = compact.substringBefore("，")
+        val prize = merchantPrizeTag.find(settlement)?.value?.removeSurrounding("【", "】")
+        val material = MERCHANT_MATERIAL_REGEX.containsMatchIn(settlement)
+        val hasRewards = prize != null || material
         val signedMatch = MERCHANT_SIGNED_DELTA_REGEX.find(compact)
         val profitLabel = MERCHANT_PROFIT_REGEX.find(compact)?.value?.replace(WHITESPACE_REGEX, " ")
         val gainDigits = signedMatch?.groupValues?.getOrNull(2)?.takeIf { it.isNotEmpty() }
@@ -255,6 +268,10 @@ internal object IslandStatusCopy {
         val isRestarted = compact.contains("已开启新行商") || compact.contains("已按配置开启新行商")
         val isDepartureOnly = compact.contains("当前没有进行中的行商") && isRestarted
         val blessingNote = extractMerchantBlessingNote(compact)
+        val rental = MERCHANT_RENTAL_REGEX.findAll(compact).lastOrNull()?.value
+        val rentalSummary = rental?.let {
+            if (it.contains("改用")) "改用" + it.substringAfter("改用") else "剩余 " + it.substringAfter("剩余 ")
+        }
 
         if (compact.startsWith("行商进行中") || compact.startsWith("行商已到预计结束时间")) {
             val label = if (compact.startsWith("行商进行中")) "行商中" else "待结算"
@@ -272,12 +289,15 @@ internal object IslandStatusCopy {
         val shortText = when {
             isPendingClaim -> "待领奖"
             isDepartureOnly -> "已出发"
+            prize != null -> prize
             gainDigits != null -> if (gainDigits.length <= 4) "+${gainDigits}铜" else "行商盈利"
             lossDigits != null -> if (lossDigits.length <= 5) "${lossDigits}铜" else "行商折耗"
-            namedRewards.isNotEmpty() -> "获${namedRewards.first().take(2)}"
             else -> "行商结算"
         }
         val subContent = when {
+            // HyperOS halves the reward line on overflow if a second column is present.
+            hasRewards -> ""
+            rentalSummary != null -> rentalSummary
             isRestarted && endTime != null -> "下次 $endTime 结束"
             isRestarted -> "已开启新行商"
             isPendingClaim -> "奖励待领取"
@@ -285,7 +305,7 @@ internal object IslandStatusCopy {
         }
         val content = when {
             isDepartureOnly -> if (blessingNote != null) "新行商已出发 · $blessingNote" else "新行商已出发"
-            namedRewards.isNotEmpty() -> listOfNotNull(event, rewardText).joinToString(" · ")
+            hasRewards -> settlement
             event != null && blessingNote != null -> "$event · $blessingNote"
             event != null && compact.contains("已领取") && subContent.isNotEmpty() -> "$event · 已领奖"
             event != null && compact.contains("已领取") -> "$event · 奖励已领取"
@@ -306,24 +326,23 @@ internal object IslandStatusCopy {
         }
         val tag = when {
             isPendingClaim -> "待领奖"
+            rental?.contains("耗尽") == true -> "已回退"
             isRestarted -> "已续程"
             else -> "已结算"
+        }
+        val hint = when {
+            hasRewards && rentalSummary != null -> rentalSummary
+            hasRewards && isRestarted && endTime != null -> "下次 $endTime 结束"
+            else -> profitLabel ?: prize ?: "行商行程已结算"
         }
         val accent = if (isLoss) HEX_MERCHANT_LOSS else HEX_REWARD
         return TaskResultPresentation(
             content = content,
             subContent = subContent,
             shortText = shortText,
-            hint = LiveNotificationRenderer.IslandHintSummary(profitLabel ?: namedRewards.firstOrNull() ?: "行商行程已结算", tag, accent),
+            hint = LiveNotificationRenderer.IslandHintSummary(hint, tag, accent),
             accentHex = accent,
         )
-    }
-
-    private fun compactMerchantRewardLabel(raw: String): String {
-        val material = MERCHANT_MATERIAL_REGEX.matchEntire(raw) ?: return raw
-        val name = material.groupValues[1]
-        val qty = material.groupValues[2]
-        return if (qty.isNotEmpty()) "$name×$qty" else name
     }
 
     private fun extractMerchantBlessingNote(compact: String): String? = when {
@@ -335,14 +354,57 @@ internal object IslandStatusCopy {
         else -> null
     }
 
+    private fun presentCourtyardSale(text: String, result: String): TaskResultPresentation {
+        val flowers = text.contains("已出售整批花卉")
+        val fish = text.contains("已出售整批锦鲤")
+        val sold = when {
+            flowers && fish -> "花卉和锦鲤已出售"
+            flowers -> "花卉已整批出售"
+            else -> "锦鲤已整批出售"
+        }
+        val next = listOfNotNull(
+            "已补种花卉".takeIf { text.contains("已补种花卉") || text.contains("花卉已有新批次") },
+            "已购买鱼苗".takeIf { text.contains("已购买鱼苗") || text.contains("锦鲤已有新批次") },
+            "待补种花卉".takeIf { text.contains("待补种花卉") },
+            "待购买鱼苗".takeIf { text.contains("待购买鱼苗") },
+        ).joinToString(" · ")
+        val pending = text.contains("铜钱不足")
+        val accent = when {
+            result != "success" -> HEX_ERROR
+            pending -> HEX_PAUSED
+            else -> HEX_REWARD
+        }
+        val hint = when {
+            result != "success" -> text.substringAfterLast('；')
+            next == "已补种花卉 · 已购买鱼苗" -> "已补种花卉、买鱼苗"
+            next == "待补种花卉 · 待购买鱼苗" -> "待补种花卉、买鱼苗"
+            else -> next.ifEmpty { "整批出售完成" }
+        }
+        val tag = when {
+            result != "success" -> "需检查"
+            pending -> "铜钱不足"
+            else -> "已出售"
+        }
+        return TaskResultPresentation(sold, "", "已出售",
+            LiveNotificationRenderer.IslandHintSummary(hint, tag, accent), accent)
+    }
+
     private fun presentCourtyardSuccess(compact: String): TaskResultPresentation {
+        if (compact.contains("铜钱不足")) {
+            val pending = listOf("待补种花卉", "待购买鱼苗").filter(compact::contains).joinToString(" · ")
+            return TaskResultPresentation(
+                content = pending.ifEmpty { "下一批待开启" }, subContent = "", shortText = "铜钱不足",
+                hint = LiveNotificationRenderer.IslandHintSummary("铜钱不足", "待开启", HEX_PAUSED),
+                accentHex = HEX_PAUSED,
+            )
+        }
         val segments = parseCourtyardSegments(compact)
-        val hasWater = compact.contains("浇水")
-        val hasFeed = compact.contains("喂食")
+        val hasWater = segments.any { it.kind == CourtyardCare.WATER_FLOWERS }
+        val hasFeed = segments.any { it.kind == CourtyardCare.FEED_KOI }
         val singleAction = when {
-            hasWater && hasFeed -> "浇水喂食"
-            hasFeed -> "喂食"
-            hasWater -> "浇水"
+            hasWater && hasFeed -> "浇灌与投食"
+            hasFeed -> CourtyardCare.FEED_KOI
+            hasWater -> CourtyardCare.WATER_FLOWERS
             else -> "养护"
         }
         val unconfirmed = COURTYARD_UNCONFIRMED.containsMatchIn(compact)
@@ -395,16 +457,32 @@ internal object IslandStatusCopy {
                 accentHex = HEX_PAUSED,
             )
         }
+        val renewed = listOfNotNull(
+            "花卉已补种".takeIf { compact.contains("已补种花卉") || compact.contains("花卉已有新批次") },
+            "锦鲤已续养".takeIf { compact.contains("已购买鱼苗") || compact.contains("锦鲤已有新批次") },
+        ).joinToString(" · ")
+        if (renewed.isNotEmpty()) {
+            return TaskResultPresentation(
+                content = renewed, subContent = "", shortText = "新批次",
+                hint = LiveNotificationRenderer.IslandHintSummary(renewed, "已开启", HEX_SUCCESS),
+                accentHex = HEX_SUCCESS,
+            )
+        }
+        val skipped = when {
+            compact.startsWith("庭院尚未开通") -> "未开通"
+            compact.startsWith("未选择庭院操作") || compact.startsWith("已启用的庭院项目暂无可操作批次") -> "已跳过"
+            segments.isEmpty() && compact.contains("等待服务端锁定售价") -> "待定价"
+            else -> null
+        }
+        if (skipped != null) return TaskResultPresentation(compact.substringBefore('；'), "", skipped,
+            LiveNotificationRenderer.IslandHintSummary("本次未养护", skipped, HEX_SLATE), HEX_SLATE)
         val shortText = if (distinctCounts.size == 1) "养护${distinctCounts.single()}" else "养护完成"
         val body = when {
             segments.size >= 2 && segments.any { !it.species.isNullOrBlank() } ->
-                segments.joinToString(" · ") { seg ->
-                    val sp = seg.species?.replace(" ×", "×").orEmpty()
-                    if (sp.isNotEmpty()) "${seg.kind}$sp" else "${seg.kind}完成"
-                }
-            hasWater && hasFeed -> "浇水与喂食均已完成"
+                segments.joinToString(" · ") { it.label(compact = true) }
+            hasWater && hasFeed -> "浇灌与投食均已完成"
             segments.size == 1 && !segments.single().species.isNullOrBlank() ->
-                "$singleAction · ${segments.single().species}"
+                segments.single().label()
             firstCount != null -> "${singleAction}完成 · 已完成 $firstCount 次"
             else -> "庭院养护已完成"
         }
@@ -422,12 +500,7 @@ internal object IslandStatusCopy {
     private fun parseCourtyardSegments(compact: String): List<CourtyardSegment> =
         compact.split(COURTYARD_RESULT_SEPARATOR).mapNotNull { raw ->
             val seg = raw.trim()
-            val kind = when {
-                seg.startsWith("喂食") -> "喂食"
-                seg.startsWith("浇水") -> "浇水"
-                seg.startsWith("上次养护的批次已变更") -> "上次批次"
-                else -> return@mapNotNull null
-            }
+            val kind = CourtyardCare.careResultLabel(seg) ?: return@mapNotNull null
             val species = COURTYARD_SPECIES_REGEX.find(seg)?.groupValues?.getOrNull(1)?.trim()
                 ?.takeIf { it.isNotEmpty() && !it.contains("未确认") }
             CourtyardSegment(
@@ -558,15 +631,20 @@ internal object IslandStatusCopy {
     }
 
     private const val READ_REPORT_PREFIX = "已上报阅读时长："
-    private val REPORTED_READ_MINUTES = Regex(" · (\\d+) 分钟$")
+    private val REPORTED_READ_DURATION = Regex(" · (\\d+ 分钟(?: \\d+ 秒)?|\\d+ 秒)$")
 
     fun autoReadNotificationText(text: String, result: String): String =
         if (result.equals("success", ignoreCase = true) && !text.startsWith(READ_REPORT_PREFIX) &&
-            REPORTED_READ_MINUTES.containsMatchIn(text)) "$READ_REPORT_PREFIX$text" else text
+            REPORTED_READ_DURATION.containsMatchIn(text)) "$READ_REPORT_PREFIX$text" else text
 
     private fun presentAutoReadSuccess(compact: String): TaskResultPresentation {
         val report = compact.removePrefix(READ_REPORT_PREFIX)
-        if (report.contains("上限")) {
+        val duration = REPORTED_READ_DURATION.find(report)?.groupValues?.get(1)
+        if (duration == null && report.startsWith("今日阅读已达") && report.contains("目标")) return TaskResultPresentation(
+            report.substringBeforeLast('，'), "", "已达标",
+            LiveNotificationRenderer.IslandHintSummary("本次无需上报", "已达标", HEX_SUCCESS), HEX_SUCCESS,
+        )
+        if (duration == null && report.contains("上限")) {
             val mins = READ_MINUTES_REGEX.findAll(report).lastOrNull()?.groupValues?.getOrNull(1)
             return TaskResultPresentation(
                 content = "已达今日阅读时长上限",
@@ -580,12 +658,16 @@ internal object IslandStatusCopy {
                 accentHex = HEX_SUCCESS,
             )
         }
-        if (report.contains("跳过")) return TaskResultPresentation(
+        if (duration == null && report.contains("跳过")) return TaskResultPresentation(
             report, "", "已跳过", LiveNotificationRenderer.IslandHintSummary("本次未上报时长", "已跳过", HEX_SLATE), HEX_SLATE,
         )
-        val mins = REPORTED_READ_MINUTES.find(report)?.groupValues?.get(1)
         val isRandom = READ_RANDOM_PREFIX_REGEX.containsMatchIn(report)
-        val shortText = if (mins != null && mins.length <= 4) "+${mins}分钟" else "阅读完成"
+        val amount = duration?.replace(" ", "")
+        val shortText = when {
+            amount == null -> "阅读完成"
+            amount.length > 6 || amount.contains("分钟") && amount.endsWith("秒") -> "已上报"
+            else -> "+$amount"
+        }
         val body = report.replace(READ_RANDOM_PREFIX_REGEX, "")
         val booksPart = body.substringBefore(" · ", missingDelimiterValue = "").trim()
         val content = if (booksPart.isNotEmpty() && !booksPart.contains("分钟")) {
@@ -602,8 +684,8 @@ internal object IslandStatusCopy {
         } else {
             body.ifBlank { "自动阅读任务已结束" }
         }
-        val hint = if (mins != null) {
-            LiveNotificationRenderer.IslandHintSummary("已上报 $mins 分钟", "已记录", HEX_SUCCESS)
+        val hint = if (duration != null) {
+            LiveNotificationRenderer.IslandHintSummary("已上报 $duration", "已记录", HEX_SUCCESS)
         } else {
             LiveNotificationRenderer.IslandHintSummary("阅读任务完成", "已完成", HEX_SUCCESS)
         }
@@ -612,7 +694,7 @@ internal object IslandStatusCopy {
 
     private fun presentPawnSuccess(compact: String): TaskResultPresentation {
         if (pawnWasSkipped(compact)) {
-            val label = if (compact.startsWith("今日可典当次数已用完")) "次数已用完" else "已跳过"
+            val label = if (compact.startsWith("今日可典当次数已用完")) "次数用完" else "已跳过"
             return TaskResultPresentation(compact, "", label,
                 LiveNotificationRenderer.IslandHintSummary("本次没有典当", label, HEX_SLATE), HEX_SLATE)
         }

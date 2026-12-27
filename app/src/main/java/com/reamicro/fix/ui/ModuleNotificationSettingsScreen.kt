@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -50,6 +51,7 @@ import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.MerchantTransport
+import com.reamicro.fix.notification.MerchantPreviewResult
 import com.reamicro.fix.notification.NotificationDeviceCapabilities
 import com.reamicro.fix.notification.NotificationStyle
 import com.reamicro.fix.notification.NotificationStyleConfig
@@ -121,8 +123,8 @@ internal fun NotificationSettingsScreen(
     onUnsupportedStyleClick: (NotificationStyle) -> Unit,
     onOpenSystemNotificationSettings: () -> Unit,
     onOpenPromotedSettings: () -> Unit,
-    onSendProgressPreview: () -> Unit,
-    onSendResultPreview: () -> Unit,
+    onSendProgressPreview: (String?, MerchantTransport) -> Unit,
+    onSendResultPreview: (String?, MerchantPreviewResult) -> Unit,
     onBack: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -130,6 +132,9 @@ internal fun NotificationSettingsScreen(
     val supported = isRuntimeShaderSupported()
     val glassActive = !themeConfig.useCouiStyle && themeConfig.active.blurEnabled && supported
     val activeStyle = capabilities.resolveEffectiveStyle(styleConfig.style)
+    val pagerState = rememberPagerState { NotificationPreviewScene.entries.size }
+    var merchantTransport by rememberSaveable { mutableStateOf(MerchantTransport.NONE) }
+    var merchantResult by rememberSaveable { mutableStateOf(MerchantPreviewResult.TREASURE) }
 
     ModulePageScaffold(
         title = stringResource(R.string.permission_notification_settings),
@@ -158,6 +163,9 @@ internal fun NotificationSettingsScreen(
                 }
                 item(key = "notification.unified.card") {
                     NotificationUnifiedShowcaseCard(
+                        pagerState = pagerState,
+                        merchantTransport = merchantTransport,
+                        merchantResult = merchantResult,
                         activeStyle = activeStyle,
                         styleConfig = styleConfig,
                         capabilities = capabilities,
@@ -166,6 +174,15 @@ internal fun NotificationSettingsScreen(
                         glassActive = glassActive,
                         onSelectStyle = { onUpdateStyleConfig(styleConfig.copy(style = it)) },
                         onUnsupportedStyleClick = onUnsupportedStyleClick,
+                    )
+                }
+                item(key = "notification.merchant.preview.options") {
+                    MerchantPreviewOptionsCard(
+                        visible = NotificationPreviewScene.entries[pagerState.currentPage] == NotificationPreviewScene.TASK_MERCHANT,
+                        merchantTransport = merchantTransport,
+                        merchantResult = merchantResult,
+                        onTransportChange = { merchantTransport = it },
+                        onResultChange = { merchantResult = it },
                     )
                 }
                 item(key = "notification.style.options") {
@@ -205,10 +222,11 @@ internal fun NotificationSettingsScreen(
                     GroupTitle(stringResource(R.string.notification_section_preview))
                 }
                 item(key = "notification.test.card") {
+                    val scene = NotificationPreviewScene.entries[pagerState.currentPage]
                     NotificationPreviewActionCard(
                         activeStyle = activeStyle,
-                        onSendProgressPreview = onSendProgressPreview,
-                        onSendResultPreview = onSendResultPreview,
+                        onSendProgressPreview = { onSendProgressPreview(scene.taskType, merchantTransport) },
+                        onSendResultPreview = { onSendResultPreview(scene.taskType, merchantResult) },
                     )
                 }
             }
@@ -222,6 +240,9 @@ internal fun NotificationSettingsScreen(
  */
 @Composable
 private fun NotificationUnifiedShowcaseCard(
+    pagerState: PagerState,
+    merchantTransport: MerchantTransport,
+    merchantResult: MerchantPreviewResult,
     activeStyle: NotificationStyle,
     styleConfig: NotificationStyleConfig,
     capabilities: NotificationDeviceCapabilities,
@@ -238,15 +259,13 @@ private fun NotificationUnifiedShowcaseCard(
     val selectedStyleIdx = styles.indexOf(activeStyle).coerceAtLeast(0)
     val styleLabels = styles.map { notificationStyleShortLabel(it) }
     val scenes = NotificationPreviewScene.entries
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { scenes.size })
-    var merchantSample by rememberSaveable { mutableStateOf(MerchantTransport.NONE) }
     val scope = rememberCoroutineScope()
 
     ModuleCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = if (coui) CouiPageDefaults.horizontalMargin else 12.dp)
-            .padding(bottom = if (coui) CouiPageDefaults.groupSpacing else 12.dp),
+            .padding(bottom = moduleCardBottomSpacing()),
         insideMargin = PaddingValues(vertical = 14.dp),
     ) {
         ModuleSegmentedTabRow(
@@ -274,7 +293,8 @@ private fun NotificationUnifiedShowcaseCard(
             styleConfig = styleConfig,
             launcherIconStyle = launcherIconStyle,
             darkTheme = darkTheme,
-            merchantTransport = merchantSample,
+            merchantTransport = merchantTransport,
+            merchantResult = merchantResult,
             modifier = Modifier.padding(horizontal = 12.dp),
         )
 
@@ -294,19 +314,6 @@ private fun NotificationUnifiedShowcaseCard(
             },
         )
 
-        if (scenes[pagerState.currentPage] == NotificationPreviewScene.TASK_MERCHANT && activeStyle != NotificationStyle.STANDARD) {
-            if (coui) {
-                Spacer(Modifier.height(6.dp))
-                CouiDivider()
-            }
-            ModuleDropdownPreference(
-                title = stringResource(R.string.merchant_preview_transport),
-                items = listOf(stringResource(R.string.merchant_transport_none), stringResource(R.string.merchant_preview_horse),
-                    stringResource(R.string.merchant_preview_boat)),
-                selectedIndex = merchantSample.ordinal,
-                onSelectedIndexChange = { merchantSample = MerchantTransport.entries[it] },
-            )
-        }
         val capabilityHint = notificationCapabilityLimitHint(capabilities)
         if (capabilityHint != null) {
             Spacer(Modifier.height(8.dp))
@@ -316,6 +323,49 @@ private fun NotificationUnifiedShowcaseCard(
                 style = moduleFieldHintTextStyle(),
                 color = moduleSecondaryTextColor(),
                 textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MerchantPreviewOptionsCard(
+    visible: Boolean,
+    merchantTransport: MerchantTransport,
+    merchantResult: MerchantPreviewResult,
+    onTransportChange: (MerchantTransport) -> Unit,
+    onResultChange: (MerchantPreviewResult) -> Unit,
+) {
+    val coui = isModuleCouiStyle()
+    val horizontalPad = if (coui) CouiPageDefaults.horizontalMargin else 12.dp
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(220)) + expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
+        exit = fadeOut(tween(160)) + shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)),
+    ) {
+        ModuleCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPad)
+                .padding(bottom = moduleCardBottomSpacing()),
+            insideMargin = PaddingValues(0.dp),
+        ) {
+            ModuleDropdownPreference(
+                title = stringResource(R.string.merchant_preview_transport),
+                items = listOf(
+                    stringResource(R.string.merchant_transport_none),
+                    stringResource(R.string.merchant_preview_horse),
+                    stringResource(R.string.merchant_preview_boat),
+                ),
+                selectedIndex = merchantTransport.ordinal,
+                onSelectedIndexChange = { onTransportChange(MerchantTransport.entries[it]) },
+            )
+            if (coui) CouiDivider()
+            ModuleDropdownPreference(
+                title = stringResource(R.string.merchant_preview_result),
+                items = MerchantPreviewResult.entries.map { stringResource(it.label) },
+                selectedIndex = merchantResult.ordinal,
+                onSelectedIndexChange = { onResultChange(MerchantPreviewResult.entries[it]) },
             )
         }
     }

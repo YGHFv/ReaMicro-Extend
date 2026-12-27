@@ -12,6 +12,7 @@ from app.audit import (
 )
 from app.config_store import bounded_config_int
 from app.crypto import encrypt_secret
+from app.executors import merchant_request_for_save
 from app.responses import response
 from app.scheduler import (
     TASK_CONFIGURATION_FIELDS,
@@ -89,6 +90,8 @@ async def create_task(request: Request, owner: str = Depends(task_owner)) -> dic
     request_value = payload.get("request", {})
     if not isinstance(request_value, dict):
         raise HTTPException(status_code=400, detail=response(code="TASK_INVALID", message="任务 request 必须是对象"))
+    if task_type == "traveling_merchant":
+        request_value.pop("merchantBeforeRental", None)
     credential_id = str(request_value.get("credentialId", "")).strip()
     schedule = payload.get("schedule", {})
     if not isinstance(schedule, dict):
@@ -295,7 +298,11 @@ async def configure_task(task_id: str, request: Request, owner: str = Depends(ta
                 if task.get("enabled", True) and task.get("status") not in {"paused", "cancelled"}:
                     task["status"] = "scheduled"
                     task["nextRunAt"] = 0 if task.get("taskType") == "yeshe_draw_card" and not task.get("triggeredByCheckinReward") else now
-            task["requestEncrypted"] = encrypt_secret(request_value)
+            if task.get("taskType") == "traveling_merchant":
+                original = (duplicate[1] if duplicate else {}) if account_changed else task
+                task["requestEncrypted"] = encrypt_secret(merchant_request_for_save(original, request_value))
+            else:
+                task["requestEncrypted"] = encrypt_secret(request_value)
         task.update(changes)
         if "enabled" in payload:
             task["enabled"] = bool(payload.get("enabled"))

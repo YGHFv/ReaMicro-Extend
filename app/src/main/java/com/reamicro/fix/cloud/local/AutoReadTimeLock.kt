@@ -9,11 +9,11 @@ internal const val HOST_READ_ATTEMPT_DATE = "hostReadAttemptDate"
 
 internal fun hostReadAlreadyAttempted(state: JSONObject, now: Long): Boolean =
     state.optString(HOST_READ_ATTEMPT_DATE) == AutoReadTimeLock.recordDate(now) ||
-        AutoReadTimeLock.usedMinutes(state, now) > 0
+        AutoReadTimeLock.usedSeconds(state, now) > 0
 
 internal object AutoReadTimeLock {
     const val TASK_TYPE = "cloud_auto_read"
-    private const val MINUTE_MS = 60_000L
+    const val EXTRA_SECONDS = "dailyReadExtraSeconds"
 
     private val beijingZone = ZoneId.of("Asia/Shanghai")
 
@@ -32,18 +32,26 @@ internal object AutoReadTimeLock {
 
     fun recordDate(now: Long): String = Instant.ofEpochMilli(now).atZone(beijingZone).toLocalDate().toString()
 
-    fun usedMinutes(state: JSONObject, now: Long): Int =
+    fun usedSeconds(state: JSONObject, now: Long): Int =
         if (state.optString("dailyReadDate") == recordDate(now)) {
-            state.optInt("dailyReadMinutes", 0).coerceIn(0, 1_440)
+            state.optInt("dailyReadMinutes", 0).coerceIn(0, 1_440) * 60 + state.optInt(EXTRA_SECONDS).coerceIn(0, 59)
         } else 0
 
-    fun unlockAt(durationMinutes: Int, usedMinutes: Int, now: Long): Long {
+    fun usedMinutes(state: JSONObject, now: Long): Int = usedSeconds(state, now) / 60
+
+    fun formatDuration(seconds: Int): String = when {
+        seconds % 60 == 0 -> "${seconds / 60} 分钟"
+        seconds < 60 -> "$seconds 秒"
+        else -> "${seconds / 60} 分钟 ${seconds % 60} 秒"
+    }
+
+    fun unlockAt(durationMinutes: Int, usedMinutes: Int, now: Long): Long =
+        unlockAtSeconds(durationMinutes.coerceIn(1, 720) * 60, usedMinutes.coerceIn(0, 1_440) * 60, now)
+
+    private fun unlockAtSeconds(duration: Int, used: Int, now: Long): Long {
         val day = Instant.ofEpochMilli(now).atZone(beijingZone).toLocalDate()
         val dayStart = day.atStartOfDay(beijingZone).toInstant().toEpochMilli()
-        val duration = durationMinutes.coerceIn(1, 720)
-        val elapsedFloor = dayStart + (usedMinutes.coerceIn(0, 1_440) + duration) * MINUTE_MS
-        val clockFloor = day.atTime(duration / 60, duration % 60).atZone(beijingZone).toInstant().toEpochMilli()
-        return maxOf(elapsedFloor, clockFloor)
+        return dayStart + (used + duration) * 1_000L
     }
 
     fun nextDailyAt(time: String, durationMinutes: Int, now: Long): Long =
@@ -52,10 +60,10 @@ internal object AutoReadTimeLock {
     fun clampNextAt(task: LocalTask, state: JSONObject, candidate: Long, now: Long): Long {
         if (task.taskType != TASK_TYPE) return candidate
         val at = maxOf(candidate, now)
-        val used = usedMinutes(state, at)
-        if (used >= 720) return candidate
+        val used = usedSeconds(state, at)
+        if (used >= 720 * 60) return candidate
         val duration = AutoReadDuration.timeLockMinutes(task, state, at) ?: return candidate
-        return maxOf(candidate, unlockAt(minOf(duration, 720 - used), used, at))
+        return maxOf(candidate, unlockAtSeconds(minOf(duration * 60, 720 * 60 - used), used, at))
     }
 
     fun deferredOutcome(
@@ -64,15 +72,15 @@ internal object AutoReadTimeLock {
         now: Long,
         dailyLimit: Int = 720,
     ): CloudTaskLocalRunner.Outcome? {
-        val used = usedMinutes(state, now)
-        if (used >= dailyLimit) return null
-        val amount = minOf(durationMinutes.coerceIn(1, 720), dailyLimit - used)
-        val unlock = maxOf(unlockAt(amount, used, now), unlockAt(durationMinutes, 0, now))
+        val used = usedSeconds(state, now)
+        if (used >= dailyLimit * 60) return null
+        val amount = minOf(durationMinutes.coerceIn(1, 720) * 60, dailyLimit * 60 - used)
+        val unlock = maxOf(unlockAtSeconds(amount, used, now), unlockAt(durationMinutes, 0, now))
         if (now >= unlock) return null
         val next = JSONObject(state.toString()).put("nextRunAtOverride", unlock)
         val formatted = Instant.ofEpochMilli(unlock).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         return CloudTaskLocalRunner.Outcome(
-            "paused", "自动阅读时间锁：今日已记 $used 分钟，本次 $amount 分钟，需等到 $formatted",
+            "paused", "自动阅读时间锁：今日已记 ${formatDuration(used)}，本次 ${formatDuration(amount)}，需等到 $formatted",
             next, notify = false,
         )
     }

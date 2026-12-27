@@ -94,11 +94,11 @@ internal class DiscoverCardHook(private val classLoader: ClassLoader) {
                 state.pendingPadding = false; state.row = true
                 param.result = ui.call("fillWidth", param.args[0], 1f)
             })
-            hook("rowImage", before = before@{ param ->
+            hook("image", before = before@{ param ->
                 val state = frame() ?: return@before
                 if (!state.row || state.iconDecorated || state.injected) return@before
-                param.args[host.index("rowImage.modifier")] = renderer.iconModifier(16, requireNotNull(state.click))
-                clearDefault(param, "rowImage", 4)
+                param.args[host.index("image.modifier")] = renderer.iconModifier(16, requireNotNull(state.click))
+                clearDefault(param, "image", 4)
                 state.iconDecorated = true
             })
             hook("text", before = before@{ param ->

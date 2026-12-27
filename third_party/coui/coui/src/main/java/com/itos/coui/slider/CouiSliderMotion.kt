@@ -68,9 +68,9 @@ internal class CouiSliderMotion(
         if (externalValue == lastExternalValue) return
         lastExternalValue = externalValue
         val next = externalValue.coerceIn(range)
-        // 调用方可以把等分档位转成整数, 不让该回传反复打断同一档的视觉动画。
+        // 调用方可以把等分档位转成整数或分段吸附, 拖动过程中不要反向 cancelGesture() 打断手势。
         if (next == value || steps > 0 && index(normalize(next)) == index(fraction)) return
-        cancelGesture()
+        if (pressed) return
         stopPositionAnimations()
         value = next
         position.snapTo(fraction * length)

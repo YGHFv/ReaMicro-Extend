@@ -20,8 +20,13 @@ object LocalTaskRunner {
         val cancellation = TaskCancellation.current()?.child() ?: TaskCancellation()
         return try {
             val generation = synchronized(activeLock) {
-                val task = LocalTaskStore { appContext }.get(accountId, taskType) ?: return "任务不存在"
+                val store = LocalTaskStore { appContext }
+                val task = store.get(accountId, taskType) ?: return "任务不存在"
                 if (expectedAccountGeneration != null && task.accountGeneration != expectedAccountGeneration) return "账号已变更，请刷新后重试"
+                val now = System.currentTimeMillis()
+                requestPauseMessage(task.requestPausedUntil, now)?.let { return it }
+                val wait = confirmedTaskWait(task, store.runtimeState(accountId, taskType), now)
+                if (wait != null && wait.observedReadSeconds == null) return wait.message
                 activeAccount = accountId
                 activeCancellation = cancellation
                 task.accountGeneration
@@ -36,7 +41,7 @@ object LocalTaskRunner {
                     retryNotifications(appContext)
                     val result = engine(appContext).runDue(maxTasks = 1, requested = LocalTaskKey(accountId, taskType),
                         expectedAccountGeneration = generation)
-                        .firstOrNull()?.message ?: "任务不存在"
+                        .firstOrNull()?.message ?: "当前暂无可执行的任务"
                     retryNotifications(appContext)
                     result
                 }
@@ -148,7 +153,7 @@ internal fun rescheduledNextRunAt(
 internal fun nextLocalRunAt(taskType: String, timeOfDay: String, result: String, override: Long, now: Long): Long = when {
     override > 0L -> if (override > now) override else now + 60_000L
     result == "failed" -> now + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
-    result == "paused" -> now + 3_600_000L
+    result == "paused" -> now + LocalTaskRequests.PAUSE_MS
     taskType == "traveling_merchant" -> now + 4L * 3_600_000L
     else -> nextDailyRunAt(timeOfDay, now)
 }

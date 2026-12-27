@@ -104,7 +104,16 @@ internal object RootModuleInspector {
         staged_version=${'$'}(module_version "${'$'}staged")
         complete_module "${'$'}staged" && echo stagedReady=1
         complete_module "${'$'}module" && echo ready=1
-        version=${'$'}(module_version "${'$'}module")
+        # All three installers copy the staged module.prop into the live directory.
+        # Only the live common.sh identifies the scripts that can actually run.
+        version=${'$'}(sed -n 's/^REAMICRO_MODULE_VERSION=//p' "${'$'}module/common.sh" 2>/dev/null)
+        case "${'$'}version" in
+            ''|*[!0-9]*) version=0 ;;
+        esac
+        if [ ! -e "${'$'}module/update" ] && [ ! -d "${'$'}staged" ]; then
+            declared=${'$'}(module_version "${'$'}module")
+            if [ "${'$'}declared" -gt "${'$'}version" ]; then version=${'$'}declared; fi
+        fi
         printf 'version=%s\n' "${'$'}version"
         printf 'staged=%s\n' "${'$'}staged_version"
         printf 'heartbeat='; cat "${'$'}state/heartbeat" 2>/dev/null; echo

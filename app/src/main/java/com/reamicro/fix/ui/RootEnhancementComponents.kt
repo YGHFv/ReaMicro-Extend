@@ -63,7 +63,8 @@ internal fun RootEnhancementCard(
         checking || syncing -> moduleAccentColor()
         syncError.isNotBlank() -> moduleDangerColor()
         status != null && !status.rootAvailable -> moduleDangerColor()
-        enabled && status?.moduleResource() == R.string.root_module_ready -> moduleAccentColor()
+        enabled && status?.daemonRunning == true && !status.stopRequested &&
+            status.moduleResource() == R.string.root_module_ready -> moduleAccentColor()
         else -> moduleSecondaryTextColor().copy(alpha = 0.5f)
     }
     ModuleCard(
@@ -130,7 +131,7 @@ internal fun RootEnhancementCard(
 
 @Composable
 internal fun RootModuleDialog(
-    show: Boolean, busy: Boolean, status: RootModuleStatus?, lastError: String,
+    show: Boolean, busy: Boolean, status: RootModuleStatus?, lastError: String, customSuPath: String,
     onClose: () -> Unit, onInstall: () -> Unit, onSuPath: () -> Unit, onUninstall: () -> Unit,
 ) {
     val coui = isModuleCouiStyle()
@@ -144,7 +145,8 @@ internal fun RootModuleDialog(
                 if (coui) CouiDivider()
                 ModuleArrowPreference(
                     title = stringResource(R.string.execution_su_path),
-                    summary = status?.access?.executable?.takeIf { it.isNotBlank() }
+                    summary = customSuPath.takeIf { it.isNotBlank() }
+                        ?: status?.access?.executable?.takeIf { it.isNotBlank() }
                         ?: stringResource(R.string.execution_su_path_hint),
                     enabled = !busy, onClick = onSuPath,
                 )
@@ -204,7 +206,8 @@ private fun formatRootTime(time: Long): String =
 @Composable
 private fun moduleSummary(status: RootModuleStatus?): String = when {
     status == null -> stringResource(R.string.root_module_hint)
-    status.rootAvailable && status.inspectionComplete && status.stagedVersion in 1 until BuildConfig.ROOT_MODULE_VERSION_CODE ->
+    status.moduleResource() == R.string.execution_module_pending &&
+        status.stagedVersion in 1 until BuildConfig.ROOT_MODULE_VERSION_CODE ->
         stringResource(R.string.root_staged_older)
     status.moduleResource() == R.string.root_module_ready &&
         status.installedVersion < BuildConfig.ROOT_MODULE_VERSION_CODE ->
@@ -216,7 +219,9 @@ private fun moduleSummary(status: RootModuleStatus?): String = when {
 private fun taskSummary(status: RootModuleStatus?, enabled: Boolean): String = when {
     !enabled -> stringResource(R.string.root_tasks_disabled)
     status == null -> stringResource(R.string.root_task_unknown)
-    status.moduleResource() != R.string.root_module_ready -> stringResource(R.string.root_task_unavailable)
+    status.daemonActiveDuringUpdate(BuildConfig.ROOT_MODULE_VERSION_CODE) ->
+        stringResource(R.string.root_update_still_running)
+    status.moduleResource() != R.string.root_module_ready -> stringResource(status.moduleResource())
 
     else -> {
         val state = status.stateResource(enabled, status.checkedAt)

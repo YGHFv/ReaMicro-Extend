@@ -74,8 +74,7 @@ internal object HostDiscoverQueries {
             save("grid", grid); save("gridRow", row); save("painter", painter)
             return@buildMap
         }
-        val stamps = "錾章" in community.usingStrings
-        val routeName = "app.zhendong.reamicro.Route.${if (stamps) "Stamps" else "Community"}"
+        val routeName = "app.zhendong.reamicro.Route.Community"
         val serializer = anchor(routeName).one("Discover anchor route serializer")
         val route = flow.calls(serializer.descriptor).filter { it.arguments.contains(HostDexCalls.Text(routeName)) }
             .map { it.arguments.filterIsInstance<HostDexCalls.Field>().single() }.distinct().single()
@@ -102,15 +101,6 @@ internal object HostDiscoverQueries {
         val image = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
             it.paramTypeNames == listOf(vector.name, "java.lang.String", modifier.name, composer.name, "int", "int") }.one("community vector image")
         save("image", image)
-        val rowImage = if (stamps) community.invokes.filter { Modifier.isStatic(it.modifiers) &&
-            it.returnTypeName == "void" && it.paramCount == 10 &&
-            it.paramTypeNames.slice(1..2) == listOf("java.lang.String", modifier.name) &&
-            it.paramTypeNames[5] == "float" && it.paramTypeNames.takeLast(3) == listOf(composer.name, "int", "int")
-        }.one("stamps painter image") else image
-        save("rowImage", rowImage)
-        put("value:rowImage.composer", rowImage.paramTypeNames.indices.single { rowImage.paramTypeNames[it] == composer.name }.toString())
-        put("value:rowImage.modifier", "2")
-        put("value:rowImage.mask", (rowImage.paramCount - 1).toString())
         val spacer = community.invokes.filter { Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
             it.paramTypeNames.toSet() == setOf(composer.name, modifier.name) && it.paramCount == 2 }.one("community weighted spacer")
         save("spacer", spacer)

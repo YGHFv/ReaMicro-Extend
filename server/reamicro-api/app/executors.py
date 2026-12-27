@@ -4,13 +4,14 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
+from itertools import chain
 from typing import Any
 
 from app import runtime
 from app.config_store import bounded_config_int, merchant_transport_preference
-from app.crypto import decrypt_secret
+from app.crypto import decrypt_secret, encrypt_secret
 from app.state import load_credentials, load_tasks, task_credential_id
 
 
@@ -283,9 +284,15 @@ LOTTERY_BALANCE_EXHAUSTED_PATTERNS = (
     "彩筹不足",
     "彩筹不够",
     "没有足够彩筹",
+    "没有足够的彩筹",
+    "彩签不足",
     "余额不足",
     "insufficient balance",
 )
+
+
+def wish_text(message: str) -> str:
+    return message.replace("宝石", "彩筹")
 
 
 def lottery_balance_exhausted(*values: Any) -> bool:
@@ -293,7 +300,8 @@ def lottery_balance_exhausted(*values: Any) -> bool:
     text = " ".join(
         json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value or "")
         for value in values
-    ).lower()
+    )
+    text = wish_text(text).lower()
     return any(pattern in text for pattern in LOTTERY_BALANCE_EXHAUSTED_PATTERNS)
 
 
@@ -533,36 +541,34 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
         used_today = bounded_config_int(task.get("dailyCounter", 0), 0, 0) if task.get("dailyCounterDate") == today else 0
         if daily_limit > 0 and used_today >= daily_limit:
             return "success", f"今日已达到 {daily_limit} 抽上限"
-        if daily_limit == 0:
-            status_code, user_info, raw = json_http_request(
-                base_url,
-                token,
-                {},
-                str(request.get("userInfoEndpoint") or "rest/user/get-user-info"),
-            )
-            if status_code in (401, 403, 429):
-                return "paused", f"读取彩筹余额时触发阅微认证/风控响应 HTTP {status_code}"
-            if status_code < 200 or status_code >= 300:
-                return "failed", f"读取彩筹余额失败 HTTP {status_code}: {redact_message(raw)}"
-            business_error = reamicro_business_error(user_info)
-            if business_error:
-                return "failed", f"读取彩筹余额失败：{business_error}"
-            gem_value = nested_value(user_info, "data", "gem")
-            if gem_value is None:
-                return "failed", "阅微用户信息响应缺少彩筹余额 gem"
-            try:
-                if not re.fullmatch(r"[0-9]+", str(gem_value).strip()):
-                    raise ValueError
-                draw_target = int(gem_value)
-            except (ValueError, TypeError, OverflowError):
-                return "failed", "读取彩筹余额失败：响应未返回有效余额"
-        else:
-            draw_target = daily_limit - used_today
+        status_code, user_info, raw = json_http_request(
+            base_url,
+            token,
+            {},
+            str(request.get("userInfoEndpoint") or "rest/user/get-user-info"),
+        )
+        if status_code in (401, 403, 429):
+            return "paused", f"读取彩筹余额时触发阅微认证/风控响应 HTTP {status_code}"
+        if status_code < 200 or status_code >= 300:
+            return "failed", f"读取彩筹余额失败 HTTP {status_code}: {wish_text(redact_message(raw))}"
+        info_error = reamicro_operation_error(user_info)
+        if info_error:
+            return "failed", f"读取彩筹余额失败：{wish_text(info_error)}"
+        gem_value = nested_value(user_info, "data", "gem")
+        try:
+            if not re.fullmatch(r"[0-9]+", str(gem_value).strip()):
+                raise ValueError
+            balance = int(gem_value)
+        except (ValueError, TypeError, OverflowError):
+            return "failed", "读取彩筹余额失败：响应未返回有效余额"
+        remaining = daily_limit - used_today if daily_limit else balance
+        draw_target = min(remaining, balance)
         configured_endpoint = str(request.get("endpoint") or "").strip()
         endpoint = configured_endpoint if configured_endpoint and "lottery" not in configured_endpoint else "rest/community/wish"
         draw_items: list[dict[str, Any]] = []
         consumed = 0
-        insufficient = False
+        insufficient = 0 < draw_target < remaining
+        single_only = False
 
         def completed_draw_detail() -> str:
             return lottery_items_summary(draw_items)
@@ -581,24 +587,31 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
             task["lastDrawAt"] = int(datetime.now(timezone.utc).timestamp() * 1000)
 
         while consumed < draw_target:
-            request_count = 9 if draw_target - consumed >= 9 else 1
+            request_count = 9 if not single_only and draw_target - consumed >= 9 else 1
             wish_body = dict(configured_body) if isinstance(configured_body, dict) else {}
             wish_body["count"] = request_count
             status_code, body, raw = json_http_request(base_url, token, wish_body, endpoint)
             if status_code in (401, 403, 429):
                 return "paused", f"阅微认证/风控响应 HTTP {status_code}{partial_receipt()}"
-            business_error = reamicro_business_error(body) if 200 <= status_code < 300 else ""
-            if lottery_balance_exhausted(body, raw, business_error):
-                insufficient = True
-                break
-            if status_code < 200 or status_code >= 300:
-                return "failed", f"祈愿请求 HTTP {status_code}: {redact_message(raw)}{partial_receipt()}"
-            if business_error:
-                return "failed", f"祈愿失败：{business_error}{partial_receipt()}"
-            wish_success = nested_value(body, "data", "success")
-            if wish_success is False:
-                message = nested_value(body, "data", "message") or "阅微未返回失败原因"
-                return "failed", f"祈愿失败：{redact_message(str(message))}{partial_receipt()}"
+            http_ok = 200 <= status_code < 300
+            if not http_ok and raw:
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    pass
+            error = reamicro_operation_error(body)
+            receipt = nested_value(body, "data") or body
+            if not http_ok or error or nested_value(receipt, "success") is not True:
+                if lottery_balance_exhausted(body, raw):
+                    if request_count == 9:
+                        single_only = True
+                        continue
+                    insufficient = True
+                    break
+                if not http_ok:
+                    return "failed", f"祈愿请求 HTTP {status_code}: {wish_text(redact_message(raw))}{partial_receipt()}"
+                message = wish_text(redact_message(error or "服务端未确认祈愿成功"))
+                return "failed", f"祈愿失败：{message}{partial_receipt()}"
             draw_items.extend(lottery_result_items(body))
             consumed += request_count
             task["dailyCounterDate"] = today
@@ -909,31 +922,179 @@ def merchant_profit_text(event_title: Any, settlement_amount: Any, principal: An
     return f"{title} · {profit}"
 
 
+def _merchant_vehicle(catalog: Any, transport_id: int) -> dict[str, Any]:
+    if not isinstance(catalog, list) or transport_id <= 0:
+        return {}
+    return next((item for item in catalog if isinstance(item, dict) and _safe_long(item.get("id")) == transport_id), {})
+
+
+def _merchant_trip_transport_id(trip: dict[str, Any]) -> int:
+    # The trip serializer requires transportId, including an explicit zero for walking.
+    selected = merchant_transport_preference({"merchantTransportId": trip.get("transportId")})
+    return -1 if selected is None else selected
+
+
+def _merchant_trip_config(trip: Any) -> dict[str, Any] | None:
+    if not isinstance(trip, dict):
+        return None
+    city = trip.get("cityCode")
+    transport = _merchant_trip_transport_id(trip)
+    amount = _safe_long(str(trip.get("principal")))
+    if not isinstance(city, str) or not city.strip() or transport < 0 or not 0 < amount <= 2**63 - 1:
+        return None
+    return {"cityCode": city.strip(), "transportId": transport, "principal": amount}
+
+
+def _rental_uses(vehicle: dict[str, Any]) -> int | None:
+    if str(vehicle.get("traitCode") or "").strip().upper() != "RENTAL":
+        return None
+    return max(0, _safe_long(vehicle.get("rentalUses")))
+
+
+def merchant_request_for_save(previous: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """Keep the last saved route and amount even when no trip is currently visible."""
+    request = dict(request)
+    request.pop("merchantBeforeRental", None)
+    if not previous.get("requestEncrypted"):
+        return request
+    old = decrypt_secret(previous["requestEncrypted"])
+    remembered = _merchant_last_trip(previous)
+    old_config = _merchant_start_config(old, remembered)
+    new_id = _merchant_start_config(request, remembered)["transportId"]
+    if new_id <= 0:
+        return request
+    old_id = old_config["transportId"]
+    rental = previous.get("merchantRental")
+    was_rental = old.get("merchantTransportRental") is True or (
+        isinstance(rental, dict) and str(rental.get("id")) == str(old_id) and rental.get("rentalUses") is not None
+    )
+    if new_id == old_id and was_rental:
+        request["merchantTransportRental"] = True
+    saved = _merchant_trip_config(old.get("merchantBeforeRental") if new_id == old_id or was_rental else old_config)
+    if saved:
+        request["merchantBeforeRental"] = saved
+    return request
+
+
+def _permanent_trip(trip: Any, body: dict[str, Any]) -> dict[str, Any] | None:
+    config = _merchant_trip_config(trip)
+    if not config or _merchant_departure_error(config, body):
+        return None
+    vehicle = _merchant_vehicle(body.get("transports"), config["transportId"])
+    return config if _rental_uses(vehicle) is None else None
+
+
+def _merchant_history(base_url: str, token: str) -> Iterator[dict[str, Any]]:
+    size = 20
+    page = 1
+    seen: set[str] = set()
+    while True:
+        history = automation_post(base_url, token, {"page": page, "size": size},
+                                  "rest/community/get-traveling-merchant-history")
+        records = history.get("items")
+        if not isinstance(records, list) or not records:
+            return
+        trips = []
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("id") or json.dumps(item, sort_keys=True))
+            if key not in seen:
+                seen.add(key)
+                trips.append(item)
+        if not trips:
+            return
+        for item in sorted(trips, key=lambda row: timestamp_millis(row.get("startTime")), reverse=True):
+            if str(item.get("status")).strip().upper() == "SETTLED":
+                yield item
+        total = bounded_config_int(history.get("total"), -1, -1)
+        has_more = len(seen) < total if total >= 0 else len(records) >= size
+        if not has_more:
+            return
+        page += 1
+
+
+def _update_merchant_options(body: dict[str, Any], data: dict[str, Any]) -> None:
+    for key in ("cities", "transports"):
+        if isinstance(data.get(key), list):
+            body[key] = data[key]
+    if data.get("noTransportCapacity") is not None:
+        body["noTransportCapacity"] = data["noTransportCapacity"]
+
+
+def _restore_merchant_config(task: dict[str, Any], request: dict[str, Any], config: dict[str, Any]) -> None:
+    restored = {**request, "merchantCityCode": config["cityCode"], "merchantTransportId": config["transportId"],
+                "merchantPrincipal": config["principal"], "merchantTransportRental": False}
+    restored.pop("merchantBeforeRental", None)
+    # The running-task transaction rejects a concurrent change to the saved request.
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    checkpoint_automation(task, requestEncrypted=encrypt_secret(restored), merchantLastPermanent=config,
+                          updatedAt=max(now, _safe_long(task.get("updatedAt")) + 1))
+
+
+def _merchant_restore_message(config: dict[str, Any], body: dict[str, Any], *, next_trip: bool = False) -> str:
+    vehicle = _merchant_vehicle(body.get("transports"), config["transportId"])
+    name = vehicle.get("name") or config["transportId"] or "徒步"
+    city = next((item.get("name") for item in body["cities"] if isinstance(item, dict)
+                 and item.get("code") == config["cityCode"]), None) or config["cityCode"]
+    return f"租借次数已耗尽，{'下一趟' if next_trip else ''}改用{name}，城池 {city}，本金 {config['principal']} 铜"
+
+
+def _merchant_departure_error(config: dict[str, Any], body: dict[str, Any]) -> str | None:
+    if not config["cityCode"] or config["principal"] <= 0 or config["transportId"] < 0:
+        return _merchant_start_hint(config)
+    cities = body.get("cities")
+    city = next((entry for entry in cities if isinstance(entry, dict)
+                 and entry.get("code") == config["cityCode"]), None) if isinstance(cities, list) else None
+    if not city or not isinstance(city.get("routeType"), str) or not city["routeType"].strip():
+        return "未查到城池路线，请刷新城池"
+    expected = "HORSE" if city["routeType"].strip().upper() == "LAND" else "SHIP"
+    required = bool(str(city.get("requiredTransportType") or "").strip())
+    catalog = body.get("transports")
+    vehicle = _merchant_vehicle(catalog, config["transportId"])
+    if config["transportId"] > 0 and (vehicle.get("owned") is not True or _rental_uses(vehicle) == 0):
+        return "所选车马不可用，请刷新车马"
+    if (vehicle and str(vehicle.get("transportType")).strip().upper() != expected) or (not vehicle and required):
+        return "所选车马与路线不匹配"
+    capacity = _safe_long(vehicle.get("carryingCapacity") if vehicle else body.get("noTransportCapacity", 30))
+    if config["principal"] < 10:
+        return "本金或运力不足 10 铜"
+    if config["principal"] > capacity:
+        return "本金超过当前运力"
+    return None
+
+
 def _merchant_rewards(trip: dict[str, Any], catalog: Any) -> list[str]:
     rewards = []
     treasure = trip.get("acquiredTreasure") or trip.get("rewardTreasure")
     vehicle = trip.get("acquiredTransport")
-    reward_id = _safe_long(trip.get("rewardTransportId"))
+    vehicle = vehicle if isinstance(vehicle, dict) else {}
+    reward_id = _safe_long(vehicle.get("id")) or _safe_long(trip.get("rewardTransportId"))
+    if vehicle or reward_id > 0:
+        entry = _merchant_vehicle(catalog, reward_id)
+        kind = str(vehicle.get("transportType") or entry.get("transportType") or "").strip().upper()
+        event = str(trip.get("eventTitle") or "")
+        tag = re.match(r"【获得(马|船)】", event)
+        label = {"HORSE": "马", "SHIP": "船"}.get(kind, tag[1] if tag else "奖励")
+        name = vehicle.get("name") or entry.get("name") or event.partition(f"【获得{label}】")[2]
+        rewards.append(f"【获得{label}】{name}")
     if isinstance(treasure, dict) and treasure.get("name"):
-        rewards.append(f"宝物「{treasure['name']}」")
-    elif isinstance(vehicle, dict) or reward_id > 0:
-        name = next((item.get("name") for item in catalog if isinstance(item, dict) and _safe_long(item.get("id")) == reward_id),
-                    None) if isinstance(catalog, list) else None
-        if isinstance(vehicle, dict):
-            name = vehicle.get("name")
-        rewards.append(f"舆舸「{name}」" if name else "舆舸奖励")
+        rewards.append(f"【获得宝物】{treasure['name']}")
     material = trip.get("acquiredMaterial") or trip.get("rewardMaterial")
     if isinstance(material, dict) and material.get("name") and _safe_long(material.get("quantity")) > 0:
-        rewards.append(f"期物「{material['name']}」×{_safe_long(material['quantity'])}")
+        rewards.append(f"{material['name']}×{_safe_long(material['quantity'])}")
     return rewards
 
 
 def _merchant_settlement_text(trip: dict[str, Any], rewards: list[str]) -> str:
-    if not rewards or _safe_long(trip.get("settlementAmount")) != _safe_long(trip.get("principal")):
-        heading = merchant_profit_text(trip.get("eventTitle"), trip.get("settlementAmount"), trip.get("principal"))
-    else:
-        heading = str(trip.get("eventTitle") or "行商")
-    return f"{heading} · {'、'.join(rewards)}" if rewards else heading
+    event = str(trip.get("eventTitle") or "行商")
+    if not rewards:
+        return merchant_profit_text(event, trip.get("settlementAmount"), trip.get("principal"))
+    parts = [] if event.startswith("【获得") and any(r.startswith("【获得") for r in rewards) else [event]
+    delta = _safe_long(trip.get("settlementAmount")) - _safe_long(trip.get("principal"))
+    if delta != 0:
+        parts.append(f"收益 +{delta}" if delta >= 0 else f"亏损 {delta}")
+    return " · ".join(parts + rewards)
 
 
 def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
@@ -961,6 +1122,8 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
     )):
         return "failed", "行商出发记录无法确认，未求签或出发"
     observed = _safe_long(task.get("merchantActiveTripId"))
+    history = _merchant_history(base_url, token)
+    scanned = []
     if trip_id:
         if observed > 0 and observed != trip_id and trip_id in (
             _safe_long(task.get("merchantSettledTripId")), _safe_long(task.get("merchantRestartedAfterTripId")),
@@ -974,24 +1137,62 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
           or observed > 0 and observed != _safe_long(task.get("merchantSettledTripId"))):
         if _safe_long(task.get("merchantEndTime")) > now_ms:
             return "success", "上次行程暂未查到，等待确认，不求签或出发"
-        history = automation_post(base_url, token, {"page": 1, "size": 20}, "rest/community/get-traveling-merchant-history")
-        items = history.get("items")
-        trip = next((item for item in items if isinstance(item, dict) and _safe_long(str(item.get("id"))) == observed
-                     and item.get("status") == "SETTLED"), None) if isinstance(items, list) else None
-        if trip is None:
+        for item in history:
+            route = _merchant_trip_config(item)
+            if route:
+                scanned.append(route)
+            if _safe_long(str(item.get("id"))) == observed:
+                trip = item
+                break
+        else:
             return "success", "上次行程暂未查到，等待确认，不求签或出发"
         trip_id = observed
-    remembered = _merchant_remembered_config(task, trip)
-    _remember_merchant_config(task, remembered)
+    last = _merchant_last_trip(task)
+    remembered = _merchant_trip_config(trip) or last
+    permanent = _permanent_trip(remembered, body) or _permanent_trip(last, body)
+    if permanent and permanent != task.get("merchantLastPermanent"):
+        checkpoint_automation(task, merchantLastPermanent=permanent)
+    if remembered != last:
+        _remember_merchant_config(task, remembered)
     config = _merchant_start_config(request, remembered)
+
+    def update_rental() -> bool:
+        selected = _merchant_vehicle(body.get("transports"), config["transportId"])
+        if selected:
+            task["merchantRental"] = {"id": config["transportId"], "rentalUses": _rental_uses(selected)}
+        rental = task.get("merchantRental")
+        return (config["transportId"] > 0 and isinstance(rental, dict)
+                and str(rental.get("id")) == str(config["transportId"]) and str(rental.get("rentalUses")) == "0")
+
+    def before_rental(*, next_trip: bool) -> dict[str, Any] | None:
+        cached = (request.get("merchantBeforeRental"), task.get("merchantLastPermanent"), _merchant_last_trip(task))
+        try:
+            for item in chain(cached, scanned, history):
+                saved = _permanent_trip(item, body)
+                if saved:
+                    return saved
+        except AutomationReplyError:
+            # A confirmed trip can retry history when it settles.
+            if not next_trip:
+                raise
+        return None
+
+    depleted = update_rental()
     auto_complete = request.get("merchantAutoComplete") is True
     end_time_ms = timestamp_millis(trip.get("endTime")) if trip else 0
     task["merchantEndTime"] = end_time_ms
-    if trip and str(trip.get("status") or "").upper() != "SETTLED":
-        task["notificationMerchantTransportType"] = _merchant_transport_type(trip, body.get("transports"))
+    if trip and str(trip.get("status") or "").strip().upper() != "SETTLED":
+        active = _merchant_vehicle(body.get("transports"), _merchant_trip_transport_id(trip))
+        task["notificationMerchantTransportType"] = _merchant_transport_type(active)
         if not end_time_ms or now_ms < end_time_ms:
             task["nextRunAtOverride"] = _merchant_next_run(trip, now_ms)
-            return "success", "行商进行中，等待完成"
+            count = _rental_uses(active)
+            note = f"租借「{active.get('name') or active['id']}」剩余 {count} 次" if count is not None else "等待完成"
+            previous = before_rental(next_trip=True) if auto_complete and depleted else None
+            if previous:
+                _restore_merchant_config(task, request, previous)
+                note += "，" + _merchant_restore_message(previous, body, next_trip=True)
+            return "success", f"行商进行中，{note}"
         task["nextRunAtOverride"] = now_ms + 60_000
         return "success", "行商已到预计结束时间，等待服务端生成结算结果"
     last_notified = _safe_long(task.get("merchantLastNotifiedTripId"))
@@ -1022,10 +1223,11 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
         checkpoint_automation(task, merchantSettledTripId=trip_id)
         task["merchantEndTime"] = 0
         settled_trip_id = trip_id
+        _update_merchant_options(body, settled)
+        depleted = update_rental()
         if settled_trip:
-            trip = settled_trip
-            rewards = _merchant_rewards(trip, settled.get("transports", body.get("transports"))) or rewards
-        rewards = _merchant_rewards(settled, None) or rewards
+            trip = {**trip, **{k: v for k, v in settled_trip.items() if v is not None}}
+        rewards = _merchant_rewards({**trip, **settled}, settled.get("transports", body.get("transports"))) or rewards
         message = _merchant_settlement_text(trip, rewards) + "，已领取行商奖励"
     elif trip and trip_id == settled_trip_id:
         message = "行商奖励已领取"
@@ -1034,16 +1236,20 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
         trip_id == settled_trip_id and trip_id != _safe_long(task.get("merchantRestartedAfterTripId"))
     ))
     if can_start:
-        if not config["cityCode"] or config["principal"] <= 0 or config["transportId"] < 0:
-            return "failed", f"{message}（未能开启新行商：{_merchant_start_hint(config)}）"
-        capacity = body.get("noTransportCapacity") if config["transportId"] == 0 else next((
-            item.get("carryingCapacity") for item in (body.get("transports") or []) if isinstance(item, dict)
-            and _safe_long(item.get("id")) == config["transportId"]), None)
-        if type(capacity) is int and config["principal"] > capacity:
-            return "failed", "本金超过当前运力，未求签或出发"
-        previous_id = trip_id or settled_trip_id
         if departure.get("start"):
             return "success", "上次出发结果待确认，仅查询行程，不再求签或出发"
+        if depleted:
+            previous = before_rental(next_trip=False)
+            if not previous:
+                return "failed", f"{message}（租借次数已耗尽，未找到可用的非租借行程，请重新选择车马、城池和本金）"
+            config = previous
+            _restore_merchant_config(task, request, config)
+            message += "，" + _merchant_restore_message(config, body)
+        else:
+            reason = _merchant_departure_error(config, body)
+            if reason:
+                return "failed", f"{message}（{reason}，未求签或出发）"
+        previous_id = trip_id or settled_trip_id
         def phase(**changes: bool) -> None:
             record = {"previousTripId": previous_id, "prayer": False, "start": False,
                       **task.get("merchantDeparture", {}), **changes}
@@ -1071,26 +1277,39 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
         if next_id <= 0 or next_id == previous_id:
             return "success", f"{message}（出发结果待确认，等待新的行程 ID）{blessing_note(blessing_details)}"
         checkpoint_automation(task, merchantActiveTripId=next_id, merchantDeparture={}, merchantRestartedAfterTripId=previous_id)
-        actual_transport = merchant_transport_preference({"merchantTransportId": next_trip.get("transportId")})
-        _remember_merchant_config(task, {**config, "transportId": actual_transport if actual_transport is not None and actual_transport >= 0 else config["transportId"]})
+        actual_transport = _merchant_trip_transport_id(next_trip)
+        used_id = actual_transport if actual_transport >= 0 else config["transportId"]
+        catalog = next_data.get("transports")
+        fresh = _merchant_vehicle(catalog, used_id)
+        used = fresh or _merchant_vehicle(body.get("transports"), used_id)
+        _update_merchant_options(body, next_data)
+        started_config = _merchant_trip_config(next_trip) or {**config, "transportId": used_id}
+        _remember_merchant_config(task, started_config)
+        permanent = _permanent_trip(started_config, body)
+        if permanent:
+            task["merchantLastPermanent"] = permanent
         task["merchantEndTime"] = timestamp_millis(next_trip.get("endTime")) if next_trip else 0
         task["nextRunAtOverride"] = _merchant_next_run(next_trip, now_ms)
-        catalog = next_data.get("transports")
-        task["notificationMerchantTransportType"] = _merchant_transport_type(next_trip, catalog if isinstance(catalog, list) else body.get("transports"))
+        task["notificationMerchantTransportType"] = _merchant_transport_type(used)
         started_message = "，已开启新行商" if trip_id else "，已按配置开启新行商"
+        count = _rental_uses(used)
+        if count is not None:
+            remaining = count if fresh else max(0, count - 1)
+            task["merchantRental"] = {"id": used_id, "rentalUses": remaining}
+            started_message += f"，租借「{used.get('name') or used_id}」剩余 {remaining} 次"
+            if remaining == 0 and used_id == config["transportId"] and not depleted:
+                previous = before_rental(next_trip=True)
+                if previous:
+                    _restore_merchant_config(task, request, previous)
+                    started_message += "，" + _merchant_restore_message(previous, body, next_trip=True)
         return "success", f"{message}{started_message}{blessing_note(blessing_details)}"
     task["nextRunAtOverride"] = now_ms + 4 * 3_600_000
     return "success", message
 
 
-def _merchant_transport_type(trip: dict[str, Any] | None, catalog: Any) -> str:
-    transport_id = _safe_long(str((trip or {}).get("transportId")))
-    if transport_id > 0 and isinstance(catalog, list):
-        for item in catalog:
-            if isinstance(item, dict) and _safe_long(str(item.get("id"))) == transport_id:
-                kind = str(item.get("transportType") or "").strip().upper()
-                return kind if kind in {"HORSE", "SHIP"} else "NONE"
-    return "NONE"
+def _merchant_transport_type(vehicle: dict[str, Any]) -> str:
+    kind = str(vehicle.get("transportType") or "").strip().upper()
+    return kind if kind in {"HORSE", "SHIP"} else "NONE"
 
 
 def _merchant_trip(body: Any) -> dict[str, Any] | None:
@@ -1108,14 +1327,15 @@ def _merchant_next_run(trip: dict[str, Any] | None, now_ms: int) -> int:
     return end_time + 60_000 if end_time > now_ms else now_ms + 5 * 60_000
 
 
-def _merchant_remembered_config(task: dict[str, Any], trip: Any) -> dict[str, Any]:
-
-    trip = trip if isinstance(trip, dict) else {}
-    return {
-        "cityCode": str(trip.get("cityCode") or task.get("merchantLastCityCode") or "").strip(),
-        "transportId": bounded_config_int(trip.get("transportId", task.get("merchantLastTransportId", 0)), 0, 0),
-        "principal": bounded_config_int(trip.get("principal") or task.get("merchantLastPrincipal", 0), 0, 0),
+def _merchant_last_trip(task: dict[str, Any]) -> dict[str, Any]:
+    city = task.get("merchantLastCityCode")
+    last = {
+        "cityCode": city.strip() if isinstance(city, str) else "",
+        "principal": _safe_long(str(task.get("merchantLastPrincipal"))),
     }
+    if "merchantLastTransportId" in task:
+        last["transportId"] = _merchant_trip_transport_id({"transportId": task["merchantLastTransportId"]})
+    return last
 
 
 def _merchant_start_config(request: dict[str, Any], remembered: dict[str, Any]) -> dict[str, Any]:

@@ -127,6 +127,8 @@ internal fun TaskTimePicker(
     initialExpanded: Boolean = false,
     insideMargin: PaddingValues = taskEditorRowPadding(),
     showBottomDivider: Boolean = true,
+    showSummary: Boolean = true,
+    syncMinimumToValue: Boolean = true,
 ) {
     val minimum = minMinutes.coerceIn(0, 1439)
     val parts = value.split(':')
@@ -136,15 +138,17 @@ internal fun TaskTimePicker(
     val hour = selected / 60
     val minute = selected % 60
     val formattedTime = ClockWheelMath.formatClockTime(hour, minute)
+    var expanded by remember { mutableStateOf(initialExpanded) }
 
     fun update(nextHour: Int, nextMinute: Int) {
-        if (!enabled) return
+        if (!enabled || !expanded) return
         val total = (nextHour * 60 + nextMinute).coerceIn(minimum, 1439)
         onValueChange(ClockWheelMath.formatClockTime(total / 60, total % 60))
     }
 
-    LaunchedEffect(value, minimum, enabled) {
-        if (enabled && formattedTime != value) onValueChange(formattedTime)
+    val normalizedTime = if (syncMinimumToValue) formattedTime else ClockWheelMath.formatClockTime(inputHour, inputMinute)
+    LaunchedEffect(value, normalizedTime, enabled) {
+        if (enabled && normalizedTime != value) onValueChange(normalizedTime)
     }
 
     val nowMillis = rememberLiveNowMillis(hour, minute)
@@ -152,10 +156,11 @@ internal fun TaskTimePicker(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    var expanded by remember { mutableStateOf(initialExpanded) }
 
     val countdownText = formatCountdownText(ClockWheelMath.computeNextDailyCountdown(hour, minute, nowMillis))
-    val summaryText = if (minimum > 0) {
+    val summaryText = if (!showSummary) {
+        null
+    } else if (minimum > 0) {
         val earliest = stringResource(
             R.string.time_picker_earliest_badge,
             ClockWheelMath.formatClockTime(minimum / 60, minimum % 60),
@@ -418,7 +423,7 @@ private fun formatCountdownText(countdown: ClockWheelMath.NextRunCountdown): Str
 @Composable
 private fun TaskTimePickerHeader(
     label: String,
-    summary: String,
+    summary: String?,
     formattedTime: String,
     expanded: Boolean,
     enabled: Boolean,

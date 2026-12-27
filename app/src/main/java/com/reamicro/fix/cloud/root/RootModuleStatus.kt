@@ -46,9 +46,12 @@ internal data class RootModuleStatus(
         !rootAvailable -> R.string.execution_root_unavailable
         !inspectionComplete -> R.string.execution_module_probe_error
         pendingRemoval || stagedRemoval -> R.string.execution_module_removing
+        safeMode -> R.string.root_safe_mode
+        (stagedPresent && !stagedReady) || (pendingUpdate && !stagedPresent) -> R.string.execution_module_incomplete
+        stagedDisabled -> R.string.execution_module_disabled
         pendingUpdate || stagedPresent || stagedVersion > 0 -> R.string.execution_module_pending
+        disabled -> R.string.execution_module_disabled
         !installed -> R.string.execution_module_missing
-        disabled || safeMode -> R.string.execution_module_disabled
         !ready -> R.string.execution_module_incomplete
         else -> R.string.root_module_ready
     }
@@ -60,17 +63,10 @@ internal data class RootModuleStatus(
 
     @StringRes
     fun stateResource(rootSelected: Boolean, now: Long): Int = when {
-        !rootAvailable -> R.string.execution_root_unavailable
-        !inspectionComplete -> R.string.execution_module_probe_error
-        pendingRemoval || stagedRemoval -> R.string.execution_module_removing
-        pendingUpdate || stagedPresent || stagedVersion > 0 -> R.string.execution_module_pending
-        !installed -> R.string.execution_module_missing
-        disabled || safeMode -> R.string.execution_module_disabled
-        !ready -> R.string.execution_module_incomplete
+        moduleResource() != R.string.root_module_ready -> moduleResource()
         !rootSelected -> R.string.execution_module_idle
-        stopRequested -> R.string.execution_daemon_stopped
+        stopRequested || !daemonRunning -> R.string.execution_daemon_stopped
         taskRunning && heartbeatAt > 0L && now - heartbeatAt in 0L..120_000L -> R.string.execution_task_running
-        !daemonRunning -> R.string.execution_daemon_stopped
         wakeScheduled(now) -> R.string.root_wake_scheduled
         wakeMode == "unavailable" && waitStatusCurrent(now) -> R.string.execution_status_running
         heartbeatAt > 0L && now - heartbeatAt in 0L..120_000L -> R.string.execution_status_running
@@ -82,9 +78,8 @@ internal data class RootModuleStatus(
         (wakeMode == "realtime_alarm" || wakeMode == "boottime_alarm") && waitStatusCurrent(now)
 
     private fun waitStatusCurrent(now: Long): Boolean =
-        rootAvailable && inspectionComplete && installed && ready && installedVersion >= 10 &&
-            !disabled && !safeMode && !pendingRemoval && !stagedRemoval && !pendingUpdate && !stagedPresent &&
-            stagedVersion == 0 && !stopRequested && !taskRunning && daemonRunning && wakeHelperRunning &&
+        moduleResource() == R.string.root_module_ready && installedVersion >= 10 &&
+            !stopRequested && !taskRunning && daemonRunning && wakeHelperRunning &&
             heartbeatAt > 0L &&
             now >= heartbeatAt && wakeAt >= heartbeatAt && wakeAt > 0L &&
             wakeAt - now <= (if (installedVersion >= 12) 6 * 60 * 60_000L else 900_000L) &&

@@ -53,8 +53,7 @@ internal class MerchantDeparture(
         if (record.optString("prayer") == MATERIALS_UNAVAILABLE) "祈福材料不足" else "祈禳失败"
     }
     val mustConfirmPrayer: Boolean get() = record.optString("prayer") in setOf(PRAYER_PENDING, PRAYER_READY)
-    val startUnconfirmed: Boolean get() = record.optString("start") in setOf(START_PENDING, START_ACCEPTED)
-    private val unresolved: Boolean get() = record.optString("prayer") == PRAYER_PENDING || startUnconfirmed
+    private val unresolved: Boolean get() = record.optString("prayer") == PRAYER_PENDING || startUnconfirmed(state)
 
     fun prayerPending() = update("prayer", PRAYER_PENDING)
     fun prayerReady() {
@@ -106,6 +105,11 @@ internal class MerchantDeparture(
         private const val MATERIALS_UNAVAILABLE = "materials_unavailable"
         private const val START_PENDING = "pending"
         private const val START_ACCEPTED = "accepted"
+
+        fun startUnconfirmed(state: JSONObject): Boolean {
+            val record = state.optJSONObject(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE) ?: return false
+            return record.optString("start") in setOf(START_PENDING, START_ACCEPTED)
+        }
 
         fun observeTrip(state: JSONObject, tripId: Long, checkpoint: (JSONObject) -> Unit) {
             if (tripId <= 0L) return
