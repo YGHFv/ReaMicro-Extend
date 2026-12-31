@@ -30,6 +30,11 @@ internal data class RootNetworkState(
     val oplusNetworkRestricted: Boolean
         get() = (oplusDeepSleep == true || oplusNetworkDisabled == true) && oplusNetworkType in 1..2
 
+    // 两版电池在逻辑断网(4)和未切换无线电(6)时仍可通知系统冻结 UID，DNS 缓存可能命中。
+    // 只请求一次临时恢复，恢复后以复测结果为准，不能把 6 当作持续断网。
+    val oplusNeedsNetworkWindow: Boolean
+        get() = oplusDeepSleep == true && (oplusDisNetType == 4 || oplusDisNetType == 6 || oplusUidDisconnected == true)
+
     val idle: Boolean
         get() = deep in setOf("IDLE", "IDLE_MAINTENANCE") ||
             light in setOf("IDLE", "WAITING_FOR_NETWORK", "IDLE_MAINTENANCE")

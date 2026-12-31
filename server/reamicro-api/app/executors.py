@@ -1,18 +1,23 @@
 import asyncio
 import json
 import re
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException
 from itertools import chain
 from typing import Any
 
 from app import runtime
 from app.config_store import bounded_config_int, merchant_transport_preference
 from app.crypto import decrypt_secret, encrypt_secret
-from app.state import load_credentials, load_tasks, task_credential_id
+from app.state import load_credentials
+
+RECENT_BOOK_ENDPOINT = "rest/reader/get-read-record-list-by-all"
+READ_TIME_ENDPOINT = "rest/reader/update-read-time-by-date"
 
 
 def redact_message(value: str) -> str:
@@ -223,20 +228,30 @@ def claim_daily_lore_reward(base_url: str, token: str, request: dict[str, Any], 
     endpoint = str(request.get("completeEndpoint") or "rest/community/complete-daily-lore")
     status_code, body, _ = json_http_request(base_url, token, {"userLoreId": user_lore_id}, endpoint)
     message = nested_value(body, "data", "message") or nested_value(body, "message") or nested_value(body, "msg") or ""
+    already = False
     try:
         data = automation_data(status_code, body, allow_unit=True)
     except AutomationRejected as error:
-        if claim_reward_already_granted(message):
-            return "already", "轶闻奖励此前已领取"
-        if reward_not_ready(message):
-            return "locked", "轶闻奖励尚未解锁，5 分钟后再次检查"
-        return "failed", str(error)
+        if not claim_reward_already_granted(message):
+            if reward_not_ready(message):
+                return "locked", "轶闻奖励尚未解锁，5 分钟后再次检查"
+            return "failed", str(error)
+        already = True
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
     except AutomationReplyError as error:
         return "failed", str(error)
-    if "claimed" in data and data["claimed"] is not True:
+    for receipt in (body, data):
+        if "userLoreId" in receipt and _safe_long(str(receipt["userLoreId"])) != user_lore_id:
+            return "failed", "领奖回执与当前轶闻不符，稍后重新确认"
+    # CompleteDailyLoreRes requires success. Older responses may confirm with claimed instead.
+    if not already and data.get("claimed", data.get("success")) is not True:
         if reward_not_ready(message):
             return "locked", "轶闻奖励尚未解锁，5 分钟后再次检查"
         return "failed", "服务端尚未确认奖励已领取"
+    if timestamp_millis(data.get("completeTime")):
+        lore["completeTime"] = data["completeTime"]
+    if already:
+        return "already", "轶闻奖励此前已领取"
     # 2.3.6 CompleteDailyLoreRes can replace the coin count from GetDailyLoreRes.
     if data.get("coin") is not None:
         lore["coin"] = data["coin"]
@@ -309,11 +324,19 @@ def timestamp_millis(value: Any) -> int:
 
     try:
         timestamp = int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     if timestamp <= 0:
         return 0
     return timestamp * 1000 if timestamp < 100_000_000_000 else timestamp
+
+
+def _saved_lore_date(value: Any, day: date) -> str:
+    try:
+        saved = date.fromisoformat(str(value))
+    except ValueError:
+        return ""
+    return saved.isoformat() if saved <= day else ""
 
 
 def daily_lore_reward_items(lore: Any) -> list[dict[str, Any]]:
@@ -410,11 +433,13 @@ class AutomationRejected(AutomationReplyError):
     pass
 
 
-def automation_post(base_url: str, token: str, payload: Any, endpoint: str) -> dict[str, Any]:
+def automation_post(base_url: str, token: str, payload: Any, endpoint: str, *, allow_empty_data: bool = False) -> dict[str, Any]:
     try:
         status, body, _ = json_http_request(base_url, token, payload, endpoint)
     except (OSError, ValueError) as error:
         raise AutomationReplyError(redact_message(str(error))) from error
+    if allow_empty_data and isinstance(body, dict) and body.get("data") is None and isinstance(body.get("message"), str):
+        body = {**body, "data": {}}
     return automation_data(status, body)
 
 
@@ -439,24 +464,24 @@ def automation_data(status: int, body: Any, *, allow_unit: bool = False) -> dict
     return data
 
 
-def merchant_lore_generated_today(task: dict[str, Any]) -> bool:
-    owner = task.get("owner")
-    credential = task_credential_id(task)
-    if not owner or not credential:
-        return False
-    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-    for lore in load_tasks().values():
-        if (lore.get("taskType") == "yeshe_checkin" and lore.get("owner") == owner
-                and task_credential_id(lore) == credential and lore.get("lastCheckinDate") == today
-                and 0 < _safe_long(str(lore.get("claimLoreId"))) <= 2**63 - 1):
-            return True
-    return False
+def current_taoist_blessing(base_url: str, token: str, endpoint: str) -> dict[str, Any] | None:
+    # 道观按当前 blessing 显示签况。今日祈禳次数包含已用掉的签。
+    data = automation_post(base_url, token, {}, endpoint, allow_empty_data=True)
+    count = data.get("todayPrayCount", 0)
+    if type(count) is not int or not 0 <= count <= 2**31 - 1 or not isinstance(data.get("freePrayAvailable", False), bool):
+        raise AutomationReplyError("查询运签响应无效")
+    blessing = data.get("blessing")
+    if blessing is None:
+        return None
+    active = blessing.get("blessingType") if isinstance(blessing, dict) else None
+    if not isinstance(active, str) or not active.strip():
+        raise AutomationReplyError("查询运签响应无效")
+    return blessing
 
 
 def ensure_taoist_blessing(
     base_url: str, token: str, request: dict[str, Any], blessing_type: Any,
     accepted: set[str], details: dict[str, Any], before_prayer: Callable[[], None], attempted: bool = False,
-    merchant: dict[str, Any] | None = None,
 ) -> str | None:
     requested = str(blessing_type or "").strip().upper()
     if not requested:
@@ -465,34 +490,19 @@ def ensure_taoist_blessing(
         return f"不支持的运签配置：{requested}"
     endpoint = str(request.get("blessingEndpoint") or "rest/community/get-taoist-blessing")
     try:
-        data = automation_post(base_url, token, {}, endpoint)
-        blessing = data.get("blessing")
-        if "blessing" not in data and merchant is None:
-            return "服务端未明确返回当前签况"
-        if merchant is not None:
-            count = data.get("todayPrayCount", 0)
-            if type(count) is not int or count < 0 or not isinstance(data.get("freePrayAvailable", False), bool):
-                return "查询运签响应无效"
+        blessing = current_taoist_blessing(base_url, token, endpoint)
         if blessing is not None:
-            active = blessing.get("blessingType") if isinstance(blessing, dict) else None
-            if not isinstance(active, str) or not active.strip():
-                return "查询运签响应无效"
-            active = active.strip().upper()
+            active = blessing["blessingType"].strip().upper()
             if active in accepted:
                 details.update(activeType=active, prayed=False)
                 return None
-            if active != "LUCK" or merchant is None:
-                return "保留其他用途的运签，不替换"
-            if not merchant_lore_generated_today(merchant):
-                return "已有求运，保留供轶闻使用，不替换"
+            if active == "LUCK":
+                return "道观已有求运，保留供轶闻使用"
+            if active in {"SAFETY", "WEALTH"}:
+                return f"道观已有{blessing_label(active)}，保留供行商使用"
+            return "道观已有运签，保留供对应机缘使用"
         if attempted:
             return "本次出发已处理过运签，不重复祈禳"
-        if requested == "LUCK":
-            prayer_count = data.get("todayPrayCount", 0)
-            if type(prayer_count) is not int or prayer_count < 0:
-                return "今日祈禳次数无效"
-            if prayer_count:
-                return "今日已有祈禳记录，本次不求运"
         before_prayer()
         result = automation_post(base_url, token, {"blessingType": requested},
                                  str(request.get("prayEndpoint") or "rest/community/pray-taoist-blessing"))
@@ -500,7 +510,7 @@ def ensure_taoist_blessing(
             return "服务端未确认本次祈禳成功"
         prayed = result.get("blessing")
         if prayed is None:
-            prayed = automation_post(base_url, token, {}, endpoint).get("blessing")
+            prayed = current_taoist_blessing(base_url, token, endpoint)
         if not isinstance(prayed, dict) or str(prayed.get("blessingType") or "").strip().upper() != requested:
             return "服务端未确认配置的签种生效"
     except AutomationReplyError as error:
@@ -536,8 +546,16 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
         if not task.get("triggeredByCheckinReward", False):
             task["waitingForCheckinReward"] = True
             return "success", "等待轶闻奖励领取后触发"
+        china_zone = timezone(timedelta(hours=8))
+        today = datetime.now(china_zone).date().isoformat()
+        reward_date = str(task.get("drawRewardDate") or "")
+        if reward_date and reward_date != today:
+            task["waitingForCheckinReward"] = True
+            return "success", "轶闻奖励已过期，等待下一次奖励"
+        if task.get("wishPendingDate"):
+            count = bounded_config_int(task.get("wishPendingCount"), 1, 1)
+            return "failed", f"上批 {count} 次祈愿结果待确认，请核对后手动重试"
         daily_limit = min(bounded_config_int(request.get("dailyLimit", 3), 3, 0), 20)
-        today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
         used_today = bounded_config_int(task.get("dailyCounter", 0), 0, 0) if task.get("dailyCounterDate") == today else 0
         if daily_limit > 0 and used_today >= daily_limit:
             return "success", f"今日已达到 {daily_limit} 抽上限"
@@ -586,12 +604,32 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
             task["lastDrawResult"] = lottery_items_summary(aggregated)
             task["lastDrawAt"] = int(datetime.now(timezone.utc).timestamp() * 1000)
 
+        def clear_draw_pending() -> None:
+            checkpoint_automation(task, wishPendingDate="", wishPendingCount=0)
+
+        def unconfirmed_draw() -> tuple[str, str]:
+            return "failed", f"本批 {task['wishPendingCount']} 次祈愿结果待确认，请核对后手动重试" + partial_receipt()
+
         while consumed < draw_target:
+            current_day = datetime.now(china_zone).date().isoformat()
+            if reward_date and reward_date != current_day:
+                task["waitingForCheckinReward"] = True
+                return "success", "轶闻奖励已过期，等待下一次奖励" + partial_receipt()
             request_count = 9 if not single_only and draw_target - consumed >= 9 else 1
             wish_body = dict(configured_body) if isinstance(configured_body, dict) else {}
             wish_body["count"] = request_count
-            status_code, body, raw = json_http_request(base_url, token, wish_body, endpoint)
+            # An interrupted worker can leave a paid request without a receipt.
+            checkpoint_automation(task, wishPendingDate=today, wishPendingCount=request_count)
+            try:
+                status_code, body, raw = json_http_request(base_url, token, wish_body, endpoint)
+            except (OSError, HTTPException) as error:
+                # DNS resolution and refused connections fail before sending the request.
+                if isinstance(getattr(error, "reason", error), (socket.gaierror, ConnectionRefusedError)):
+                    clear_draw_pending()
+                    return "failed", f"祈愿连接失败：{redact_message(str(error))}{partial_receipt()}"
+                return unconfirmed_draw()
             if status_code in (401, 403, 429):
+                clear_draw_pending()
                 return "paused", f"阅微认证/风控响应 HTTP {status_code}{partial_receipt()}"
             http_ok = 200 <= status_code < 300
             if not http_ok and raw:
@@ -599,24 +637,44 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
                     body = json.loads(raw)
                 except ValueError:
                     pass
+            code = nested_value(body, "code")
+            if type(code) is int and code in (401, 403, 429):
+                clear_draw_pending()
+                return "paused", f"阅微认证/风控响应 {code}{partial_receipt()}"
+            if status_code >= 500 or (type(code) is int and 500 <= code < 600):
+                return unconfirmed_draw()
             error = reamicro_operation_error(body)
             receipt = nested_value(body, "data") or body
             if not http_ok or error or nested_value(receipt, "success") is not True:
                 if lottery_balance_exhausted(body, raw):
+                    clear_draw_pending()
                     if request_count == 9:
                         single_only = True
                         continue
                     insufficient = True
                     break
+                rejected = (400 <= status_code < 500 or nested_value(body, "success") is False
+                            or nested_value(receipt, "success") is False
+                            or (type(code) is int and code not in (0, 200)))
+                if not rejected:
+                    return unconfirmed_draw()
+                clear_draw_pending()
                 if not http_ok:
                     return "failed", f"祈愿请求 HTTP {status_code}: {wish_text(redact_message(raw))}{partial_receipt()}"
                 message = wish_text(redact_message(error or "服务端未确认祈愿成功"))
                 return "failed", f"祈愿失败：{message}{partial_receipt()}"
             draw_items.extend(lottery_result_items(body))
             consumed += request_count
-            task["dailyCounterDate"] = today
-            task["dailyCounter"] = used_today + consumed
             remember_draw_result()
+            confirmed = dict(dailyCounterDate=today, dailyCounter=used_today + consumed,
+                             wishPendingDate="", wishPendingCount=0)
+            try:
+                checkpoint_automation(task, **confirmed)
+            except ValueError:
+                # A pause or cancellation during the POST stops the next batch. The
+                # final commit still needs to merge this batch's confirmed spending.
+                task.update(confirmed)
+                raise
         task["waitingForCheckinReward"] = False
         if insufficient:
             return "success", "彩筹不足以完成本次祈愿" + partial_receipt()
@@ -628,13 +686,13 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
     if task_type == "yeshe_checkin":
         china_zone = timezone(timedelta(hours=8))
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        today = datetime.fromtimestamp(now_ms / 1000, china_zone).date().isoformat()
+        day = datetime.fromtimestamp(now_ms / 1000, china_zone).date()
+        today = day.isoformat()
         previous_id = _safe_long(task.get("claimLoreId"))
-        last_date = str(task.get("lastCheckinDate") or "")
-        completed_date = str(task.get("claimCompletedDate") or "")
-        yesterday = (datetime.fromtimestamp(now_ms / 1000, china_zone).date() - timedelta(days=1)).isoformat()
-        new_day = (previous_id > 0 and last_date == yesterday and completed_date == last_date
-                   and str(task.get("lorePrayerAttemptDate") or "") <= last_date)
+        last_date = _saved_lore_date(task.get("lastCheckinDate"), day)
+        completed_date = _saved_lore_date(task.get("claimCompletedDate"), day)
+        new_day = (previous_id > 0 and last_date and last_date < today
+                   and completed_date == last_date and str(task.get("lorePrayerAttemptDate") or "") < today)
         task.pop("claimJustCompleted", None)
         task.pop("nextRunAtOverride", None)
         blessing_details: dict[str, Any] = {}
@@ -655,6 +713,9 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
             data = automation_data(status_code, lore)
         except AutomationReplyError as error:
             return "failed", f"获取每日轶闻失败：{error}"
+        if datetime.now(china_zone).date() != day:
+            task["nextRunAtOverride"] = now_ms + 60_000
+            return "success", "已跨北京时间日期，重新确认轶闻后再领奖"
         lore_id = _safe_long(str(data.get("id")))
         if not 0 < lore_id <= 2**63 - 1:
             return "failed", "阅微每日轶闻响应缺少 userLoreId"
@@ -662,9 +723,16 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
             return "failed", "阅微每日轶闻领取状态无效"
         same_lore = previous_id == lore_id
         started = timestamp_millis(data.get("startTime"))
-        lore_date = (datetime.fromtimestamp(started / 1000, china_zone).date().isoformat() if started
-                     else (last_date if same_lore and last_date else today))
+        if started:
+            lore_date = datetime.fromtimestamp(started / 1000, china_zone).date().isoformat()
+        else:
+            # An old, already-claimed lore can be returned without its start time.
+            lore_date = min(last_date or today, completed_date or today) if same_lore else today
+            completed_at = timestamp_millis(data.get("completeTime")) if data["claimed"] else 0
+            if completed_at:
+                lore_date = min(lore_date, datetime.fromtimestamp(completed_at / 1000, china_zone).date().isoformat())
         task["lastCheckinDate"] = lore_date
+        task["claimCompletedDate"] = completed_date if same_lore else ""
         if same_lore and completed_date:
             if lore_date != today:
                 task["nextRunAtOverride"] = now_ms + 3_600_000
@@ -672,7 +740,6 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
         if not same_lore:
             task["claimRetryCount"] = 0
             task["claimFinalAttemptDate"] = ""
-            task["claimCompletedDate"] = ""
         task["lastCheckinAt"] = task.get("lastCheckinAt", now_ms) if same_lore else now_ms
         task["claimLoreId"] = lore_id
         end_time = timestamp_millis(data.get("endTime"))
@@ -704,10 +771,20 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
                 task["nextRunAtOverride"] = now_ms + 5 * 60_000
                 return "success", "奖励尚未解锁，5 分钟后再次检查"
             finished = datetime.now(china_zone)
-            task["lastClaimAt"] = timestamp_millis(data.get("completeTime")) or int(finished.timestamp() * 1000)
-            task["claimCompletedDate"] = datetime.fromtimestamp(task["lastClaimAt"] / 1000, china_zone).date().isoformat()
-            task["claimJustCompleted"] = task["claimCompletedDate"] == finished.date().isoformat()
-            if lore_date != finished.date().isoformat():
+            # A previous day's already claimed lore can reappear without a completion time.
+            # Observing it today must not schedule a new draw.
+            finished_date = finished.date().isoformat()
+            claimed_at = timestamp_millis(data.get("completeTime"))
+            if not claimed_at and (claim_result == "granted" or lore_date == finished_date):
+                claimed_at = int(finished.timestamp() * 1000)
+            task["lastClaimAt"] = claimed_at
+            task["claimCompletedDate"] = (datetime.fromtimestamp(claimed_at / 1000, china_zone).date().isoformat()
+                                          if claimed_at else lore_date)
+            if not started and task["claimCompletedDate"] < lore_date:
+                lore_date = task["claimCompletedDate"]
+                task["lastCheckinDate"] = lore_date
+            task["claimJustCompleted"] = lore_date == task["claimCompletedDate"] == finished_date
+            if lore_date != finished_date:
                 task["nextRunAtOverride"] = int(finished.timestamp() * 1000) + 3_600_000
             reward_items = daily_lore_reward_items(data)
             reward_summary = lottery_items_summary(reward_items)
@@ -733,11 +810,14 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
         books = request.get("books") if isinstance(request.get("books"), list) else []
         uses_recent_books = not books
         if not books:
-            recent_endpoint = str(request.get("recentEndpoint") or "rest/reader/get-read-record-list")
+            recent_endpoint = str(request.get("recentEndpoint") or RECENT_BOOK_ENDPOINT)
+            payload = {"pageNum": 1, "pageSize": int(request.get("recentLimit", 1) or 1)}
+            if recent_endpoint == RECENT_BOOK_ENDPOINT:
+                payload["sortBy"] = 0
             status_code, record_body, raw = json_http_request(
                 base_url,
                 token,
-                {"pageNum": 1, "pageSize": int(request.get("recentLimit", 1) or 1)},
+                payload,
                 recent_endpoint,
             )
             if status_code < 200 or status_code >= 300:
@@ -750,7 +830,9 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
             books = [books]
         if not isinstance(books, list):
             books = []
-        books = books[: max(1, min(int(request.get("bookLimit", 1) or 1), 10))]
+        book_limit = max(1, min(int(request.get("bookLimit", 1) or 1), 10))
+        if uses_recent_books:
+            books = books[:book_limit]
         duration_minutes = max(1, min(int(request.get("durationMinutes", 30) or 30), 720))
         daily_limit_minutes = max(1, min(int(request.get("dailyLimitMinutes", 720) or 720), 1440))
         today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
@@ -759,11 +841,11 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
         if duration_minutes <= 0:
             return "success", f"今日已达到 {daily_limit_minutes} 分钟上限"
         rotation = int(task.get("bookRotation", 0)) % max(len(books), 1)
-        books = books[rotation:] + books[:rotation]
         completed = 0
         completed_minutes = 0
         completed_books: list[str] = []
-        for offset, book in enumerate(books):
+        for offset in range(min(len(books), book_limit)):
+            book = books[(rotation + offset) % len(books)]
             current_duration = min(duration_minutes, max(daily_limit_minutes - used_today - completed_minutes, 0))
             if current_duration <= 0:
                 break
@@ -771,7 +853,6 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
                 continue
             raw_book_id = book.get("bookId")
             if not uses_recent_books and raw_book_id in (None, ""):
-
                 raw_book_id = book.get("cloudBookId")
             try:
                 book_id = int(str(raw_book_id).strip())
@@ -780,15 +861,23 @@ def _execute_reamicro_task_body(task: dict[str, Any]) -> tuple[str, str]:
             if book_id <= 0:
                 continue
             time_payload = {"list": [{"bookId": book_id, "date": today, "duration": current_duration * 60, "verify": ""}]}
-            time_endpoint = str(request.get("timeEndpoint") or "rest/reader/update-read-time-by-date")
+            time_endpoint = str(request.get("timeEndpoint") or READ_TIME_ENDPOINT)
             time_status, time_body, time_raw = json_http_request(base_url, token, time_payload, time_endpoint)
             if time_status in (401, 403, 429):
                 return "paused", f"上报阅读时长触发认证/风控 HTTP {time_status}"
             if time_status < 200 or time_status >= 300:
                 return "failed", f"上报阅读时长失败 HTTP {time_status}: {redact_message(time_raw)}"
-            business_error = reamicro_business_error(time_body)
-            if business_error:
-                return "failed", f"上报阅读时长失败：{business_error}"
+            if time_endpoint == READ_TIME_ENDPOINT:
+                try:
+                    automation_data(time_status, time_body, allow_unit=True)
+                except AutomationPaused as error:
+                    return "paused", str(error)
+                except AutomationReplyError as error:
+                    return "failed", f"上报阅读时长失败：{error}"
+            else:
+                business_error = reamicro_business_error(time_body)
+                if business_error:
+                    return "failed", f"上报阅读时长失败：{business_error}"
             completed += 1
             completed_minutes += current_duration
             task["dailyReadDate"] = today
@@ -984,13 +1073,20 @@ def _permanent_trip(trip: Any, body: dict[str, Any]) -> dict[str, Any] | None:
     return config if _rental_uses(vehicle) is None else None
 
 
-def _merchant_history(base_url: str, token: str) -> Iterator[dict[str, Any]]:
-    size = 20
+MERCHANT_RECHECK_MS = 5 * 60_000
+MERCHANT_HISTORY_PAGE_SIZE = 20
+
+
+def _merchant_history_page(base_url: str, token: str, page: int) -> dict[str, Any]:
+    return automation_post(base_url, token, {"page": page, "size": MERCHANT_HISTORY_PAGE_SIZE},
+                           "rest/community/get-traveling-merchant-history")
+
+
+def _merchant_history(base_url: str, token: str, first_page: dict[str, Any] | None = None) -> Iterator[dict[str, Any]]:
     page = 1
     seen: set[str] = set()
     while True:
-        history = automation_post(base_url, token, {"page": page, "size": size},
-                                  "rest/community/get-traveling-merchant-history")
+        history = first_page if page == 1 and first_page is not None else _merchant_history_page(base_url, token, page)
         records = history.get("items")
         if not isinstance(records, list) or not records:
             return
@@ -1008,10 +1104,47 @@ def _merchant_history(base_url: str, token: str) -> Iterator[dict[str, Any]]:
             if str(item.get("status")).strip().upper() == "SETTLED":
                 yield item
         total = bounded_config_int(history.get("total"), -1, -1)
-        has_more = len(seen) < total if total >= 0 else len(records) >= size
+        has_more = len(seen) < total if total >= 0 else len(records) >= MERCHANT_HISTORY_PAGE_SIZE
         if not has_more:
             return
         page += 1
+
+
+def _recent_merchant_trip(page: dict[str, Any], departure: dict[str, Any]) -> dict[str, Any] | None:
+    # The host omits both default fields for a first trip with empty history.
+    previous_id = departure["previousTripId"]
+    if not page and previous_id == 0:
+        return None
+    # Incomplete history cannot confirm that a request with a lost reply failed.
+    total = None
+    if "total" in page:
+        total = bounded_config_int(str(page["total"]), -1, -1)
+        if not 0 <= total <= 2**63 - 1:
+            raise AutomationReplyError("行商历史总数无效，稍后重新核对行程")
+    items = page.get("items", [] if total == 0 else None)
+    if not isinstance(items, list) or (total is not None and (total < len(items) or total > 0 and not items)):
+        raise AutomationReplyError("行商历史响应无效，稍后重新核对行程")
+    previous_start = 0
+    for item in items:
+        if (not isinstance(item, dict) or not 0 < _safe_long(str(item.get("id"))) <= 2**63 - 1
+                or not timestamp_millis(item.get("startTime"))):
+            raise AutomationReplyError("行商历史记录无效，稍后重新核对行程")
+        status = str(item.get("status")).strip().upper()
+        trip_id = int(item["id"])
+        if status == "TRAVELING" and trip_id != previous_id:
+            return item
+        if status != "SETTLED":
+            raise AutomationReplyError("行商历史状态无效，稍后重新核对行程")
+        if trip_id == previous_id:
+            previous_start = timestamp_millis(item["startTime"])
+    latest = max(items, key=lambda item: timestamp_millis(item["startTime"]), default=None)
+    if not latest or int(latest["id"]) == previous_id:
+        return None
+    start = timestamp_millis(latest["startTime"])
+    requested = departure.get("requestedAt", departure["emptySince"])
+    if (previous_start and start > previous_start) or start // 1000 >= requested // 1000:
+        return latest
+    return None
 
 
 def _update_merchant_options(body: dict[str, Any], data: dict[str, Any]) -> None:
@@ -1104,7 +1237,7 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
     base_url = str(secret.get("baseUrl") or "https://api.reamicro.zhendong.ltd/").strip()
     token = str(secret.get("token"))
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    task["nextRunAtOverride"] = now_ms + 5 * 60_000
+    task["nextRunAtOverride"] = now_ms + MERCHANT_RECHECK_MS
     task.pop("notificationItems", None)
     endpoint = str(request.get("endpoint") or "rest/community/get-traveling-merchant")
     body = automation_post(base_url, token, request.get("body", {}), endpoint)
@@ -1118,35 +1251,69 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
     departure = task.get("merchantDeparture", {})
     if not isinstance(departure, dict) or (departure and (
         type(departure.get("previousTripId")) is not int or type(departure.get("prayer")) is not bool
-        or type(departure.get("start")) is not bool
+        or type(departure.get("start")) is not bool or type(departure.get("accepted", False)) is not bool
+        or any(type(departure.get(key, 0)) is not int for key in ("requestedAt", "emptySince"))
     )):
         return "failed", "行商出发记录无法确认，未求签或出发"
     observed = _safe_long(task.get("merchantActiveTripId"))
-    history = _merchant_history(base_url, token)
+    auto_complete = request.get("merchantAutoComplete") is True
+    settled_trip_id = _safe_long(task.get("merchantSettledTripId"))
+    previous_end = _safe_long(task.get("merchantEndTime"))
+    awaiting_observed = previous_end > now_ms or (observed > 0 and observed != settled_trip_id)
+    no_new_trip = not trip or (trip_id == settled_trip_id and str(trip.get("status")).strip().upper() == "SETTLED")
+    first_page = None
+    if no_new_trip and not awaiting_observed and auto_complete and departure.get("start"):
+        if departure["previousTripId"] != settled_trip_id:
+            return "failed", "上次出发记录与已结算行程不符，请核对阅微行程"
+        first_empty = departure.get("emptySince", 0)
+        if not 0 < first_empty <= now_ms:
+            checkpoint_automation(task, merchantDeparture={**departure, "emptySince": now_ms})
+            return "success", "上次出发结果待确认，5 分钟后再次核对行程"
+        if now_ms < first_empty + MERCHANT_RECHECK_MS:
+            task["nextRunAtOverride"] = first_empty + MERCHANT_RECHECK_MS
+            return "success", "上次出发结果待确认，稍后再次核对行程"
+        first_page = _merchant_history_page(base_url, token, 1)
+        recovered = _recent_merchant_trip(first_page, departure)
+        if recovered:
+            trip = recovered
+            trip_id = int(trip["id"])
+        elif departure.get("accepted"):
+            checkpoint_automation(task, merchantDeparture={
+                **departure, "requestedAt": departure.get("requestedAt", first_empty), "emptySince": now_ms,
+            })
+            return "success", "阅微已接受出发请求，等待新行程"
+        else:
+            # Keep the prayer guard even if the original departure reused an existing blessing.
+            departure = {"previousTripId": settled_trip_id, "prayer": True, "start": False}
+            checkpoint_automation(task, merchantDeparture=departure)
+    history = _merchant_history(base_url, token, first_page)
     scanned = []
-    if trip_id:
-        if observed > 0 and observed != trip_id and trip_id in (
-            _safe_long(task.get("merchantSettledTripId")), _safe_long(task.get("merchantRestartedAfterTripId")),
-        ):
-            return "success", "暂时只查到旧行程，等待当前行程确认，不求签或出发"
-        if observed != trip_id or (departure and departure["previousTripId"] != trip_id):
-            checkpoint_automation(task, merchantActiveTripId=trip_id,
-                                  merchantDeparture=departure if departure.get("previousTripId") == trip_id else {})
-            departure = task["merchantDeparture"]
-    elif (_safe_long(task.get("merchantEndTime")) > now_ms
-          or observed > 0 and observed != _safe_long(task.get("merchantSettledTripId"))):
-        if _safe_long(task.get("merchantEndTime")) > now_ms:
-            return "success", "上次行程暂未查到，等待确认，不求签或出发"
+    stale_trip = trip_id > 0 and observed != trip_id and (
+        (observed > 0 and trip_id == settled_trip_id) or trip_id == _safe_long(task.get("merchantRestartedAfterTripId"))
+    )
+    if stale_trip or (not trip and awaiting_observed):
+        reason = "暂时只查到旧行程，等待当前行程确认" if stale_trip else "上次行程暂未查到，等待确认"
+        if previous_end > now_ms or observed <= 0 or observed == settled_trip_id:
+            return "success", f"{reason}，不求签或出发"
         for item in history:
             route = _merchant_trip_config(item)
             if route:
                 scanned.append(route)
             if _safe_long(str(item.get("id"))) == observed:
                 trip = item
+                trip_id = observed
                 break
         else:
-            return "success", "上次行程暂未查到，等待确认，不求签或出发"
-        trip_id = observed
+            return "success", f"{reason}，不求签或出发"
+    if trip_id:
+        if departure and departure["previousTripId"] != trip_id:
+            changes = {"merchantActiveTripId": trip_id, "merchantDeparture": {}}
+            if departure["start"] and departure["previousTripId"] > 0:
+                changes["merchantRestartedAfterTripId"] = departure["previousTripId"]
+            checkpoint_automation(task, **changes)
+            departure = task["merchantDeparture"]
+        elif observed != trip_id:
+            checkpoint_automation(task, merchantActiveTripId=trip_id)
     last = _merchant_last_trip(task)
     remembered = _merchant_trip_config(trip) or last
     permanent = _permanent_trip(remembered, body) or _permanent_trip(last, body)
@@ -1178,7 +1345,6 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
         return None
 
     depleted = update_rental()
-    auto_complete = request.get("merchantAutoComplete") is True
     end_time_ms = timestamp_millis(trip.get("endTime")) if trip else 0
     task["merchantEndTime"] = end_time_ms
     if trip and str(trip.get("status") or "").strip().upper() != "SETTLED":
@@ -1203,21 +1369,23 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
     message = _merchant_settlement_text(trip, rewards) + "，奖励待领取" if notify else "行商奖励待领取"
     if not trip:
         message = "当前没有进行中的行商"
-    settled_trip_id = _safe_long(task.get("merchantSettledTripId"))
     if trip and auto_complete and trip_id != settled_trip_id:
         checkpoint_automation(task)
+        status, reply, _ = json_http_request(
+            base_url, token, {"tripId": trip_id},
+            str(request.get("settleEndpoint") or "rest/community/settle-traveling-merchant"),
+        )
         try:
-            settled = automation_post(
-                base_url, token, {"tripId": trip_id},
-                str(request.get("settleEndpoint") or "rest/community/settle-traveling-merchant"),
-            )
+            settled = automation_data(status, reply)
             if settled.get("success") is not True:
                 return "failed", "服务端未确认行商领奖，未求签或出发"
         except AutomationRejected as error:
             if not claim_reward_already_granted(str(error)):
                 raise
             settled = {}
-        settled_trip = _merchant_trip(settled)
+        # An "already claimed" reply must refer to the same trip as a success.
+        receipt = reply.get("data") if isinstance(reply.get("data"), dict) else reply
+        settled_trip = _merchant_trip(receipt)
         if settled_trip is not None and _safe_long(settled_trip.get("id")) != trip_id:
             return "failed", "领取响应的行程不一致，未求签或出发"
         checkpoint_automation(task, merchantSettledTripId=trip_id)
@@ -1225,7 +1393,7 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
         settled_trip_id = trip_id
         _update_merchant_options(body, settled)
         depleted = update_rental()
-        if settled_trip:
+        if settled and settled_trip:
             trip = {**trip, **{k: v for k, v in settled_trip.items() if v is not None}}
         rewards = _merchant_rewards({**trip, **settled}, settled.get("transports", body.get("transports"))) or rewards
         message = _merchant_settlement_text(trip, rewards) + "，已领取行商奖励"
@@ -1250,18 +1418,17 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
             if reason:
                 return "failed", f"{message}（{reason}，未求签或出发）"
         previous_id = trip_id or settled_trip_id
-        def phase(**changes: bool) -> None:
+        def phase(**changes: bool | int) -> None:
             record = {"previousTripId": previous_id, "prayer": False, "start": False,
                       **task.get("merchantDeparture", {}), **changes}
             checkpoint_automation(task, merchantDeparture=record)
 
         blessing_details: dict[str, Any] = {}
         failure = ensure_taoist_blessing(base_url, token, request, request.get("blessingType"), {"SAFETY", "WEALTH"},
-                                        blessing_details, lambda: phase(prayer=True), attempted=bool(departure.get("prayer")),
-                                        merchant=task)
+                                        blessing_details, lambda: phase(prayer=True), attempted=bool(departure.get("prayer")))
         if failure:
             blessing_details["skipped"] = f"{failure}，跳过祈禳"
-        phase(prayer=bool(task.get("merchantDeparture", {}).get("prayer") or blessing_details.get("activeType")), start=True)
+        phase(start=True, requestedAt=int(datetime.now(timezone.utc).timestamp() * 1000), emptySince=0, accepted=False)
         try:
             started = automation_post(base_url, token, config,
                                       str(request.get("startEndpoint") or "rest/community/start-traveling-merchant"))
@@ -1269,12 +1436,16 @@ def execute_traveling_merchant_task(task: dict[str, Any]) -> tuple[str, str]:
             phase(start=False)
             raise
         next_data = started
-        next_trip = _merchant_trip(started) if started.get("success") is True else None
-        if not next_trip:
+        accepted = started.get("success") is True
+        if accepted:
+            phase(accepted=True)
+        previous_ids = (previous_id, _safe_long(task.get("merchantRestartedAfterTripId")))
+        next_trip = _merchant_trip(started) if accepted else None
+        if not next_trip or _safe_long(next_trip.get("id")) in previous_ids:
             next_data = automation_post(base_url, token, {}, endpoint)
             next_trip = _merchant_trip(next_data)
         next_id = _safe_long(next_trip.get("id")) if next_trip else 0
-        if next_id <= 0 or next_id == previous_id:
+        if next_id <= 0 or next_id in previous_ids:
             return "success", f"{message}（出发结果待确认，等待新的行程 ID）{blessing_note(blessing_details)}"
         checkpoint_automation(task, merchantActiveTripId=next_id, merchantDeparture={}, merchantRestartedAfterTripId=previous_id)
         actual_transport = _merchant_trip_transport_id(next_trip)
@@ -1324,7 +1495,7 @@ def _merchant_trip(body: Any) -> dict[str, Any] | None:
 
 def _merchant_next_run(trip: dict[str, Any] | None, now_ms: int) -> int:
     end_time = timestamp_millis(trip.get("endTime")) if trip else 0
-    return end_time + 60_000 if end_time > now_ms else now_ms + 5 * 60_000
+    return end_time + 60_000 if end_time > now_ms else now_ms + MERCHANT_RECHECK_MS
 
 
 def _merchant_last_trip(task: dict[str, Any]) -> dict[str, Any]:
@@ -1384,8 +1555,8 @@ async def verify_reamicro_secret(token: str, base_url: str) -> tuple[bool, str]:
         json_http_request,
         base_url,
         token,
-        {"pageNum": 1, "pageSize": 1},
-        "rest/reader/get-read-record-list",
+        {"pageNum": 1, "pageSize": 1, "sortBy": 0},
+        RECENT_BOOK_ENDPOINT,
     )
     if 200 <= status_code < 300:
         business_error = reamicro_business_error(body)

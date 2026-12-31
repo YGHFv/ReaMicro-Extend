@@ -3,9 +3,9 @@ package com.reamicro.fix.core
 /** Logical names retained for reflection callers and diagnostics. Every value comes from
  * a validated feature query for this APK; these are roles, never obfuscated aliases. */
 internal object HostSemanticFeatureExports {
-    fun query(groups: Map<String, Map<String, String>>): Map<String, String> = buildMap {
+    private val sources = buildMap<String, Pair<String, String>> {
         fun export(group: String, role: String, logical: String) {
-            groups[group]?.get(role)?.let { put(logical, it) }
+            put(logical, group to role)
         }
         fun methods(group: String, owner: String, vararg roles: Pair<String, String>) {
             roles.forEach { (role, name) -> export(group, "method:$role", "method:$owner#$name") }
@@ -21,7 +21,6 @@ internal object HostSemanticFeatureExports {
         for (status in listOf("Reader", "Menu", "Catalog", "Font", "Highlight", "MarginEditor", "Theme", "TypeSetting", "EinkSettings")) {
             type("reader.backKey", "status.$status", "app.zhendong.reamicro.ui.reader.UiStatus\$$status")
         }
-        type("reader.highlightUi", "sheet.insets", "androidx.compose.foundation.layout.WindowInsets")
         type("books.imageSheet", "cover", "ReaMicroHost.BookCoverSheetContent")
         methods("epub.svg", "ReaMicroHost.SvgDocument", "dimensions" to "dimensions")
         methods("reader.fontCompletion", "ReaMicroHost.BuiltInFontRow", "row" to "render")
@@ -63,5 +62,14 @@ internal object HostSemanticFeatureExports {
         methods("epub.metadata", "org.epub.structure.metadata.IdentifierId", "id.value" to "getValue")
         methods("reader.selection", "org.epub.ui.EpubSelectionController", "clear" to "clearSelection", "selection" to "getSelection", "payload" to "selectedPayload")
         methods("reader.epubSource", "org.epub.utils.NodeExtKt", "node.steps" to "getAllSteps", "node.step" to "getSteps")
+    }
+
+    val logicalKeys: Set<String> get() = sources.keys
+
+    fun query(groups: Map<String, Map<String, String>>): Map<String, String> = buildMap {
+        for ((logical, source) in sources) {
+            val (group, role) = source
+            groups[group]?.get(role)?.let { put(logical, it) }
+        }
     }
 }

@@ -5,6 +5,7 @@ object CrossParagraphRangeMapper {
     fun mapToCurrentSegment(
         segments: List<String>,
         currentSegmentIndex: Int,
+        maxParagraphs: Int = Int.MAX_VALUE,
         find: (String) -> List<IntRange>,
     ): List<IntRange> {
         if (currentSegmentIndex !in segments.indices) return emptyList()
@@ -22,7 +23,18 @@ object CrossParagraphRangeMapper {
         return find(combined.toString()).mapNotNull { range ->
             val start = maxOf(range.first, currentStart)
             val endExclusive = minOf(range.last, currentEndExclusive)
-            if (start >= endExclusive) null else (start - currentStart)..(endExclusive - currentStart)
+            if (start >= endExclusive) return@mapNotNull null
+            // Inline line breaks belong to their paragraph. Count only the separators we inserted.
+            if (segments.size > maxParagraphs) {
+                var paragraphs = 1
+                var separator = segments.first().length
+                for (index in 1 until segments.size) {
+                    if (separator >= range.last) break
+                    if (separator >= range.first && ++paragraphs > maxParagraphs) return@mapNotNull null
+                    separator += 1 + segments[index].length
+                }
+            }
+            (start - currentStart)..(endExclusive - currentStart)
         }
     }
 }

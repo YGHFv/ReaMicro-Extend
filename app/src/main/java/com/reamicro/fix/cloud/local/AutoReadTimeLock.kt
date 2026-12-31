@@ -81,7 +81,7 @@ internal object AutoReadTimeLock {
         val formatted = Instant.ofEpochMilli(unlock).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         return CloudTaskLocalRunner.Outcome(
             "paused", "自动阅读时间锁：今日已记 ${formatDuration(used)}，本次 ${formatDuration(amount)}，需等到 $formatted",
-            next, notify = false,
+            next, notify = false, retry = false,
         )
     }
 }

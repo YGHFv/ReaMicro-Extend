@@ -8,20 +8,20 @@ import java.lang.reflect.Modifier
 internal object HostReaderGuardBindings {
     const val BACK = "reader.backKey"
     const val TYPE = "reader.typographyGuard"
+    val QUERY_KEYS = listOf(BACK, TYPE)
     @Volatile var backKey: Contract? = null; private set
     @Volatile var typography: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshots: Map<String, Map<String, String>> = emptyMap()
-    fun boundDescriptors() = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors() = snapshots.toMap()
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
         backKey = null; typography = null; snapshots = emptyMap()
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            for (key in listOf(BACK, TYPE)) runCatching {
-                val values = query(session, key, false, HostAutoScanner.queriedDescriptors().orEmpty())
-                val contract = restore(key, values, loader)
-                if (key == BACK) backKey = contract else typography = contract
-                snapshots = snapshots + (key to values)
+            for (key in QUERY_KEYS) runCatching {
+                val result = query(session, key, false, HostAutoScanner.queriedDescriptors().orEmpty())
+                if (key == BACK) backKey = result.binding else typography = result.binding
+                snapshots = snapshots + (key to result.values)
             }.onFailure { HookRuntime.logError("ReaMicro $key unavailable", it) }
         } }.onFailure { HookRuntime.logError("ReaMicro reader guard session unavailable", it) }
         backKey?.let { c -> HostSymbols.installFeatureDescriptors(mapOf(
@@ -29,17 +29,13 @@ internal object HostReaderGuardBindings {
             "method:org.epub.ui.EpubSelectionController#getSelection" to c.values.getValue("method:selection"),
         ) + c.values.filterKeys { it.startsWith("class:status.") }.mapKeys {
             "class:app.zhendong.reamicro.ui.reader.UiStatus\$${it.key.substringAfter('.')}"
-        } + c.values.filterKeys { it.startsWith("class:sheet.") }.mapKeys {
-            "class:app.zhendong.reamicro.ui.reader.UiSheetStatus\$${it.key.substringAfter('.')}"
-        } + c.values.filterKeys { it.startsWith("field:sheet.") }.mapKeys {
-            "field:app.zhendong.reamicro.ui.reader.UiSheetStatus\$${it.key.substringAfter('.')}#INSTANCE"
         }) }
     }
     fun rescan(session: HostQuerySession.Session, base: Map<String, String>): Map<String, Map<String, String>> =
-        session.collect(listOf(BACK, TYPE)) { key -> query(session, key, true, base) }
+        session.collect(QUERY_KEYS) { key -> query(session, key, true, base).values }
     private fun query(session: HostQuerySession.Session, key: String, force: Boolean, base: Map<String, String>) =
         session.query(key, force, validate = { restore(key, it, session.loader) },
-            find = { bridge -> if (key == BACK) HostReaderGuardQueries.backKey(bridge, base) else HostReaderGuardQueries.typography(bridge, session.apk) }).values.toMap()
+            find = { bridge -> if (key == BACK) HostReaderGuardQueries.backKey(bridge, base) else HostReaderGuardQueries.typography(bridge, session.apk) })
 
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun method(key: String) = members.method(key)
@@ -69,11 +65,6 @@ internal object HostReaderGuardBindings {
             check(c.field("sheet").type.isAssignableFrom(c.type("hidden")))
             for (label in listOf("Reader", "Menu", "Catalog", "Font", "Highlight", "MarginEditor", "Theme", "TypeSetting", "EinkSettings"))
                 check(c.field("status").type.isAssignableFrom(c.type("status.$label")))
-            for (label in listOf("Hidden", "BuildInFamily", "EpubFamily", "UserFamily")) {
-                val type = c.type("sheet.$label")
-                check(c.field("sheet").type.isAssignableFrom(type) && c.field("sheet.$label").let {
-                    it.declaringClass == type && it.type == type && Modifier.isStatic(it.modifiers) })
-            }
             val selection = c.method("selection")
             check(!Modifier.isStatic(selection.modifiers) && selection.declaringClass == c.type("selection") && selection.parameterCount == 0 && selection.returnType == c.type("snapshot"))
         } else {

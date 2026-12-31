@@ -37,7 +37,8 @@ internal object CourtyardCare {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val dateTime = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss", Locale.ROOT).withZone(zone)
     private val shortDateTime = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT).withZone(zone)
-    private const val MATURITY_LABEL = "成熟时间（北京时间）："
+    private const val MATURITY_LABEL = "成熟时间："
+    private const val LEGACY_MATURITY_LABEL = "成熟时间（北京时间）："
 
     fun formatBeijingTime(at: Long): String = dateTime.format(Instant.ofEpochMilli(at))
 
@@ -59,19 +60,20 @@ internal object CourtyardCare {
         if (!hasSale(message)) return listOf(message)
         val actions = detail?.optString("养护结果").orEmpty().lines().filter(String::isNotBlank)
         val (care, sale) = actions.partition { careResultLabel(it) != null }
-        val summary = message.substringBefore(MATURITY_LABEL).trimEnd('；')
+        val summary = message.substringBefore(MATURITY_LABEL).substringBefore(LEGACY_MATURITY_LABEL).trimEnd('；')
         if (care.isEmpty() || sale.isEmpty() || !summary.startsWith(actions.joinToString("；"))) return listOf(summary)
         val notes = summary.removePrefix(actions.joinToString("；"))
         return listOf(care.joinToString("；"), sale.joinToString("；") + notes)
     }
 
     fun lastAction(task: LocalTask): String {
+        val message = task.lastMessage.replace(LEGACY_MATURITY_LABEL, MATURITY_LABEL)
         if (task.courtyardFlowerMatureAt <= 0L && task.courtyardFishMatureAt <= 0L) {
-            return task.lastMessage.replace(MATURITY_LABEL, "成熟时间：")
+            return message
         }
-        val status = task.lastMessage.substringAfter(MATURITY_LABEL, "").split('，')
+        val status = message.substringAfter(MATURITY_LABEL, "").split('，')
             .filter { it.endsWith("已成熟") }.map { it.substringBefore(' ') + "已成熟" }
-        val action = task.lastMessage.substringBefore(MATURITY_LABEL).trimEnd('；')
+        val action = message.substringBefore(MATURITY_LABEL).trimEnd('；')
         return (listOf(action) + status).filter { it.isNotBlank() }.joinToString("；")
     }
 
@@ -112,9 +114,21 @@ internal object CourtyardCare {
     fun safeTime(time: String): String =
         AutoReadTimeLock.formatTime(AutoReadTimeLock.minutesOfDay(time).coerceAtLeast(MIN_MINUTES))
 
-    fun scheduledAt(task: LocalTask, state: JSONObject, candidate: Long, now: Long): Long =
-        if (task.renewsCourtyard && state.optLong(MATURITY_CHECK_AT) > 0L) candidate
-        else clampCareAt(candidate, now)
+    fun dailyCareAt(task: LocalTask, now: Long): Long =
+        nextDailyRunAt(task.timeOfDay, careOpening(now) - 1L)
+
+    fun scheduledAt(task: LocalTask, state: JSONObject, candidate: Long, now: Long): Long {
+        if (task.renewsCourtyard && state.optLong(MATURITY_CHECK_AT) > 0L) return candidate
+        val scheduled = clampCareAt(candidate, now)
+        return if (task.renewsCourtyard) scheduled else maxOf(scheduled, dailyCareAt(task, now))
+    }
+
+    fun renewalOnly(task: LocalTask, state: JSONObject, now: Long): Boolean {
+        val daily = dailyCareAt(task, now)
+        val maturity = state.optLong(MATURITY_CHECK_AT)
+        // A delayed morning check can include today's care. An extra check set after it cannot.
+        return now < daily || (maturity > daily && maturity <= now)
+    }
 
     private fun careOpening(at: Long): Long = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
         .atTime(6, 0).atZone(zone).toInstant().toEpochMilli()
@@ -143,7 +157,7 @@ internal object CourtyardCare {
         val opening = careOpening(now)
         if (now >= opening) return null
         return CloudTaskLocalRunner.Outcome("paused", "庭院养护需等到北京时间 $MIN_TIME",
-            JSONObject(state.toString()).put("nextRunAtOverride", opening), notify = false)
+            JSONObject(state.toString()).put("nextRunAtOverride", opening), notify = false, retry = false)
     }
 
     fun run(
@@ -165,8 +179,9 @@ internal object CourtyardCare {
         val state = JSONObject(task.toString()).put("nextRunAtOverride", 0L)
         val results = JSONArray(state.optJSONArray(RESULTS)?.toString() ?: "[]")
         val detail = JSONObject()
-        // An overnight sale can finish after 06:00. Let the scheduled care run handle that morning.
-        val careOpen = startedAt >= careOpening(startedAt)
+        // START can return a new batch with canCare=true. The whole check, including retries,
+        // follows the original schedule even if a sale finishes after the daily care time.
+        val careOpen = !request.optBoolean(RENEWAL_ONLY) && startedAt >= careOpening(startedAt)
         val watering = careOpen && request.opt(LocalTaskStore.KEY_COURTYARD_WATERING) == true
         val feeding = careOpen && request.opt(LocalTaskStore.KEY_COURTYARD_FEEDING) == true
         fun selected(batch: JSONObject): Boolean {
@@ -183,7 +198,7 @@ internal object CourtyardCare {
             state.put(RESULTS, results)
             checkpoint(JSONObject(state.toString()))
         }
-        fun finish(result: String, message: String): CloudTaskLocalRunner.Outcome {
+        fun finish(result: String, message: String, retry: Boolean = result != "success"): CloudTaskLocalRunner.Outcome {
             val completed = (0 until results.length()).map { results.getString(it) }
             if (completed.isNotEmpty()) detail.put("养护结果", completed.joinToString("\n"))
             // Silent probes can run repeatedly while waiting for a batch to mature.
@@ -192,7 +207,7 @@ internal object CourtyardCare {
             state.put(RESULTS, JSONArray())
             return CloudTaskLocalRunner.Outcome(result,
                 (completed + message.takeIf(String::isNotBlank)).filterNotNull().joinToString("；"),
-                state, notify = !probe || result != "success" || completed.isNotEmpty(), detail = detail)
+                state, notify = !probe || result != "success" || completed.isNotEmpty(), detail = detail, retry = retry)
         }
         if (!watering && !feeding && renew.isEmpty()) return finish("success", "未选择庭院操作")
         if (credential.optString("token").isBlank()) return finish("paused", "阅微登录凭据无效")
@@ -213,17 +228,11 @@ internal object CourtyardCare {
             val initial = parse(post(GET, JSONObject()) {})
             observe(initial)
             var garden = initial
-            if (!garden.opened) return finish("success", "庭院尚未开通")
-            val processed = mutableSetOf<String>()
-            // An earlier maturity alarm may care for the new batch, but existing batches keep their daily time.
-            if (request.opt(RENEWAL_ONLY) == true) {
-                val pendingRenewals = state.optJSONObject(PENDING_RENEWAL)
-                for (batch in garden.batches) {
-                    val id = batch.getString("id")
-                    val renewal = pendingRenewals?.optJSONObject(batch.getString("kind"))
-                    if (renewal == null && !pendingByBatch.has(id)) processed += id
-                }
+            if (!garden.opened) {
+                if (request.optBoolean(AT_LAUNCH)) state.put("nextRunAtOverride", lastReset(clock()) + DAY_MS)
+                return finish("success", "庭院尚未开通")
             }
+            val processed = mutableSetOf<String>()
             fun confirmed(pending: JSONObject, after: JSONObject) {
                 val before = pending.getJSONObject("before")
                 results.put(resultText(before, after, pending.optJSONArray("items"), garden.items))
@@ -271,7 +280,7 @@ internal object CourtyardCare {
                     }
                     selected(before) -> {
                         // The host retries the same CourtyardAction, including its requestId and version.
-                        if (!send(pending)) return finish("failed", "庭院养护结果待确认，稍后重新查询")
+                        if (!send(pending)) return finish("failed", "庭院养护结果待确认")
                     }
                 }
             }
@@ -282,7 +291,7 @@ internal object CourtyardCare {
                 for (kind in renew) garden = renewals.sell(kind, garden, notes)
                 for (kind in renew) garden = renewals.start(kind, garden, notes)
             }
-            val candidates = garden.batches.map { it.getString("id") }
+            val candidates = if (watering || feeding) garden.batches.map { it.getString("id") } else emptyList()
             for (id in candidates) {
                 if (id in processed) continue
                 val before = garden.batches.firstOrNull { it.getString("id") == id } ?: continue
@@ -292,7 +301,7 @@ internal object CourtyardCare {
                     .put("action", "CARE").put("batchId", id).put("version", garden.version)
                 val record = JSONObject().put("request", action).put("before", JSONObject(before.toString()))
                     .put("items", JSONArray(garden.items.toString()))
-                if (!send(record)) return finish("failed", "庭院养护结果待确认，稍后重新查询")
+                if (!send(record)) return finish("failed", "庭院养护结果待确认")
             }
             if (results.length() == 0 && notes.isEmpty()) notes += "已启用的庭院项目暂无可操作批次"
             val maturity = garden.maturityText()
@@ -302,12 +311,13 @@ internal object CourtyardCare {
             }
             val now = clock()
             val offset = state.getLong(CLOCK_OFFSET)
-            val nextMaturity = garden.nextMaturity(renew, initial, offset, now)
+            val check = NextCheck(now)
+            garden.planMaturity(renew, initial, offset, check)
             if (request.optBoolean(AT_LAUNCH)) {
-                val careAt = garden.nextCareCheck(request, state, offset, now)
-                state.put("nextRunAtOverride", minOf(careAt, nextMaturity ?: Long.MAX_VALUE))
-            } else if (nextMaturity != null) state.put("nextRunAtOverride", nextMaturity)
-            return finish("success", notes.joinToString("；"))
+                garden.planCare(request, state, offset, check)
+            }
+            if (check.at < Long.MAX_VALUE) state.put("nextRunAtOverride", check.at)
+            return finish("success", notes.joinToString("；"), retry = check.retry)
         } catch (error: Exception) {
             TaskCancellation.rethrowIfCancelled(error)
             if (error is HttpResponseException && LocalTaskRequests.pausesAccount(error)) {
@@ -322,6 +332,22 @@ internal object CourtyardCare {
     private enum class Kind(val label: String, val option: String, val costKey: String, val defaultCost: Long, val start: String) {
         FLOWER("花卉", LocalTaskStore.KEY_COURTYARD_RENEW_FLOWERS, "flowerCost", 100L, "补种花卉"),
         FISH("锦鲤", LocalTaskStore.KEY_COURTYARD_RENEW_FISH, "fishCost", 120L, "购买鱼苗"),
+    }
+
+    // A known maturity or care time is a new event, even if it falls in exactly five minutes.
+    private class NextCheck(val now: Long) {
+        private var scheduled = Long.MAX_VALUE
+        private var retryAt = Long.MAX_VALUE
+        val at get() = minOf(scheduled, retryAt)
+        val retry get() = retryAt < scheduled
+
+        fun schedule(time: Long) {
+            scheduled = minOf(scheduled, time)
+        }
+
+        fun retryLater() {
+            retryAt = now + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
+        }
     }
 
     private class Garden(
@@ -353,23 +379,21 @@ internal object CourtyardCare {
             (batch.optBoolean("canCare") || batch.getLong("nextCareAt") in 1L..serverTime)
 
         // A cold start can skip a known wait, but a missing slot or unconfirmed action can change sooner.
-        fun nextCareCheck(request: JSONObject, state: JSONObject, offset: Long, now: Long): Long {
-            val retry = now + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
-            var next = lastReset(now) + DAY_MS
-            if (hasPendingWork(state)) next = minOf(next, retry)
+        fun planCare(request: JSONObject, state: JSONObject, offset: Long, check: NextCheck) {
+            check.schedule(lastReset(check.now) + DAY_MS)
+            if (hasPendingWork(state)) check.retryLater()
             for (kind in Kind.entries) {
                 val care = if (kind == Kind.FLOWER) LocalTaskStore.KEY_COURTYARD_WATERING else LocalTaskStore.KEY_COURTYARD_FEEDING
                 val selected = request.optBoolean(care)
                 if (!selected && !request.optBoolean(kind.option)) continue
                 val batch = batches.singleOrNull { it.getString("kind") == kind.name }
                 if (batch == null || mature(batch)) {
-                    next = minOf(next, retry)
+                    check.retryLater()
                 } else if (selected && batch.optInt("careCount") < 7) {
                     val at = batch.getLong("nextCareAt") + offset
-                    next = minOf(next, if (serverTime > 0 && !canCare(batch) && at > now) at else retry)
+                    if (serverTime > 0 && !canCare(batch) && at > check.now) check.schedule(at) else check.retryLater()
                 }
             }
-            return next
         }
 
         fun matureAt(kind: Kind): Long {
@@ -388,22 +412,26 @@ internal object CourtyardCare {
             "${kind.label} $time"
         }.joinToString("，")
 
-        fun nextMaturity(renew: List<Kind>, initial: Garden, offset: Long, now: Long): Long? {
-            val earliest = renew.mapNotNull { kind ->
-                val batch = batch(kind) ?: return@mapNotNull null
+        fun planMaturity(renew: List<Kind>, initial: Garden, offset: Long, check: NextCheck) {
+            for (kind in renew) {
+                val batch = batch(kind) ?: continue
                 if (mature(batch)) {
-                    if (!batch.optBoolean("priceLocked")) return@mapNotNull now + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
-                    // A later action can reveal maturity or a locked price after this slot's turn to sell.
-                    val before = initial.batch(kind) ?: return@mapNotNull null
-                    return@mapNotNull now.takeIf {
-                        before.getString("id") == batch.getString("id") && (!initial.mature(before) || !before.optBoolean("priceLocked"))
+                    if (!batch.optBoolean("priceLocked")) {
+                        check.retryLater()
+                        continue
                     }
+                    // A later action can reveal maturity or a locked price after this slot's turn to sell.
+                    val before = initial.batch(kind) ?: continue
+                    if (before.getString("id") == batch.getString("id") && (!initial.mature(before) || !before.optBoolean("priceLocked"))) {
+                        check.schedule(check.now + 1_000L)
+                    }
+                    continue
                 }
                 val at = batch.getLong("matureAt")
-                if (at <= 0L || (serverTime == 0L && at <= now)) return@mapNotNull null
-                (at + offset).takeIf { it > 0L }
-            }.minOrNull() ?: return null
-            return if (earliest > now) earliest else now + 1_000L
+                if (at <= 0L || (serverTime == 0L && at <= check.now)) continue
+                val local = at + offset
+                if (local > 0L) check.schedule(if (local > check.now) local else check.now + 1_000L)
+            }
         }
     }
 
@@ -435,7 +463,7 @@ internal object CourtyardCare {
                 submit(kind, record, request)
             } else garden // A fresh query can confirm a sale whose response was lost.
             check(after.tradeVersion() > request.getLong("version") && after.version >= garden.version &&
-                after.batches.none { it.getString("id") == id }) { "${kind.label}出售结果待确认，稍后重新查询" }
+                after.batches.none { it.getString("id") == id }) { "${kind.label}出售结果待确认" }
             results.put("已出售整批${kind.label}")
             pending.put(kind.name, JSONObject().put("batchId", id).put("soldVersion", after.version))
             observe(after)
@@ -465,7 +493,7 @@ internal object CourtyardCare {
             val after = submit(kind, record, request)
             val next = after.batch(kind)
             check(after.tradeVersion() > request.getLong("version") && after.version >= garden.version &&
-                next != null && next.getString("id") != id) { "${kind.start}结果待确认，稍后重新查询" }
+                next != null && next.getString("id") != id) { "${kind.start}结果待确认" }
             observe(after)
             complete(kind, "已${kind.start}（$cost 铜钱）")
             return after

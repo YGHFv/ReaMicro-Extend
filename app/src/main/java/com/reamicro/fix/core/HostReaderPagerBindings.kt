@@ -8,23 +8,25 @@ internal object HostReaderPagerBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors() = snapshot?.toMap()
+    fun boundDescriptors() = snapshot
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
-            current = restore(values, loader); snapshot = values
+            val result = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
+            current = result.binding
+            snapshot = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro reader pager query unavailable", it) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, base, true)
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, base, true).values
     private fun query(session: HostQuerySession.Session, base: Map<String, String>, force: Boolean) = session.query(KEY, force, validate = { restore(it, session.loader) },
-        find = { HostReaderPagerQueries.query(it, session.apk, base) }).values.toMap()
+        find = { HostReaderPagerQueries.query(it, session.apk, base) })
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun type(role: String) = members.type(role)
         fun method(role: String) = members.method(role)
         fun field(role: String) = members.field(role)
         fun constructor(role: String) = members.constructor(role)
         fun index(role: String) = values.getValue("value:$role").toInt()
+        val sharesOverlay = "value:swipe.style" in values
     }
     private fun restore(values: Map<String, String>, loader: ClassLoader): Contract {
         val types = "vm receiver model flows actions deps composer pager function0 function1 function2 swipeDeps page pair curl.content curl.restart".split(' ')
@@ -47,20 +49,16 @@ internal object HostReaderPagerBindings {
             check(Modifier.isStatic(m.modifiers) && m.returnType == Void.TYPE &&
                 m.parameterTypes.takeLast(2) == listOf(s.type("composer"), int))
             argument(role, "owner", s.type("receiver")); argument(role, "model", s.type("model"))
-            val slot = s.index("$role.current")
-            if (role == "swipe" && values["value:swipe.native"] == "true") {
-                check(slot == -1)
-                check(s.method("swipe.render").parameterTypes.take(4) ==
-                    listOf(int, int, java.lang.Boolean.TYPE, int))
-                for ((key, type) in listOf("owner" to "receiver", "model" to "model")) check(
-                    s.field("swipe.content.$key").let { !Modifier.isStatic(it.modifiers) &&
-                        it.declaringClass == s.method("swipe.content").declaringClass &&
-                        it.type.isAssignableFrom(s.type(type)) })
-            } else {
+            val shared = role == "swipe" && s.sharesOverlay
+            val slot = if (shared) s.index("swipe.style") else s.index("$role.current")
             check(slot in m.parameterTypes.indices)
-            if (role == "swipe") check(s.type("pager").isAssignableFrom(m.parameterTypes[slot])) else check(m.parameterTypes[slot] == int)
-            check(setOf(s.index("$role.owner"), s.index("$role.model"), slot).size == 3)
+            val parameter = m.parameterTypes[slot]
+            when {
+                shared -> check(slot == m.parameterCount - 3 && parameter.isEnum)
+                role == "swipe" -> check(s.type("pager").isAssignableFrom(parameter))
+                else -> check(parameter == int)
             }
+            check(setOf(s.index("$role.owner"), s.index("$role.model"), slot).size == 3)
             val prefix = listOf("receiver", "model", "flows", "actions", "deps", "swipeDeps").map(s::type)
             check(m.parameterTypes.filter { it in prefix } == prefix)
             val tail = m.parameterTypes.drop(m.parameterTypes.indexOf(s.type("swipeDeps")) + 1).dropLast(2)
@@ -84,6 +82,7 @@ internal object HostReaderPagerBindings {
         check(s.index("curl.current") < composer && s.index("curl.version") < composer && s.index("curl.current") != s.index("curl.version"))
         check(s.index("curl.flags") == composer + 1 + s.index("curl.version") / 10)
         val root = s.method("curl.root")
+        check(root != s.method("swipe")) { "Curl and swipe resolved to the same reader entry" }
         check(Modifier.isStatic(root.modifiers) && root.returnType == Void.TYPE && root.parameterTypes.takeLast(2) == listOf(s.type("composer"), int))
         for ((role, type) in listOf("owner" to "receiver", "model" to "model")) {
             argument("curl.root", role, s.type(type))

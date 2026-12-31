@@ -13,7 +13,8 @@ internal fun appendTaskNotification(
     val detail = runCatching { JSONObject(record.detail) }.getOrNull()
     val items = detail?.optJSONArray(CloudTaskLocalRunner.KEY_REWARD_ITEMS)?.toString().orEmpty()
     val messages = if (record.taskType == CourtyardCare.TASK_TYPE && record.result == "success") {
-        CourtyardCare.notificationMessages(record.message, detail)
+        val prefix = TaskRetryNotice.from(record.message)?.prefix.orEmpty()
+        CourtyardCare.notificationMessages(record.message.removePrefix(prefix), detail).map { prefix + it }
     } else listOf(record.message)
     for (message in messages) {
         pending.put(JSONObject().put("id", UUID.randomUUID().toString()).put("accountId", accountId)

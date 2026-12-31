@@ -1,12 +1,16 @@
 package com.reamicro.fix.core
 
+import com.reamicro.fix.xposed.HookRuntime
 import java.lang.reflect.Modifier
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.BatchFindMethodUsingStrings
 import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod
+import org.luckypray.dexkit.query.enums.StringMatchType
 import org.luckypray.dexkit.query.matchers.ClassMatcher
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import org.luckypray.dexkit.result.MethodData
+import org.luckypray.dexkit.util.DexSignUtil
 
 /** Behavioral anchors and type relationships. No host-version names or complete opcode snapshots. */
 internal object HostSemanticQueries {
@@ -50,24 +54,31 @@ internal object HostSemanticQueries {
         }
         val relations = HostSemanticCatalog.relations()
         repeat(8) {
+            val previousSize = types.size
             relations.filter { it.id !in types }.forEach { rule ->
                 val owner = types[rule.owner]
-                val pool = if (rule.strings.isNotEmpty()) bridge.findMethod(FindMethod.create()
-                    .matcher(MethodMatcher.create().usingEqStrings(rule.strings)))
-                else owner?.let { bridge.getClassData(it)?.methods }.orEmpty()
+                val pool = when {
+                    rule.strings.isEmpty() -> owner?.let { bridge.getClassData(it)?.methods }.orEmpty()
+                    isCommonAnchor(rule.strings) -> findBySignature(bridge, rule.strings, rule.signatures, rule.static)
+                    else -> bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(rule.strings)))
+                }
                 val candidates = pool.filter {
                     matches(it, rule.signatures, rule.static, rule.strings)
                 }
                 fun target(methods: List<MethodData>) = methods.mapNotNull {
                     if (rule.index < 0) it.returnTypeName else it.paramTypeNames.getOrNull(rule.index)
                 }
-                    .filter { name -> bridge.getClassData(name)?.methods?.map { it.name }?.containsAll(rule.targetMethods) == true }
+                    .filter { name ->
+                        val type = bridge.getClassData(name) ?: return@filter false
+                        rule.targetMethods.isEmpty() || type.methods.map { it.name }.containsAll(rule.targetMethods)
+                    }
                     .distinct().singleOrNull()
                 // R8 also moves methods used to infer parameter/return types between facades.
                 // An external owner is accepted only with a behavioral anchor and unique type.
                 (target(candidates.filter { it.declaredClassName == owner })
                     ?: target(candidates).takeIf { rule.strings.isNotEmpty() })?.let { saveType(rule.id, it) }
             }
+            if (types.size == previousSize) return output
         }
         return output
     }
@@ -83,7 +94,8 @@ internal object HostSemanticQueries {
             output["class:$id"] = "L${name.replace('.', '/')};"
         }
         val methods = (HostSemanticCatalog.methods() + HostSemanticCatalog.optionalMethods).filter { group(it.id) == group }
-        val anchored = HashMap<String, List<MethodData>>()
+        val anchored = methodAnchors(bridge, methods)
+        val facades = methods.filter { it.owner.endsWith("Kt") }.groupBy { it.owner }
         repeat(3) {
             methods.forEach { rule ->
                 if ("method:${rule.id}" in output) return@forEach
@@ -91,10 +103,9 @@ internal object HostSemanticQueries {
                 val excluded = rule.distinctFrom?.let { output["method:${rule.owner}#$it"] ?: return@forEach }
                 val pool = if (rule.calledBy != null) {
                     output["method:${rule.owner}#${rule.calledBy}"]?.let(bridge::getMethodData)?.invokes.orEmpty()
-                } else if (rule.strings.isNotEmpty()) anchored.getOrPut(rule.id) {
-                    bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(rule.strings)))
-                }
-                else owner?.let { bridge.getClassData(it)?.methods }.orEmpty()
+                } else if (rule.strings.isNotEmpty()) {
+                    anchored.getValue(rule.id)
+                } else owner?.let { bridge.getClassData(it)?.methods }.orEmpty()
                 val candidates = pool.filter { candidate ->
                     candidate.descriptor != excluded && matches(candidate, rule.signatures, rule.static, rule.strings) &&
                         (rule.types.isEmpty() || (candidate.paramTypeNames + candidate.returnTypeName).let { actual ->
@@ -113,7 +124,7 @@ internal object HostSemanticQueries {
             }
             // R8 merges and moves file facades. Derive their owner from their own methods,
             // never from an unrelated icon/log string that happens to share a class today.
-            methods.groupBy { it.owner }.filterKeys { it.endsWith("Kt") }.forEach { (owner, rules) ->
+            facades.forEach { (owner, rules) ->
                 if (owner in types) return@forEach
                 val found = rules.mapNotNull { rule -> output["method:${rule.id}"]?.let { rule to it.substringBefore("->") } }
                 val role = owner.substringAfterLast('.').removeSuffix("Kt")
@@ -166,8 +177,58 @@ internal object HostSemanticQueries {
         return output
     }
 
-    private fun matches(method: MethodData, signatures: List<String>, static: Boolean, strings: List<String>): Boolean =
-        Modifier.isStatic(method.modifiers) == static &&
-            signatures.any { HostScanRules.compatibleSignature(it, method.descriptor.substringAfter('(').let { tail -> "($tail" }) } &&
-            method.usingStrings.containsAll(strings)
+    // Each of these strings alone matches hundreds of unrelated methods in a typical Kotlin APK.
+    private fun isCommonAnchor(strings: List<String>): Boolean = when (strings.singleOrNull()) {
+        "", "call to 'resume' before 'invoke' with coroutine", "Operation is not supported for read-only collection" -> true
+        else -> false
+    }
+
+    /** Only fetch candidates for this group. Owner, call and uniqueness checks run in the original rule order. */
+    private fun methodAnchors(bridge: DexKitBridge, rules: List<MemberRule>): Map<String, List<MethodData>> {
+        val results = HashMap<String, List<MethodData>>()
+        val batch = linkedMapOf<String, List<String>>()
+        for (rule in rules) {
+            if (rule.calledBy != null || rule.strings.isEmpty()) continue
+            if (isCommonAnchor(rule.strings)) {
+                results[rule.id] = findBySignature(bridge, rule.strings, rule.signatures, rule.static)
+            } else {
+                batch[rule.id] = rule.strings
+            }
+        }
+        // For tiny groups (e.g. graphics) building a batch costs more than separate lookups.
+        if (batch.size > 2) {
+            try {
+                val query = BatchFindMethodUsingStrings.create().groups(batch, StringMatchType.Equals, false)
+                results.putAll(bridge.batchFindMethodUsingStrings(query))
+            } catch (error: Exception) {
+                HookRuntime.logError("ReaMicro batch method lookup failed, retrying individually", error)
+            }
+        }
+        for ((id, strings) in batch) {
+            if (id !in results) {
+                results[id] = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(strings)))
+            }
+        }
+        return results
+    }
+
+    private fun findBySignature(bridge: DexKitBridge, strings: List<String>, signatures: List<String>, static: Boolean): List<MethodData> =
+        signatures.flatMap { signature ->
+            val normalized = HostScanRules.normalizedSignature(signature)
+            val parameters = DexSignUtil.getParamTypeNames(normalized.substringAfter('(').substringBefore(')'))
+            val result = DexSignUtil.getTypeName(normalized.substringAfter(')'))
+            // DexKit uses null for a wildcard. The final check still enforces reference and array shapes.
+            val matcher = MethodMatcher.create().usingEqStrings(strings)
+                .paramTypes(parameters.map { type -> type.takeUnless { it.startsWith('*') } })
+            if (!result.startsWith('*')) matcher.returnType(result)
+            if (static) matcher.modifiers(Modifier.STATIC)
+            bridge.findMethod(FindMethod.create().matcher(matcher))
+        }
+
+    private fun matches(method: MethodData, signatures: List<String>, static: Boolean, strings: List<String>): Boolean {
+        if (Modifier.isStatic(method.modifiers) != static) return false
+        val signature = method.descriptor.substring(method.descriptor.indexOf('('))
+        return signatures.any { HostScanRules.compatibleSignature(it, signature) } &&
+            (strings.isEmpty() || method.usingStrings.containsAll(strings))
+    }
 }

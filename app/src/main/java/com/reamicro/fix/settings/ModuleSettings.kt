@@ -435,31 +435,51 @@ data class ReaderHighlightSettingsSnapshot(
 
     fun defaultDarkStyle(): ReaderHighlightStyle = styleById(defaultDarkStyleId)
 
-    fun globalRulesEnabledForBook(bookKey: String, bookTitle: String = ReaderHighlightBookContext.bookTitle): Set<String>? =
-        bookGlobalRules[bookKey]
-            ?: bookGlobalRules.entries.firstOrNull { (storedBookKey, _) ->
-                readerHighlightBookIdentityMatches(
-                    storedBookKey = storedBookKey,
-                    storedBookTitle = "",
-                    currentBookKey = bookKey,
-                    currentBookTitle = bookTitle,
-                )
-            }?.value
+    fun globalRulesEnabledForBook(bookKey: String, bookTitle: String = ReaderHighlightBookContext.bookTitle): Set<String>? {
+        bookGlobalRules[bookKey]?.let { return it }
+        if (bookGlobalRules.isEmpty()) return null
+        val book = HighlightBookKey(bookKey, bookTitle)
+        var best = HighlightBookKey.Match.None
+        var enabled: Set<String>? = null
+        for ((key, ids) in bookGlobalRules) {
+            val match = book.match(key)
+            if (match > best) {
+                best = match
+                enabled = ids
+            }
+        }
+        return enabled
+    }
 
-    fun bookFollowsGlobalRules(bookKey: String): Boolean =
-        globalRulesEnabledForBook(bookKey) == null
+    internal fun updatedBookGlobalRules(bookKey: String, bookTitle: String, enabled: Set<String>?): Map<String, Set<String>> {
+        val book = HighlightBookKey(bookKey, bookTitle)
+        return buildMap {
+            for ((key, ids) in bookGlobalRules) {
+                if (!book.matches(key)) put(key, ids)
+            }
+            if (enabled != null) put(bookKey, enabled)
+        }
+    }
 
     fun globalRules(): List<ReaderHighlightRule> =
         rules.filter { it.bookKey.isBlank() }
 
+    val enabledRuleCount: Int
+        get() = rules.count { it.enabled && !it.missingPattern }
+
     fun enabledGlobalRuleIds(): Set<String> =
-        globalRules().filter { it.enabled }.map { it.id }.toSet()
+        globalRules().filter { it.enabled && !it.missingPattern }.map { it.id }.toSet()
 
     fun effectiveGlobalRuleIdsForBook(bookKey: String, bookTitle: String = ReaderHighlightBookContext.bookTitle): Set<String> =
         globalRulesEnabledForBook(bookKey, bookTitle) ?: enabledGlobalRuleIds()
 
     fun bookRules(bookKey: String): List<ReaderHighlightRule> =
         rules.filter { it.bookKey == bookKey }
+
+    fun bookRules(bookKey: String, bookTitle: String): List<ReaderHighlightRule> {
+        val book = HighlightBookKey(bookKey, bookTitle)
+        return rules.filter { book.matches(it.bookKey, it.bookTitle) }
+    }
 
     fun bookRuleGroups(): List<ReaderHighlightBookRuleGroup> =
         rules
@@ -469,7 +489,7 @@ data class ReaderHighlightSettingsSnapshot(
                 ReaderHighlightBookRuleGroup(
                     bookKey = bookKey,
                     bookTitle = items.firstNotNullOfOrNull { it.bookTitle.takeIf(String::isNotBlank) } ?: "本书",
-                    enabledCount = items.count { it.enabled },
+                    enabledCount = items.count { it.enabled && !it.missingPattern },
                     totalCount = items.size,
                 )
             }
@@ -573,6 +593,9 @@ data class ReaderHighlightRule(
     val needsPattern: Boolean
         get() = type in READER_HIGHLIGHT_PATTERN_TYPES
 
+    val missingPattern: Boolean
+        get() = needsPattern && pattern.isBlank()
+
     val supportsCrossParagraph: Boolean
         get() = type in READER_HIGHLIGHT_CROSS_PARAGRAPH_TYPES
 
@@ -653,35 +676,55 @@ object ReaderHighlightBookContext {
     }
 }
 
+/** bookKeyFromBook joins the optional EPUB directory, book ID, UUID and title in that order. */
+internal class HighlightBookKey(key: String, private val title: String) {
+    enum class Match { None, Title, Path, Id, Uuid, Exact }
+
+    private val raw = key.trim()
+    private val parts = raw.split('|')
+    private val path: String? = parts.first().takeIf { '/' in it || '\\' in it }?.replace('\\', '/')
+    private val identityStart = if (path != null) 1 else 0
+    private val number = parts.getOrNull(identityStart)?.trim()?.toLongOrNull()
+    private val id = number?.takeIf { it > 0L }
+    private val uuidIndex = if (number == null) identityStart else identityStart + 1
+    private val uuid = parts.getOrNull(uuidIndex)?.trim()?.takeIf {
+        it.isNotEmpty() && (uuidIndex < parts.lastIndex || it.isUuid())
+    }
+
+    fun matches(storedKey: String, storedTitle: String = ""): Boolean = match(storedKey, storedTitle) != Match.None
+
+    fun match(storedKey: String, storedTitle: String = ""): Match {
+        if (raw.isEmpty() || storedKey.isBlank()) return Match.None
+        if (raw == storedKey.trim()) return Match.Exact
+        val stored = HighlightBookKey(storedKey, storedTitle)
+        if (uuid != null && stored.uuid != null) {
+            if (uuid == stored.uuid) return Match.Uuid
+            if (uuid.length == stored.uuid.length && !uuid.equals(stored.uuid, ignoreCase = true)) return Match.None
+            if (!uuid.isUuid() || !stored.uuid.isUuid()) return Match.None
+            return if (uuid.replace("-", "").equals(stored.uuid.replace("-", ""), ignoreCase = true)) Match.Uuid else Match.None
+        }
+        if (id != null && stored.id != null) return if (id == stored.id) Match.Id else Match.None
+        if (stored.raw == uuid || raw == stored.uuid) return Match.Uuid
+        if (path != null && stored.path != null) return if (path == stored.path) Match.Path else Match.None
+        // A title-only fallback in the reader must never select or delete another book's ID or path.
+        if (stored.id != null || stored.uuid != null ||
+            (stored.path != null && id == null && uuid == null)) return Match.None
+        val name = stored.displayName()
+        return if (name.isNotEmpty() && (name == displayName() || name == parts.last())) Match.Title else Match.None
+    }
+
+    private fun displayName(): String = title.ifBlank { parts.last() }.trim()
+        .substringAfterLast('/').substringAfterLast('\\').removeSuffix(".epub").removeSuffix(".EPUB").trim()
+
+    private companion object {
+        val UUID_PATTERN = Regex("[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+        fun String.isUuid(): Boolean = (length == 32 || length == 36) && UUID_PATTERN.matches(this)
+    }
+}
+
 internal fun readerHighlightBookIdentityMatches(
     storedBookKey: String,
     storedBookTitle: String,
     currentBookKey: String,
     currentBookTitle: String,
-): Boolean {
-    val storedKey = storedBookKey.trim()
-    val currentKey = currentBookKey.trim()
-    if (storedKey.isBlank() || currentKey.isBlank()) return false
-    if (storedKey == currentKey) return true
-    val storedTokens = readerHighlightBookIdentityTokens(storedKey, storedBookTitle)
-    val currentTokens = readerHighlightBookIdentityTokens(currentKey, currentBookTitle)
-    return storedTokens.any { it in currentTokens }
-}
-
-private fun readerHighlightBookIdentityTokens(bookKey: String, bookTitle: String): Set<String> =
-    buildSet {
-        fun addCandidate(value: String) {
-            val trimmed = value.trim()
-            if (trimmed.isBlank()) return
-            add(trimmed)
-            val cleaned = trimmed
-                .replace('\\', '/')
-                .substringAfterLast('/')
-                .removeSuffix(".epub")
-                .removeSuffix(".EPUB")
-                .trim()
-            if (cleaned.isNotBlank()) add(cleaned)
-        }
-        bookKey.split('|').forEach(::addCandidate)
-        addCandidate(bookTitle)
-    }
+): Boolean = HighlightBookKey(currentBookKey, currentBookTitle).matches(storedBookKey, storedBookTitle)

@@ -84,11 +84,13 @@ object LocalTaskRunner {
     private fun engine(context: Context): LocalTaskEngine {
         val store = LocalTaskStore { context }
         return LocalTaskEngine(store,
-            beforeExecute = { id, task ->
+            beforeExecute = { id, task, attempt ->
                 if (task.taskType == "traveling_merchant") CloudTaskNotifications.progress(context, id, store.accountLabel(id),
-                    task.taskType, "waking", MerchantTransport.beforeQuery(task, store.runtimeState(id, task.taskType)))
+                    task.taskType, "waking", MerchantTransport.beforeQuery(task, store.runtimeState(id, task.taskType)), attempt)
             },
-            onExecuting = { id, task, transport -> CloudTaskNotifications.progress(context, id, store.accountLabel(id), task.taskType, "running", transport) },
+            onExecuting = { id, task, transport, attempt ->
+                CloudTaskNotifications.progress(context, id, store.accountLabel(id), task.taskType, "running", transport, attempt)
+            },
             onFinished = { id, task -> CloudTaskNotifications.progress(context, id, store.accountLabel(id), task.taskType, "finished") },
             onCompleted = { accountId, task, outcome ->
             ModuleAndroidLog.legacy("ReaMicroLocalTask",

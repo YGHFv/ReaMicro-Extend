@@ -14,6 +14,7 @@ import android.view.Window
 import android.widget.ScrollView
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.compose.ui.window.DialogWindowProvider
 import com.reamicro.fix.core.HookInstallReport
 import com.reamicro.fix.core.HostAndroidViews
 import com.reamicro.fix.core.HostDialogBindings
@@ -210,12 +211,15 @@ internal object HostSettingsDialogs {
                 handles += HookRuntime.hookMethod(Dialog::class.java.getDeclaredMethod("show"), object : HookCallback() {
                     override fun after(param: Call) {
                         val dialog = param.thisObject as? Dialog ?: return
-                        // 模块 Material 弹窗和底部工作表另有内容遮罩，仅统一窗口边界。
-                        val name = dialog.javaClass.name
-                        if (dialog.javaClass.classLoader !== HostSettingsDialogs::class.java.classLoader ||
-                            !(name.endsWith(".DialogWrapper") || name.endsWith(".ModalBottomSheetDialog"))) return
+                        if (dialog.javaClass.classLoader !== HostSettingsDialogs::class.java.classLoader) return
+                        val window = dialog.window ?: return
+                        val content = window.findViewById<ViewGroup>(android.R.id.content) ?: return
+                        // Compose installs its DialogWindowProvider as the window's content view.
+                        if ((0 until content.childCount).none { index ->
+                                (content.getChildAt(index) as? DialogWindowProvider)?.window === window
+                            }) return
                         val activity = activityProvider() ?: return
-                        dialog.window?.let { com.reamicro.fix.ui.DialogWindowStyle.apply(it, activity.window) }
+                        com.reamicro.fix.ui.DialogWindowStyle.apply(window, activity.window)
                     }
                 })
                 handles += HookRuntime.hookMethod(native.method("windowTouch"), object : HookCallback() {
@@ -690,7 +694,6 @@ internal object HostSettingsDialogs {
                 if (dismissForConfiguration) {
                     val callback = object : ComponentCallbacks {
                         override fun onConfigurationChanged(newConfig: Configuration) {
-                            ModuleDialogTheme.invalidate()
                             dismiss()
                         }
                         override fun onLowMemory() = Unit

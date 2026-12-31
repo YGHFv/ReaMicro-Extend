@@ -14,6 +14,7 @@ internal class HostLockList(
     hint: String,
     selected: Set<String>,
     colors: HostFormColors = HostFormColors.of(context),
+    private val books: Boolean = false,
 ) {
     private val kit = HostFormKit(context, colors)
     private val locked = selected.toMutableSet()
@@ -35,7 +36,7 @@ internal class HostLockList(
         list.removeAllViews()
         list.visibility = if (options.isEmpty()) View.GONE else View.VISIBLE
         options.forEach { option ->
-            val row = HostLockRow(kit, option, option.value in locked)
+            val row = HostLockRow(kit, option, option.value in locked, books)
             row.setOnClickListener {
                 if (!accepting()) return@setOnClickListener
                 if (!locked.add(option.value)) locked.remove(option.value)
@@ -45,10 +46,16 @@ internal class HostLockList(
         }
     }
 
+    fun clearSelection() {
+        if (!accepting()) return
+        locked.clear()
+        for (index in 0 until list.childCount) (list.getChildAt(index) as HostLockRow).locked = false
+    }
+
     /** Puts the host's outlined button between the hint and the list. */
     fun action(label: String, description: String, onClick: () -> Unit): TextView {
         val button = kit.outlinedButton(label, onClick)
-        button.contentDescription = description
+        if (description != label) button.contentDescription = description
         // The button's 48dp touch target already insets its 40dp outline by 4dp.
         body.addView(button, body.indexOfChild(list), kit.params(top = 8f))
         list.layoutParams = kit.params(top = 8f)
@@ -61,6 +68,7 @@ private class HostLockRow(
     private val kit: HostFormKit,
     private val option: MultiSelectOption,
     locked: Boolean,
+    private val books: Boolean,
 ) : LinearLayout(kit.context) {
     private val mark = kit.glyph(HostGlyph.Check, kit.colors.accentText, MARK_SIZE)
     private val state = TextView(context)
@@ -96,9 +104,14 @@ private class HostLockRow(
         mark.visibility = if (locked) View.VISIBLE else View.GONE
         kit.style(state, if (locked) "LabelMedium" else "BodyMedium")
         state.setTextColor(if (locked) kit.colors.accentText else kit.colors.secondary)
-        state.text = if (locked) "已锁定" else "可典当"
         val name = listOf(option.label, option.detail).filter(String::isNotBlank).joinToString("，")
-        contentDescription = "$name，${if (locked) "已锁定，点按取消锁定" else "未锁定，点按锁定禁止典当"}"
+        if (books) {
+            state.text = if (locked) "已选" else "未选"
+            contentDescription = "$name，${state.text}"
+        } else {
+            state.text = if (locked) "已锁定" else "可典当"
+            contentDescription = "$name，${if (locked) "已锁定，点按取消锁定" else "未锁定，点按锁定禁止典当"}"
+        }
     }
 
     private companion object {

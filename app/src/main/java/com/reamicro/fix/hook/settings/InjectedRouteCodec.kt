@@ -91,9 +91,9 @@ internal object InjectedRouteCodec {
                 else InjectedRoute.BookStructure(uid, id, key, title, panel)
             }
             "book-plan" -> InjectedRoute.ReaderCompletionPlan(key, title)
-            "book-rules" -> InjectedRoute.ReaderBookHighlightRules(key, title)
-            "book-only" -> InjectedRoute.ReaderBookOnlyHighlightRules(key, title)
-            "book-global" -> InjectedRoute.ReaderBookGlobalHighlightRules(key, title)
+            "book-rules" -> if (key.isBlank()) null else InjectedRoute.ReaderBookHighlightRules(key, title)
+            "book-only" -> if (key.isBlank()) null else InjectedRoute.ReaderBookOnlyHighlightRules(key, title)
+            "book-global" -> if (key.isBlank()) null else InjectedRoute.ReaderBookGlobalHighlightRules(key, title)
             "epub-style" -> OnlineEpubStyleKind.entries.firstOrNull { it.name == target }?.let(InjectedRoute::OnlineEpubStyleList)
             "font-picker" -> FontPickerTarget.entries.firstOrNull { it.name == target }?.let(InjectedRoute::FontPicker)
             "image-presets" -> AiImagePresetTarget.entries.firstOrNull { it.name == target }?.let(InjectedRoute::ImagePresetPicker)

@@ -5,6 +5,7 @@ import com.reamicro.fix.cloud.local.LocalTaskRecord
 import com.reamicro.fix.cloud.local.LocalTaskRepository
 import com.reamicro.fix.cloud.local.LocalTaskRequests
 import com.reamicro.fix.cloud.local.LocalTaskRuntimeMerge
+import com.reamicro.fix.cloud.local.LocalTaskSnapshot
 import com.reamicro.fix.cloud.local.LocalTaskStore
 import com.reamicro.fix.cloud.local.LocalTaskAccountBundle
 import com.reamicro.fix.cloud.local.appendTaskNotification
@@ -14,7 +15,9 @@ import com.reamicro.fix.cloud.local.applyLocalTaskRecordDeletionCounts
 import com.reamicro.fix.cloud.local.applyLocalTaskRecordsSnapshot
 import com.reamicro.fix.cloud.local.clearLocalTaskRecordsBefore
 import com.reamicro.fix.cloud.local.expiredTaskRecordsThrough
+import com.reamicro.fix.cloud.local.localTask
 import com.reamicro.fix.cloud.local.localTaskFromJson
+import com.reamicro.fix.cloud.local.mapLocalTasks
 import com.reamicro.fix.cloud.local.localTaskRuntimeState
 import com.reamicro.fix.cloud.local.localTaskAccountStateCurrent
 import com.reamicro.fix.cloud.local.mergeLocalTaskSnapshot
@@ -49,12 +52,15 @@ internal class RootTaskRepository(
 
     override fun accountIds(): List<String> = access { accounts(it).keys().asSequence().toList() }
     override fun list(accountId: String): List<LocalTask> = access { root ->
-        val account = account(root, accountId) ?: return@access emptyList()
-        val tasks = account.optJSONObject("tasks") ?: return@access emptyList()
-        val pausedUntil = account.accountRequestPauseUntil()
-        tasks.keys().asSequence().mapNotNull { type ->
-            tasks.optJSONObject(type)?.let { localTaskFromJson(type, it, pausedUntil) }
-        }.toList()
+        account(root, accountId)?.mapLocalTasks { task, _ -> task }.orEmpty()
+    }
+    override fun get(accountId: String, taskType: String): LocalTask? = access { root ->
+        account(root, accountId)?.localTask(taskType)
+    }
+    override fun taskSnapshots(accountId: String): List<LocalTaskSnapshot> = access { root ->
+        account(root, accountId)?.mapLocalTasks { task, raw ->
+            LocalTaskSnapshot(task, localTaskRuntimeState(raw, copyNested = true))
+        }.orEmpty()
     }
     fun accountLabel(accountId: String): String = access { root ->
         account(root, accountId)?.let { com.reamicro.fix.cloud.local.localTaskAccount(accountId, it).label } ?: accountId
@@ -66,7 +72,7 @@ internal class RootTaskRepository(
     }
     override fun accountGeneration(accountId: String): String = access { account(it, accountId)?.optString("accountGeneration").orEmpty() }
     override fun runtimeState(accountId: String, taskType: String): JSONObject = access { root ->
-        task(root, accountId, taskType)?.let { JSONObject(localTaskRuntimeState(it).toString()) } ?: JSONObject()
+        task(root, accountId, taskType)?.let { localTaskRuntimeState(it, copyNested = true) } ?: JSONObject()
     }
     override fun executionEnabled(): Boolean = moduleEnabled() && access { it.optBoolean("enabled") }
     override fun recordState(accountId: String, taskType: String, state: JSONObject) {
@@ -301,6 +307,7 @@ internal class RootTaskRepository(
             val pausedUntil = account.accountRequestPauseUntil()
             tasks.keys().asSequence().mapNotNull { taskType ->
                 val state = tasks.optJSONObject(taskType) ?: return@mapNotNull null
+                if (!state.optBoolean("enabled")) return@mapNotNull null
                 val task = localTaskFromJson(taskType, state, pausedUntil)
                 if (persistRecovery) {
                     // Save the corrected deadline before arming the helper. Recomputing it at wake-up can skip today.
@@ -388,7 +395,7 @@ internal class RootTaskRepository(
                     cachedExpiry = expiry
                     cachedRoot = root
                     cachedText = updated
-                    cachedStamp = stateStamp()
+                    cachedStamp = if (updated == original) stamp else stateStamp()
                     result
                 } catch (error: Throwable) {
                     cachedRoot = null

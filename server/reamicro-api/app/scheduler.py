@@ -123,11 +123,16 @@ def retry_delay_seconds(task: dict[str, Any]) -> int:
     return min(300 * (2 ** min(attempts - 1, 7)), 21_600)
 
 
-def recover_interrupted_tasks() -> int:
+def _recover_task_snapshot() -> tuple[int, dict[str, dict[str, Any]]]:
     now = int(datetime.now(timezone.utc).timestamp() * 1000)
-    recovered = runtime.get_state_store().recover_interrupted_tasks(now)
+    recovered, tasks = runtime.get_state_store().recover_and_load_tasks(now)
     if recovered:
         audit_event("interrupted_tasks_recovered", metadata={"count": recovered})
+    return recovered, tasks
+
+
+def recover_interrupted_tasks() -> int:
+    recovered, _ = _recover_task_snapshot()
     return recovered
 
 
@@ -142,7 +147,7 @@ def migrate_device_tasks_to_server() -> int:
         task["executionMode"] = "server"
         task.pop("deviceLeaseToken", None)
         task.pop("deviceLeaseUntil", None)
-        if task.get("taskType") != "yeshe_draw_card" and int(task.get("nextRunAt", 0) or 0) <= 0:
+        if task.get("taskType") != "yeshe_draw_card" and bounded_config_int(task.get("nextRunAt"), 0, 0) == 0:
             task["nextRunAt"] = now + 60_000
         if task.get("status") == "running":
             task["status"] = "scheduled"
@@ -178,6 +183,9 @@ def apply_task_action(task: dict[str, Any], action: str, now: int | None = None)
         task["runRequestedAt"] = max(now, bounded_config_int(task.get("runRequestedAt", 0), 0, 0) + 1)
         if task.get("taskType") == "yeshe_draw_card":
             task["triggeredByCheckinReward"] = True
+            task["drawRewardDate"] = ""
+            task.pop("wishPendingDate", None)
+            task.pop("wishPendingCount", None)
         task["status"] = "scheduled"
         task["enabled"] = True
         task["nextRunAt"] = now
@@ -236,9 +244,16 @@ def schedule_linked_draw_task(tasks: dict[str, dict[str, Any]], checkin_task: di
         return None
     draw_task = max(candidates, key=lambda item: bounded_config_int(item.get("updatedAt", item.get("createdAt", 0)), 0, 0))
     lore_id = bounded_config_int(checkin_task.get("claimLoreId"), 0, 0)
-    if not lore_id or draw_task.get("drawRewardLoreId") == lore_id:
+    if not lore_id or bounded_config_int(draw_task.get("drawRewardLoreId"), 0, 0) == lore_id:
+        return None
+    reward_date = checkin_task.get("claimCompletedDate") or checkin_task.get("lastCheckinDate")
+    if draw_task.get("wishPendingDate") and draw_task["wishPendingDate"] == reward_date:
+        # A different lore ID on the same day cannot resolve an earlier charge.
         return None
     draw_task["drawRewardLoreId"] = lore_id
+    draw_task["drawRewardDate"] = reward_date
+    draw_task.pop("wishPendingDate", None)
+    draw_task.pop("wishPendingCount", None)
     draw_task["triggeredByCheckinReward"] = True
     draw_task["status"] = "scheduled"
     draw_task["nextRunAt"] = started_at
@@ -246,8 +261,8 @@ def schedule_linked_draw_task(tasks: dict[str, dict[str, Any]], checkin_task: di
 
 
 def requires_automation_recovery(task: dict[str, Any]) -> bool:
-    return (task.get("taskType") in {"yeshe_checkin", "traveling_merchant"}
-            and task.get("enabled", True) and task.get("status") not in {"paused", "cancelled", "running"}
+    return (task.get("taskType") in ("yeshe_checkin", "traveling_merchant")
+            and task.get("enabled", True) and task.get("status") not in ("paused", "cancelled", "running")
             and bounded_config_int(task.get("automationStateVersion", 0), 0, 0) < 1)
 
 
@@ -276,6 +291,11 @@ def complete_task_execution(current: dict[str, Any], original: dict[str, Any], e
     if result == "success":
         task["consecutiveFailures"] = 0
         task["nextRunAt"] = next_task_run(task, finished_at)
+    elif result == "failed" and task.get("taskType") == "yeshe_draw_card" and task.get("wishPendingDate"):
+        # A lost wish receipt ends this event without replaying it or disabling future draws.
+        task["triggeredByCheckinReward"] = False
+        task["status"] = "scheduled"
+        task["nextRunAt"] = 0
     elif result == "failed":
         task["consecutiveFailures"] = bounded_config_int(task.get("consecutiveFailures", 0), 0, 0) + 1
         max_retries = min(bounded_config_int(task.get("maxRetries", 3), 3, 0), 10)
@@ -297,6 +317,9 @@ def complete_task_execution(current: dict[str, Any], original: dict[str, Any], e
                 task[field] = current[field]
         if current.get("runRequestedAt") != original.get("runRequestedAt") and task.get("taskType") == "yeshe_draw_card":
             task["triggeredByCheckinReward"] = True
+            task["drawRewardDate"] = ""
+            task.pop("wishPendingDate", None)
+            task.pop("wishPendingCount", None)
     if not task.get("enabled", True) or task.get("status") in {"paused", "cancelled"}:
         task["nextRunAt"] = 0
     record_task_execution(task, result, message, started_at, finished_at)
@@ -316,6 +339,14 @@ def claim_due_task(tasks: dict[str, dict[str, Any]], task_id: str, now: int,
         return None
     if bounded_config_int(task.get("nextRunAt", 0), 0, 0) > now and not requires_automation_recovery(task):
         return None
+    # Older automatic draws stored only the lore ID. A manual run has no reward-day restriction.
+    if task.get("taskType") == "yeshe_draw_card" and "drawRewardDate" not in task:
+        lore_id = bounded_config_int(task.get("drawRewardLoreId"), 0, 0)
+        requested_at = bounded_config_int(task.get("runRequestedAt"), 0, 0)
+        if lore_id and (not requested_at or requested_at < bounded_config_int(task.get("lastRunAt"), 0, 0)):
+            source = find_duplicate_task(tasks, {**task, "taskType": "yeshe_checkin"})
+            if source and bounded_config_int(source[1].get("claimLoreId"), 0, 0) == lore_id:
+                task["drawRewardDate"] = source[1].get("claimCompletedDate") or source[1].get("lastCheckinDate")
     recover_automation_task(task, now)
     task["status"] = "running"
     task["lastRunAt"] = now
@@ -339,6 +370,16 @@ def commit_task_execution(tasks: dict[str, dict[str, Any]], task_id: str, origin
     return task
 
 
+def _needs_task_check(task: dict[str, Any], now: int) -> bool:
+    if not task.get("enabled", True) or task.get("status") in ("paused", "cancelled", "running"):
+        return False
+    if task.get("taskType") == "yeshe_draw_card" and not task.get("triggeredByCheckinReward"):
+        # Match claim_due_task even when a legacy draw still has a future time.
+        return (task.get("status") != "scheduled" or task.get("nextRunAt") != 0
+                or task.get("schedule") != {"event": YESHE_DRAW_TRIGGER_EVENT})
+    return bounded_config_int(task.get("nextRunAt"), 0, 0) <= now or requires_automation_recovery(task)
+
+
 def run_due_task_once(task_id: str, worker_id: str) -> None:
     """Own the lease in the actual worker thread, including its final commit/release.
 
@@ -354,15 +395,15 @@ def run_due_task_once(task_id: str, worker_id: str) -> None:
     renewal = None
     try:
         now = int(datetime.now(timezone.utc).timestamp() * 1000)
+        # Skip idle tasks before writing a lock. The transaction below rechecks
+        # eligibility and account identity under the acquired locks.
+        candidate = store.load_document("tasks", task_id)
+        if candidate is None or not _needs_task_check(candidate, now):
+            return
         claimed = store.acquire_task_lock(task_id, lease_owner, now + 15 * 60_000, now)
         if not claimed:
             return
-        candidate = store.load_document("tasks", task_id) or {}
         credential = task_credential_id(candidate) if candidate.get("taskType") in {"yeshe_checkin", "traveling_merchant"} else ""
-        if not candidate.get("enabled", True) or candidate.get("status") in {"paused", "cancelled", "running"}:
-            return
-        if bounded_config_int(candidate.get("nextRunAt", 0), 0, 0) > now and not requires_automation_recovery(candidate):
-            return
         if credential:
             identity = json.dumps([candidate.get("owner"), credential]).encode()
             key = "blessing:" + hashlib.sha256(identity).hexdigest()
@@ -431,12 +472,23 @@ def run_due_task_once(task_id: str, worker_id: str) -> None:
                 print(f"task lease release failed: {type(error).__name__}", flush=True)
 
 
+def _poll_task_ids() -> list[str]:
+    _, tasks = _recover_task_snapshot()
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    pending = []
+    for task_id, task in tasks.items():
+        # Once a worker runs, later tasks may become due or receive a check-in reward.
+        # Preserve their original order and let the worker check their latest state.
+        if pending or _needs_task_check(task, now):
+            pending.append(task_id)
+    return pending
+
+
 async def task_scheduler_loop() -> None:
     worker_id = "worker_" + secrets.token_hex(6)
     while True:
         try:
-            recover_interrupted_tasks()
-            task_ids = list(load_tasks())
+            task_ids = await asyncio.to_thread(_poll_task_ids)
         except Exception as error:
             print(f"task scheduler state read failed: {redact_message(str(error))}", flush=True)
             task_ids = []

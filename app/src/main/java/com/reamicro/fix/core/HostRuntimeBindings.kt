@@ -8,6 +8,7 @@ import java.lang.reflect.Modifier
 
 /** All discovery runs during initialization. Runtime consumers use these already validated members. */
 internal object HostRuntimeBindings {
+    val QUERY_KEYS = listOf("runtime.navigation", "runtime.http", "runtime.paging", "runtime.files", "runtime.coroutines")
     @Volatile var navigation: Navigation? = null; private set
     @Volatile var http: Http? = null; private set
     @Volatile var paging: Paging? = null; private set
@@ -15,9 +16,9 @@ internal object HostRuntimeBindings {
     @Volatile var coroutines: Coroutines? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshots: Map<String, Map<String, String>> = emptyMap()
-    fun boundDescriptors(): Map<String, Map<String, String>> = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors(): Map<String, Map<String, String>> = snapshots.toMap()
     fun rescan(session: HostQuerySession.Session, force: Boolean = true): Map<String, Map<String, String>> {
-        return session.collect(listOf("navigation", "http", "paging", "files", "coroutines").map { "runtime.$it" }) { key ->
+        return session.collect(QUERY_KEYS) { key ->
             val group = key.substringAfter('.')
             session.query(key, force,
                 validate = { when (group) {
@@ -32,7 +33,7 @@ internal object HostRuntimeBindings {
                     "paging" -> HostRuntimeQueries.paging(it)
                     "coroutines" -> HostCoroutineQueries.runtime(it)
                     else -> HostRuntimeQueries.files(it)
-                } }).values.toMap()
+                } }).values
         }
     }
 
@@ -43,12 +44,11 @@ internal object HostRuntimeBindings {
         runCatching { HostQuerySession.use(loader, apkPath, dataDir) { session ->
             fun <T> resolve(key: String, restore: (Map<String, String>, ClassLoader) -> T,
                 find: (org.luckypray.dexkit.DexKitBridge) -> Map<String, String>): T? = runCatching {
-                var value: T? = null
                 val result = session.query(key,
-                    validate = { value = restore(it, loader) }, find = find)
-                bound[key] = result.values.toMap()
+                    validate = { restore(it, loader) }, find = find)
+                bound[key] = result.values
                 HookRuntime.log("ReaMicro $key ${if (result.cached) "cached" else "resolved"}")
-                requireNotNull(value)
+                result.binding
             }.onFailure { HookRuntime.logError("ReaMicro $key unavailable", it) }.getOrNull()
             navigation = resolve("runtime.navigation", ::restoreNavigation) { HostRuntimeQueries.navigation(it, HostDexCalls(apkPath)) }
             http = resolve("runtime.http", ::restoreHttp) { HostRuntimeQueries.http(it, apkPath) }

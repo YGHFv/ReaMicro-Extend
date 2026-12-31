@@ -13,10 +13,11 @@ internal object HostReaderExtrasBindings {
     val fontFamilies get() = contracts["fontFamilies"]
     val fontCompletion get() = contracts["fontCompletion"]
     val fontPreview get() = contracts["fontPreview"]
+    val fontSheetHeight get() = contracts["fontSheetHeight"]
     val importOverwrite get() = contracts["importOverwrite"]
     val importMetadata get() = contracts["importMetadata"]
     val virtualPageGuard get() = contracts["virtualPageGuard"]
-    fun boundDescriptors() = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors() = snapshots.toMap()
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; contracts = emptyMap(); snapshots = emptyMap()
         val bound = linkedMapOf<String, Contract>(); val snapshots = linkedMapOf<String, Map<String, String>>()
@@ -24,11 +25,11 @@ internal object HostReaderExtrasBindings {
             val base = HostAutoScanner.queriedDescriptors().orEmpty()
             var discovery: HostReaderExtrasQueries.Discovery? = null
             for (group in HostReaderExtrasQueries.GROUPS) runCatching {
-                var contract: Contract? = null
                 val result = session.query("reader.$group",
-                    validate = { contract = restore(group, it, loader) },
-                    find = { bridge -> (discovery ?: HostReaderExtrasQueries.Discovery(bridge, apk, base).also { discovery = it }).query(group) })
-                bound[group] = requireNotNull(contract); snapshots["reader.$group"] = result.values.toMap()
+                    validate = { restore(group, it, loader) },
+                    find = { bridge -> (discovery ?: HostReaderExtrasQueries.Discovery(bridge, session, base).also { discovery = it }).query(group) })
+                bound[group] = result.binding
+                snapshots["reader.$group"] = result.values
                 HookRuntime.log("ReaMicro reader.$group ${if (result.cached) "cached" else "resolved"}")
             }.onFailure { HookRuntime.logError("ReaMicro reader.$group unavailable", it) }
         } }.onFailure { HookRuntime.logError("ReaMicro reader extras session unavailable", it) }
@@ -40,7 +41,7 @@ internal object HostReaderExtrasBindings {
             val group = key.substringAfter('.')
             session.query(key, true,
                 validate = { restore(group, it, session.loader) },
-                find = { bridge -> (discovery ?: HostReaderExtrasQueries.Discovery(bridge, session.apk, base).also { discovery = it }).query(group) }).values.toMap()
+                find = { bridge -> (discovery ?: HostReaderExtrasQueries.Discovery(bridge, session, base).also { discovery = it }).query(group) }).values
         }
     }
     class Contract internal constructor(values: Map<String, String>, loader: ClassLoader) {
@@ -76,6 +77,16 @@ internal object HostReaderExtrasBindings {
                 keys("class", "provider family name pair composer"); keys("method", "withName fontKey row"); keys("constructor", "pair")
                 keys("field", "name embedded builtIn attached first second"); keys("value", "row.pair row.composer row.flags row.mask")
                 dynamic("method:rowCaller.", 1)
+            }
+            "fontSheetHeight" -> {
+                keys("class", "receiver book composer function3 status")
+                keys("method", "height dpInt")
+                for (role in HostReaderExtrasQueries.FONT_SHEETS) {
+                    keys("method", "root.$role body.$role")
+                    keys("field", "body.$role.status body.$role.owner")
+                    keys("value", "body.$role.height")
+                    dynamic("method:body.$role.caller.")
+                }
             }
             "fontPreview" -> {
                 keys("class", "family weight composer function2 content typography resolverInterface resolver state")
@@ -141,6 +152,29 @@ internal object HostReaderExtrasBindings {
                 val from = s.method("fromPath")
                 check(from.declaringClass == s.type("provider") && Modifier.isStatic(from.modifiers) && from.parameterTypes.toList() == listOf(String::class.java, s.type("weight")) && !from.returnType.isPrimitive)
                 field("system", family, family, true, true); method("song", s.type("provider"), emptyList(), family, true)
+            }
+            "fontSheetHeight" -> {
+                val receiver = s.type("receiver")
+                val status = s.type("status")
+                val float = java.lang.Float.TYPE
+                val modifier = s.method("height").returnType
+                method("height", args = listOf(modifier, float), result = modifier, static = true)
+                method("dpInt", args = listOf(int), result = float, static = true)
+                for (role in HostReaderExtrasQueries.FONT_SHEETS) {
+                    val args = listOf(receiver, status) + (if (role == "EpubFamily") listOf(s.type("book")) else emptyList()) +
+                        listOf(s.type("composer"), int)
+                    method("root.$role", args = args, result = Void.TYPE, static = true)
+                    val body = s.method("body.$role").declaringClass
+                    check(s.type("function3").isAssignableFrom(body))
+                    method("body.$role", body, List(3) { any }, any)
+                    check(s.index("body.$role.height") in 1..1000)
+                    check(s.methods("body.$role.caller.").size <= 32)
+                    for ((name, kind) in listOf("status" to status, "owner" to receiver)) {
+                        val capture = s.field("body.$role.$name")
+                        check(!Modifier.isStatic(capture.modifiers) && capture.declaringClass == body && capture.type.isAssignableFrom(kind))
+                    }
+                    check(s.field("body.$role.status") != s.field("body.$role.owner"))
+                }
             }
             "fontPreview" -> {
                 val composer = s.type("composer"); val typography = s.type("typography")

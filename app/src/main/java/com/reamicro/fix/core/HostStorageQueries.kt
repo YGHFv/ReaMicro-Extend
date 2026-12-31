@@ -400,9 +400,10 @@ internal object HostStorageQueries {
             val composer = out.type("composer", requireNotNull(sheet.paramTypes[3]))
             val info = out.type("info", known(INFO))
             val function1 = out.type("function1", known("kotlin.jvm.functions.Function1"))
-            val screen = out.method("screen", calls.referencingType(vm.descriptor).map(::method).filter {
-                Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf(scope.name, "int", composer.name, "int") &&
-                    it.returnTypeName == "void" && vm.descriptor in code.classTokens(it.descriptor)
+            val screens = find(MethodMatcher.create().modifiers(Modifier.STATIC).returnType("void")
+                .paramTypes(scope.name, "int", composer.name, "int"))
+            val screen = out.method("screen", screens.filter {
+                vm.descriptor in code.classTokens(it.descriptor)
             }.one("storage screen"))
             out.method("bar", requireNotNull(screen.declaredClass).methods.filter { Modifier.isStatic(it.modifiers) &&
                 it.paramTypeNames == listOf(scope.name, "int", info.name, composer.name, "int") && it.returnTypeName == "void"
@@ -726,9 +727,7 @@ internal object HostStorageQueries {
     private class StorageCode(apk: String) {
         private val index = HostQuerySession.dexIndex(apk)
         fun hasMethod(id: String): Boolean = index.findMethod(id) != null
-        fun classTokens(id: String): Set<String> = (index.method(id).implementation?.instructions ?: emptyList()).mapNotNull {
-            if (it.opcode.toString() == "CONST_CLASS") ((it as? ReferenceInstruction)?.reference as? TypeReference)?.type else null
-        }.toSet()
+        fun classTokens(id: String): Set<String> = index.classTokens(id)
         fun constructorOrigins(id: String): Map<String, Int> {
             val method = index.method(id); val body = requireNotNull(method.implementation)
             val instructions = body.instructions.toList()

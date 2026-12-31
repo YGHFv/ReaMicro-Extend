@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.reamicro.fix.core.HostPackages
 import io.github.libxposed.service.HookedTarget
 import io.github.libxposed.service.HotReloadResult
 import io.github.libxposed.service.XposedService
@@ -22,7 +23,10 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
     private val requests = ConcurrentHashMap<String, Request>()
     private var initialized = false
     private lateinit var context: Context
-    private class Request(val uid: Int, val pid: Int, val pkg: String) {
+    private class Request(val uid: Int, val pid: Int, val pkg: String, val schema: Int) {
+        fun matches(target: HookedTarget): Boolean = target.uid == uid && target.pid == pid &&
+            HostPackages.processName(target.processName) == pkg
+
         val notificationRunId = java.util.UUID.randomUUID().toString()
         @Volatile var state = HotReloadContract.PENDING
         @Volatile var message = "正在连接热重载服务"
@@ -65,7 +69,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
         }
     }
 
-    @Synchronized fun request(uid: Int, pid: Int, pkg: String): Bundle {
+    @Synchronized fun request(uid: Int, pid: Int, pkg: String, schema: Int): Bundle {
         val existing = requests.entries.firstOrNull {
             it.value.uid == uid && it.value.pid == pid && it.value.state == HotReloadContract.PENDING
         }
@@ -78,7 +82,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
                 SystemClock.elapsedRealtime() - it.value.started > 120_000
         }
         val id = UUID.randomUUID().toString()
-        val request = Request(uid, pid, pkg)
+        val request = Request(uid, pid, pkg, schema)
         requests[id] = request
         main.post {
             submit(id, request)
@@ -130,9 +134,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
         // current framework target confirms it is idle; do not infer success from its version.
         val targets = runCatching {
             services.filter { it.apiVersion >= XposedService.API_102 }.flatMap { service ->
-                service.runningTargets.filter {
-                    it.uid == request.uid && it.pid == request.pid && it.processName == request.pkg
-                }
+                service.runningTargets.filter(request::matches)
             }
         }.getOrNull() ?: return
         val target = targets.singleOrNull() ?: return
@@ -159,6 +161,12 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
 
     private fun submit(id: String, request: Request) {
         if (request.lifecycle.phase != ReloadRequestState.Phase.RESERVED) return
+        // Pre-YukiHook builds share the same version code but save a different state array.
+        // Stop before the framework retires their callbacks.
+        if (request.schema != HotReloadContract.CURRENT_SCHEMA) {
+            fail(request, "阅微还在使用旧版模块，请完全退出阅微后重新打开。")
+            return
+        }
         if (services.isEmpty()) {
             request.message = "正在连接热重载服务"
             if (SystemClock.elapsedRealtime() - request.started >= 8_000) {
@@ -171,9 +179,7 @@ internal object HotReloadService : XposedServiceHelper.OnServiceListener {
             check(available.isNotEmpty()) { "当前框架服务不支持 API102 热重载" }
             // PID/UID 仅用于筛选当前调用方；提交的是框架签发的目标句柄，而不是伪造身份。
             val matches = available.flatMap { service ->
-                service.runningTargets.filter {
-                    it.uid == request.uid && it.pid == request.pid && it.processName == request.pkg
-                }.map { service to it }
+                service.runningTargets.filter(request::matches).map { service to it }
             }
             check(matches.size == 1) { "无法唯一确定当前阅微的框架目标，未执行热重载" }
             val (service, target) = matches.single()

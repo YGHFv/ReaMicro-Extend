@@ -8,20 +8,21 @@ internal object HostGlobalFontBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors() = snapshot?.toMap()
+    fun boundDescriptors() = snapshot
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), requireNotNull(HostUiBindings.boundDescriptors()),
+            val result = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), requireNotNull(HostUiBindings.boundDescriptors()),
                 requireNotNull(HostReaderExtrasBindings.boundDescriptors()["reader.fontCompletion"]), requireNotNull(HostReaderMenuBindings.boundDescriptors()), false)
-            current = restore(values, loader); snapshot = values
+            current = result.binding
+            snapshot = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro global font query unavailable", it) }
     }
     fun rescan(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>,
-        preview: Map<String, String>, menu: Map<String, String>) = query(session, base, ui, preview, menu, true)
+        preview: Map<String, String>, menu: Map<String, String>) = query(session, base, ui, preview, menu, true).values
     private fun query(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>,
         preview: Map<String, String>, menu: Map<String, String>, force: Boolean) = session.query(KEY, force,
-        validate = { restore(it, session.loader) }, find = { HostGlobalFontQueries.query(it, session.apk, base, ui, preview, menu) }).values.toMap()
+        validate = { restore(it, session.loader) }, find = { HostGlobalFontQueries.query(it, session.apk, base, ui, preview, menu) })
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun method(role: String) = members.method(role)
         fun field(role: String) = members.field(role)

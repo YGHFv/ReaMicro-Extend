@@ -7,7 +7,7 @@ import kotlin.math.abs
 
 /** One-time correction for fixed auto-read timestamps written in the device's old local zone. */
 internal fun recoveredAutoReadSchedule(task: LocalTask, state: JSONObject, now: Long): JSONObject? {
-    if (task.taskType != AutoReadTimeLock.TASK_TYPE || !task.enabled ||
+    if (task.taskType != AutoReadTimeLock.TASK_TYPE || !task.enabled || LocalTaskRetry.stopped(state) ||
         state.optInt(AutoReadDuration.SCHEDULE_VERSION_KEY) >= AutoReadDuration.SCHEDULE_VERSION
     ) return null
 

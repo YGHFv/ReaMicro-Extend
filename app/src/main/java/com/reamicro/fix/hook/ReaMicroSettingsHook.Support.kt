@@ -55,10 +55,6 @@ import org.json.JSONObject
 import com.reamicro.fix.hook.settings.*
 import com.reamicro.fix.hook.ReaMicroSettingsHook.SettingsDialogColors
 
-internal fun ReaMicroSettingsHook.readerSheetWindowInsets(composer: Any): Any =
-    requireNotNull(com.reamicro.fix.core.HostHighlightUiBindings.current).sheetInsets(composer)
-internal fun ReaMicroSettingsHook.closeImageVector(): Any =
-    requireNotNull(requireNotNull(com.reamicro.fix.core.HostHighlightUiBindings.current).method("sheet.close").invoke(null))
 internal fun ReaMicroSettingsHook.exportModuleLog() {
     val activity = activityProvider() ?: return
     runCatching {
@@ -1178,6 +1174,7 @@ internal fun ReaMicroSettingsHook.isGenericReaderBookTitle(value: String): Boole
 internal fun ReaMicroSettingsHook.consumeExternalSourceImportIntent(activity: Activity, intent: Intent?) {
     intent ?: return
     val payload = intent.getStringExtra(EXTRA_IMPORT_PAYLOAD) ?: return
+    if (!settings.snapshot().moduleEnabled) return
 
     intent.removeExtra(EXTRA_IMPORT_PAYLOAD)
     val displayName = intent.getStringExtra(EXTRA_IMPORT_NAME) ?: "imported.json"

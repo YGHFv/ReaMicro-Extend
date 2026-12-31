@@ -9,9 +9,9 @@ import com.reamicro.fix.core.HostUiBindings
 import com.reamicro.fix.core.HookInstallReport
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
+import com.reamicro.fix.xposed.HookRuntime.HookBatch
 import com.reamicro.fix.reader.ReaderAutoPageValues
 import com.reamicro.fix.reader.ReaderAnimationOverrides
-import java.lang.ref.WeakReference
 import java.util.Locale
 
 /** Insert at the same sibling position after the mode Row, outside the preview's conditional group. */
@@ -21,28 +21,13 @@ internal class ReaderPageControlsHook(
     private val auto: ReaderAutoPageHook,
     private val animationEnabled: () -> Boolean = { true },
 ) {
-    private class Frame : ReaderSettingsInsertion() { var composer: Any? = null }
-    private val frames = ThreadLocal.withInitial { java.util.ArrayDeque<Frame>() }
-    private val frameStack get() = requireNotNull(frames.get())
-    private val animationDepth = ThreadLocal.withInitial { 0 }
-    private val swipeLayoutDepth = ThreadLocal.withInitial { 0 }
-    // Fling.equals/hashCode include its changing spec; membership must use object identity.
-    private class WeakObjects {
-        private val values = ArrayList<WeakReference<Any>>()
-        operator fun contains(value: Any?): Boolean = values.any { it.get() === value && value != null }
-        fun add(value: Any) {
-            values.removeAll { it.get() == null }
-            if (value !in this) values.add(WeakReference(value))
-        }
-    }
-    private val readerPagers = WeakObjects()
-    private val readerFlings = WeakObjects()
-    private val originalFlingSpecs = ReaderAnimationOverrides()
-    private var nativeMotionMode = 4
+    private class Frame(val previous: Frame?) : ReaderSettingsInsertion() { var composer: Any? = null }
+    private val currentFrame = ThreadLocal<Frame?>()
+    private val readerPagers = ReaderAnimationOverrides()
+    private val readerFlings = ReaderAnimationOverrides()
     private val tweens = HashMap<Int, Any>()
     private val speedStates = HashMap<Int, Any>()
     private val availableModes = mutableSetOf<Int>()
-    private var installing: MutableList<() -> Unit>? = null
     private var refresh: Any? = null
     private val ruler = HostReaderRulerUi(symbols)
     private fun prefs() = requireNotNull(activity()).getSharedPreferences("reamicro_reader_page_speed", Context.MODE_PRIVATE)
@@ -61,72 +46,41 @@ internal class ReaderPageControlsHook(
             installControls()
         }) return false
         auto.nativeStateChanged = ::changed
+        val hasPager = symbols.optional("swipeAnimate") != null
+        val sharedOverlay = !hasPager && symbols.optional("swipeEffects") != null
+        if (symbols.optional("overlayResume") != null && installPart("overlay speed") { installOverlaySpeed(sharedOverlay) }) {
+            availableModes += 1
+            if (sharedOverlay) availableModes += 0
+        }
         HookRuntime.withFeatureGate(animationEnabled) {
-            if (installPart("overlay speed", ::installOverlaySpeed)) availableModes += 1
-            if (symbols.optional("swipeAnimate") != null) {
-                if (installPart("swipe speed", ::installSwipeSpeed)) availableModes += 0
-            } else installPart("native swipe mode") {
-                hook("swipeEffects", object : HookCallback() {
-                    override fun before(param: Call) { nativeMotionMode = 0 }
-                })
-                val curl = requireNotNull(com.reamicro.fix.core.HostReaderPagerBindings.current)
-                val handle = HookRuntime.hookMethod(curl.method("curl.root"), object : HookCallback() {
-                    override fun before(param: Call) { nativeMotionMode = 4 }
-                })
-                installing?.add { handle.unhook() }
-                HookRuntime.deoptimize(curl.method("curl.root"))
-                HookRuntime.deoptimize(symbols["swipeEffects"])
-            }
-            val motion = ReaderExtraMotionHook(symbols, ::speed) { nativeMotionMode }.install()
-            availableModes += motion
-            if (symbols.optional("swipeAnimate") == null && 4 in motion) availableModes += 0
+            if (ReaderExtraMotionHook(symbols, ::speed).install()) availableModes += 4
         }
-        val restored = installPart("native swipe restoration") {
-            if (symbols.optional("swipeAnimate") == null) return@installPart
-            val specField = symbols.field("swipeFlingSpec")
-            hook("swipeFling", object : HookCallback() {
-                override fun before(param: Call) {
-                    if (animationEnabled()) return
-                    param.thisObject?.let { owner ->
-                        originalFlingSpecs.restore(owner) { specField.set(owner, it) }
-                    }
-                }
-            })
+        if (hasPager && installPart("swipe speed") { installSwipeSpeed() }) {
+            availableModes += 0
         }
-        val deoptimized = installPart("deoptimization") {
-            listOf("content", "overlayResume", "swipeLayout", "swipeFling").forEach { key ->
-                symbols.optional(key)?.let(HookRuntime::deoptimize)
-            }
-        }
+        installPart("deoptimization") { HookRuntime.deoptimize(symbols["content"]) }
         HookRuntime.log("ReaMicro reader page controls installed: native controls; speed modes=$availableModes")
-        return restored && deoptimized && availableModes.containsAll(listOf(0, 1, 4))
+        return true
     }
 
-    private fun hook(key: String, callback: HookCallback) {
-        val handle = HookRuntime.hookMethod(symbols[key], callback)
-        installing?.add { handle.unhook() }
+    private fun HookBatch.hook(key: String, callback: HookCallback) {
+        method(symbols[key], callback)
     }
 
-    private fun installPart(label: String, action: () -> Unit): Boolean {
-        val undo = mutableListOf<() -> Unit>()
-        installing = undo
+    private fun installPart(label: String, action: HookBatch.() -> Unit): Boolean {
         return try {
-            action()
+            HookRuntime.installBatch(action)
             HookInstallReport.record("ReaderPageControlsHook", label, true)
             true
         } catch (error: Throwable) {
-            undo.asReversed().forEach { runCatching(it) }
             HookRuntime.logError("ReaMicro reader $label installation failed", error)
             HookInstallReport.record("ReaderPageControlsHook", label, false, error)
             false
-        } finally { installing = null }
+        }
     }
 
-    private fun installControls() {
-        ruler.install { member, callback ->
-            val handle = HookRuntime.hookMethod(member, callback)
-            installing?.add { handle.unhook() }
-        }
+    private fun HookBatch.installControls() {
+        ruler.install(::method)
         val top = AppTopBarArguments.forCount(symbols["settingsTopBar"].parameterCount)
         hook("settingsTopBar", object : HookCallback() {
             override fun before(param: Call) {
@@ -134,47 +88,65 @@ internal class ReaderPageControlsHook(
             }
         })
         hook("content", object : HookCallback() {
-            override fun before(param: Call) { frameStack.push(Frame()) }
-            override fun after(param: Call) { frameStack.pop() }
+            override fun before(param: Call) { currentFrame.set(Frame(currentFrame.get())) }
+            override fun after(param: Call) { currentFrame.set(currentFrame.get()?.previous) }
         })
-        hook("title", object : HookCallback() {
-            override fun after(param: Call) {
-                val f = frameStack.peek() ?: return
-                if (f.rendering || param.args[0] != "翻页方式") return
-                f.composer = param.args[2]
-                f.beginModes()
-            }
-        })
-        hook("button", object : HookCallback() {
-            override fun before(param: Call) {
-                val f = frameStack.peek() ?: return
-                f.enterButton(ReaderPageSpeed.names.indexOf(param.args[0]), param.args[1] == true)
-            }
-            override fun after(param: Call) {
-                frameStack.peek()?.exitButton()
-            }
-        })
-        hook("endGroup", object : HookCallback() {
-            override fun after(param: Call) {
-                val f = frameStack.peek() ?: return
-                if (param.throwable == null && param.thisObject === f.composer &&
-                    f.endGroup(param.args[0] == true)) insert(f)
-            }
-        })
+        // The host calls endGroup throughout Compose, including while our controls render.
+        HookRuntime.withThreadFilter({ currentFrame.get()?.rendering == false }) {
+            hook("title", object : HookCallback() {
+                override fun after(param: Call) {
+                    if (param.args[0] != "翻页方式") return
+                    val frame = currentFrame.get() ?: return
+                    frame.composer = param.args[2]
+                    frame.beginModes()
+                }
+            })
+            hook("button", object : HookCallback() {
+                override fun before(param: Call) {
+                    currentFrame.get()?.enterButton(ReaderPageSpeed.names.indexOf(param.args[0]), param.args[1] == true)
+                }
+                override fun after(param: Call) { currentFrame.get()?.exitButton() }
+            })
+            hook("endGroup", object : HookCallback() {
+                override fun after(param: Call) {
+                    val frame = currentFrame.get() ?: return
+                    if (param.throwable == null && param.thisObject === frame.composer &&
+                        frame.endGroup(param.args[0] == true)) insert(frame)
+                }
+            })
+        }
     }
 
-    private fun installOverlaySpeed() {
-        hook("overlayResume", object : HookCallback() {
-            override fun before(param: Call) { animationDepth.set((animationDepth.get() ?: 0) + 1) }
-            override fun after(param: Call) { animationDepth.set((animationDepth.get() ?: 0) - 1) }
+    private fun HookBatch.hookDuring(container: String, target: String, callback: HookCallback) {
+        val depth = ThreadLocal.withInitial { 0 }
+        hook(container, object : HookCallback() {
+            override fun before(param: Call) { depth.set((depth.get() ?: 0) + 1) }
+            override fun after(param: Call) { depth.set((depth.get() ?: 0) - 1) }
         })
-        hook("tween", object : HookCallback() {
-            override fun before(param: Call) {
-                if ((animationDepth.get() ?: 0) <= 0 || activity() == null) return
-                // Use the same 140ms baseline for drag and tap settling.
-                param.args[0] = ReaderPageSpeed.duration(140, speed(1))
-            }
-        })
+        HookRuntime.withThreadFilter({ (depth.get() ?: 0) > 0 }) { hook(target, callback) }
+    }
+
+    private fun HookBatch.installOverlaySpeed(shared: Boolean) {
+        var mode: Int? = if (shared) null else 1
+        if (shared) {
+            // Keep observing the active style while animation adjustment is switched off.
+            val selector = symbols["swipeEffects"]
+            val style = selector.parameterCount - 3
+            method(selector, object : HookCallback() {
+                override fun before(param: Call) { mode = ReaderPageSpeed.overlayMode(param.args[style]) }
+            })
+            HookRuntime.deoptimize(selector)
+        }
+        HookRuntime.withFeatureGate(animationEnabled) {
+            hookDuring("overlayResume", "tween", object : HookCallback() {
+                override fun before(param: Call) {
+                    val selected = mode ?: return
+                    if (activity() == null) return
+                    param.args[0] = ReaderPageSpeed.duration(140, speed(selected))
+                }
+            })
+        }
+        HookRuntime.deoptimize(symbols["overlayResume"])
     }
 
     private fun insert(frame: Frame) {
@@ -187,46 +159,48 @@ internal class ReaderPageControlsHook(
 
     private fun swipeTween(): Any {
         val duration = ReaderPageSpeed.duration(180, speed(0))
-        return tweens.getOrPut(duration) { requireNotNull(symbols["tween"].invoke(null, duration, 0, null, 6)) }
+        return tweens.getOrPut(duration) { requireNotNull(symbols["swipeTween"].invoke(null, duration, 0, null, 6)) }
     }
 
-    private fun installSwipeSpeed() {
-        hook("swipeEffects", object : HookCallback() {
-            override fun before(param: Call) { param.args[param.args.size - 3]?.let { readerPagers.add(it) } }
-        })
-        hook("swipeAnimate", object : HookCallback() {
-            override fun before(param: Call) {
-                if (activity() != null && param.thisObject in readerPagers) param.args[1] = swipeTween()
-            }
-        })
-        hook("swipeLayout", object : HookCallback() {
-            override fun before(param: Call) { swipeLayoutDepth.set((swipeLayoutDepth.get() ?: 0) + 1) }
-            override fun after(param: Call) { swipeLayoutDepth.set((swipeLayoutDepth.get() ?: 0) - 1) }
-        })
-        hook("swipeFlingFactory", object : HookCallback() {
-            override fun before(param: Call) {
-                if ((swipeLayoutDepth.get() ?: 0) <= 0 || activity() == null) return
-                param.args[0]?.let { readerPagers.add(it) }
-                param.args[1]?.let { param.setObjectExtra("ReaMicro.NativeFlingSpec", it) }
-                param.args[1] = swipeTween()
-            }
-            override fun after(param: Call) {
-                if ((swipeLayoutDepth.get() ?: 0) > 0) param.result?.let { owner ->
-                    readerFlings.add(owner)
-                    param.getObjectExtra("ReaMicro.NativeFlingSpec")?.let { originalFlingSpecs.capture(owner, it) }
-                }
-            }
-        })
+    private fun HookBatch.installSwipeSpeed() {
+        val ownerField = symbols.field("swipeFlingOwner")
         val specField = symbols.field("swipeFlingSpec")
-        hook("swipeFling", object : HookCallback() {
-            override fun before(param: Call) {
-                val owner = param.thisObject ?: return
-                if (activity() != null && owner in readerFlings) {
-                    originalFlingSpecs.capture(owner, requireNotNull(specField.get(owner)))
-                    specField.set(owner, swipeTween())
-                }
+        hook("swipeEffects", object : HookCallback() {
+            override fun before(param: Call) { param.args[param.args.size - 3]?.let(readerPagers::add) }
+        })
+        hookDuring("swipeLayout", "swipeFlingFactory", object : HookCallback() {
+            override fun after(param: Call) {
+                val fling = param.result ?: return
+                param.args[0]?.let(readerPagers::add)
+                readerFlings.add(fling)
             }
         })
+        HookRuntime.withFeatureGate(animationEnabled) {
+            hook("swipeAnimate", object : HookCallback() {
+                override fun before(param: Call) {
+                    if (activity() != null && param.thisObject in readerPagers) param.args[1] = swipeTween()
+                }
+            })
+            // The coroutine reads this field both before and after suspension. Keep the
+            // remembered host object native between invocations, including on failure.
+            hook("swipeFling", object : HookCallback() {
+                override fun before(param: Call) {
+                    val fling = ownerField.get(param.thisObject) ?: return
+                    if (fling !in readerFlings || activity() == null) return
+                    val original = specField.get(fling) ?: return
+                    val replacement = swipeTween()
+                    if (original === replacement) return
+                    param.setObjectExtra("ReaMicro.NativeFlingSpec", original)
+                    specField.set(fling, replacement)
+                }
+                override fun after(param: Call) {
+                    val original = param.getObjectExtra("ReaMicro.NativeFlingSpec") ?: return
+                    specField.set(ownerField.get(param.thisObject), original)
+                }
+            })
+        }
+        HookRuntime.deoptimize(symbols["swipeLayout"])
+        HookRuntime.deoptimize(symbols["swipeFling"])
     }
 
     private fun render(composer: Any, mode: Int) {

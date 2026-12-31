@@ -9,58 +9,45 @@ import org.luckypray.dexkit.result.MethodData
 
 /** Additional motion symbols are optional and resolved from the reader's call graph. */
 internal object HostReaderExtraMotion {
-    internal fun query(bridge: DexKitBridge): Map<String, String> {
-        val result = linkedMapOf<String, String>()
-        fun feature(label: String, query: () -> Map<String, String>) {
-            runCatching(query).onSuccess { result.putAll(it) }.onFailure {
-                HookRuntime.logError("ReaMicro $label motion unavailable", it)
-            }
-        }
-        feature("curl") { curl(bridge) }
-        return result
+    internal fun query(bridge: DexKitBridge): Map<String, String> = runCatching { curl(bridge) }.getOrElse {
+        HookRuntime.logError("ReaMicro curl motion unavailable", it)
+        emptyMap()
     }
 
     private fun List<MethodData>.one(label: String): MethodData = distinctBy { it.descriptor }.let {
         it.singleOrNull() ?: error("$label: expected one candidate, found ${it.size}: ${it.map { m -> m.descriptor }}")
     }
 
-    private fun DexKitBridge.find(matcher: MethodMatcher): List<MethodData> =
-        findMethod(FindMethod.create().matcher(matcher))
+    private fun MethodData.postsDelayed() = invokes.any {
+        it.descriptor == "Landroid/view/View;->postDelayed(Ljava/lang/Runnable;J)Z"
+    }
 
     private fun curl(bridge: DexKitBridge): Map<String, String> {
-        val duration = bridge.find(MethodMatcher.create().paramTypes("int").returnType("void"))
-            .filter { it.name == "setAnimationDurationTime" }.one("curl duration setter")
-        val child = requireNotNull(duration.declaredClass)
-        fun childMethod(name: String, params: List<String>, result: String) = child.methods.filter {
-            it.name == name && it.paramTypeNames == params && it.returnTypeName == result
-        }.one("curl $name")
-        childMethod("getAnimationDurationTime", emptyList(), "int")
-        val jump = childMethod("setPageJumpDurationTime", listOf("long"), "void")
-        val getJump = childMethod("getPageJumpDurationTime", emptyList(), "long")
-        childMethod("getCurlState", emptyList(), "int")
-        childMethod("setCurrentIndex", listOf("int"), "void")
-        val ownerConstructor = duration.callers.filter { candidate ->
-            candidate.isConstructor && candidate.paramTypeNames == listOf("android.content.Context") &&
-                candidate.declaredClass?.superClass?.name == "android.widget.FrameLayout" &&
-                candidate.invokes.any { it.descriptor == jump.descriptor }
+        // Android keeps the override name even when R8 renames the view's setters.
+        val dispatch = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+            .name("dispatchTouchEvent").paramTypes("android.view.MotionEvent").returnType("boolean")))
+            .filter { it.declaredClass?.superClass?.name == "android.widget.FrameLayout" && it.postsDelayed() }
+            .one("reader curl dispatch")
+        val owner = requireNotNull(dispatch.declaredClass)
+        val ownerConstructor = owner.methods.filter {
+            it.isConstructor && it.paramTypeNames == listOf("android.content.Context")
         }.one("reader curl controller constructor")
-        val owner = requireNotNull(ownerConstructor.declaredClass)
-        check(owner.methods.filter { it.isConstructor }.map { it.descriptor } == listOf(ownerConstructor.descriptor)) {
-            "Unverified curl controller constructor"
-        }
-        check(owner.fields.count { it.typeName == child.name } == 1) { "Curl child field is ambiguous" }
-        val dispatch = owner.methods.filter {
-            it.name == "dispatchTouchEvent" && it.paramTypeNames == listOf("android.view.MotionEvent") &&
-                it.returnTypeName == "boolean" && it.invokes.any { m -> m.descriptor == duration.descriptor }
-        }.one("reader curl dispatch")
+        // Only the duration setter runs both when the child is created and during a touch.
+        val duration = dispatch.invokes.filter { setter ->
+            setter.isMethod && !Modifier.isStatic(setter.modifiers) && setter.paramTypeNames == listOf("int") &&
+                setter.returnTypeName == "void" && ownerConstructor.invokes.any { it.descriptor == setter.descriptor }
+        }.one("curl duration setter")
+        val child = requireNotNull(duration.declaredClass)
+        check(ownerConstructor.invokes.any {
+            it.className == child.name && it.isMethod && it.paramTypeNames == listOf("long") && it.returnTypeName == "void"
+        }) { "Missing curl jump duration setter" }
         val synthetic = owner.methods.filter {
             it.paramTypeNames == listOf("float", "float", "int", "long") && it.returnTypeName == "void" &&
                 it.invokes.any { m -> m.className == "android.view.MotionEvent" && m.name == "obtain" }
         }.one("reader curl synthetic touch")
         val cleanup = owner.methods.filter {
-            it.paramCount == 0 && it.returnTypeName == "void" &&
-                it.invokes.any { m -> m.descriptor == getJump.descriptor } &&
-                it.invokes.any { m -> m.name == "postDelayed" && m.className == "android.view.View" }
+            it.paramCount == 0 && it.returnTypeName == "void" && it.postsDelayed() &&
+                it.invokes.any { m -> m.className == child.name && m.paramCount == 0 && m.returnTypeName == "long" }
         }.one("reader curl overlay cleanup")
         fun runOf(constructor: MethodData) = constructor.declaredClass?.methods.orEmpty().filter {
             it.name == "run" && it.paramCount == 0 && it.returnTypeName == "void"

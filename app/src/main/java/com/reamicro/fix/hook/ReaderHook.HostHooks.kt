@@ -386,15 +386,11 @@ internal fun ReaderHook.hookInlineSearchIcon() {
     }
 }
 internal fun ReaderHook.hookReaderHighlightScreenEntry() {
-    HookInstallReport.install(FEATURE_ID, "hookReaderHighlightScreenEntry") { ReaderHighlightUiBridge(this).installEntry() }
-}
-
-internal fun ReaderHook.hookReaderHighlightRuleSheet() {
-    HookInstallReport.install(FEATURE_ID, "hookReaderHighlightRuleSheet") { ReaderHighlightUiBridge(this).installRules() }
+    HookInstallReport.install(FEATURE_ID, "hookReaderHighlightScreenEntry") { installReaderHighlightScreenEntry() }
 }
 
 internal fun ReaderHook.hookReaderFamilySheetHeight() {
-    HookInstallReport.install(FEATURE_ID, "hookReaderFamilySheetHeight") { ReaderHighlightUiBridge(this).installHeight() }
+    HookInstallReport.install(FEATURE_ID, "hookReaderFamilySheetHeight") { installReaderFontSheetHeight() }
 }
 
 internal fun ReaderHook.hookNativeSelectionController() {

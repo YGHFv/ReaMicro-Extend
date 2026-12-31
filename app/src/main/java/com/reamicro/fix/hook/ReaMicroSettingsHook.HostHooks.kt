@@ -59,21 +59,28 @@ internal fun ReaMicroSettingsHook.hookFontDocumentPickerResult() {
 
 internal fun ReaMicroSettingsHook.hookExternalSourceImportIntent() {
     runCatching {
-        HookRuntime.hookAllMethods(Activity::class.java, "onCreate", object : HookCallback() {
+        val onCreate = Activity::class.java.declaredHostMethods { name("onCreate") }
+        val onNewIntent = Activity::class.java.declaredHostMethods { name("onNewIntent") }
+        check(onCreate.isNotEmpty() && onNewIntent.isNotEmpty())
+        val createCallback = object : HookCallback() {
             override fun after(param: Call) {
                 val activity = param.thisObject as? Activity ?: return
                 if (!com.reamicro.fix.core.HostPackages.contains(activity.packageName)) return
                 consumeExternalSourceImportIntent(activity, activity.intent)
             }
-        })
-        HookRuntime.hookAllMethods(Activity::class.java, "onNewIntent", object : HookCallback() {
+        }
+        val intentCallback = object : HookCallback() {
             override fun after(param: Call) {
                 val activity = param.thisObject as? Activity ?: return
                 if (!com.reamicro.fix.core.HostPackages.contains(activity.packageName)) return
-                val intent = param.args?.getOrNull(0) as? Intent ?: activity.intent
+                val intent = param.args.getOrNull(0) as? Intent ?: activity.intent
                 consumeExternalSourceImportIntent(activity, intent)
             }
-        })
+        }
+        HookRuntime.installBatch {
+            onCreate.forEach { method(it, createCallback) }
+            onNewIntent.forEach { method(it, intentCallback) }
+        }
     }.onFailure {
         HookRuntime.log("$LOG_PREFIX failed to hook external source import intent: ${it.stackTraceToString()}")
     }.getOrThrow()

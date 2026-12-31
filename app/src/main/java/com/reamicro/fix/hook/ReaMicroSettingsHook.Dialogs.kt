@@ -708,38 +708,3 @@ internal fun ReaMicroSettingsHook.openImagePresetDialog(target: AiImagePresetTar
         }
     }
 }
-
-internal fun ReaMicroSettingsHook.updateModuleDialogTheme(composer: Any) {
-    EmbeddedHostUi.captureTypography(composer)
-    runCatching {
-        val scheme = colorScheme(composer)
-        val pageBackground = composeColorToArgb(backgroundDim(composer))
-        val rowBackground = composeColorToArgb(
-            requireNotNull(com.reamicro.fix.core.HostUiBindings.current).method("backgroundAuto").invoke(null, scheme) as Long,
-        )
-        val border = composeColorToArgb(
-            requireNotNull(com.reamicro.fix.core.HostUiBindings.current).method("borderVariant").invoke(null, scheme) as Long,
-        )
-        val title = composeColorToArgb(scheme.longMethod("getOnBackground"))
-        val body = composeColorToArgb(
-            scheme.longMethod("getOnSurfaceVariant"),
-        )
-        val primary = composeColorToArgb(scheme.longMethod("getPrimary"))
-        ModuleDialogTheme.update(
-            ModuleDialogTheme.Palette(
-                pageBackground = pageBackground,
-                rowBackground = rowBackground,
-                border = border,
-                title = title,
-                body = body,
-                primary = primary,
-                primarySoft = rowBackground,
-                primaryText = primary,
-                neutralText = title,
-                destructiveText = if (primary == 0) title else primary,
-            ),
-        )
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX update module dialog theme failed: ${it.stackTraceToString()}")
-    }
-}

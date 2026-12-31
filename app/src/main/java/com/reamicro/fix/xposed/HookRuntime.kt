@@ -21,6 +21,7 @@ object HookRuntime {
     @Volatile private var featuresEnabled = true
     private val managementRegistration = ThreadLocal.withInitial { false }
     private val featureRegistration = ThreadLocal<(() -> Boolean)?>()
+    private val threadFilterRegistration = ThreadLocal<(() -> Boolean)?>()
 
     private val logSinkRef = AtomicReference<ModuleLogSink?>()
 
@@ -40,13 +41,20 @@ object HookRuntime {
     }
 
     /** Capture a feature's live setting for every hook installed in this scope. */
-    internal fun <T> withFeatureGate(enabled: () -> Boolean, block: () -> T): T {
-        val previous = featureRegistration.get()
-        featureRegistration.set(if (previous == null) enabled else { { previous() && enabled() } })
+    internal fun <T> withFeatureGate(enabled: () -> Boolean, block: () -> T): T =
+        featureRegistration.withGate(enabled, block)
+
+    /** Only read the calling thread's local state here. Settings require the reload gate. */
+    internal fun <T> withThreadFilter(accept: () -> Boolean, block: () -> T): T =
+        threadFilterRegistration.withGate(accept, block)
+
+    private fun <T> ThreadLocal<(() -> Boolean)?>.withGate(enabled: () -> Boolean, block: () -> T): T {
+        val previous = get()
+        set(if (previous == null) enabled else { { previous() && enabled() } })
         return try {
             block()
         } finally {
-            if (previous == null) featureRegistration.remove() else featureRegistration.set(previous)
+            if (previous == null) remove() else set(previous)
         }
     }
 
@@ -105,7 +113,8 @@ object HookRuntime {
                 // failed-write outcomes must still reach the host caller.
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept(interceptor(callback, generationBound = true,
-                    featureBound = managementRegistration.get() != true, featureGate = featureRegistration.get()))
+                    featureBound = managementRegistration.get() != true, featureGate = featureRegistration.get(),
+                    threadFilter = threadFilterRegistration.get()))
             object : XposedInterface.HookHandle by handle {
                 override fun unhook() = ModuleResources.releaseHook { handle.unhook() }
             }
@@ -137,9 +146,10 @@ object HookRuntime {
     }
 
     private fun interceptor(callback: HookCallback, generationBound: Boolean, featureBound: Boolean,
-        featureGate: (() -> Boolean)? = null): XposedInterface.Hooker =
+        featureGate: (() -> Boolean)? = null, threadFilter: (() -> Boolean)? = null): XposedInterface.Hooker =
         XposedInterface.Hooker { chain ->
             if (featureBound && !featuresEnabled) return@Hooker chain.proceed()
+            if (threadFilter != null && !runCatching(threadFilter).getOrDefault(false)) return@Hooker chain.proceed()
             // Settings providers belong to this generation too. Admit the invocation before
             // reading them, so cleanup cannot clear their state while a gate is being evaluated.
             if (generationBound && !ModuleResources.enterHook()) {
@@ -167,10 +177,24 @@ object HookRuntime {
     }
 
     private fun hookBatch(methods: Sequence<Executable>, callback: HookCallback): List<XposedInterface.HookHandle> {
+        val installed = installBatch {
+            for (target in methods.distinct()) method(target, callback)
+        }
+        check(installed.isNotEmpty()) { "No executable matched the hook request" }
+        return installed
+    }
+
+    internal class HookBatch(private val handles: MutableList<XposedInterface.HookHandle>) {
+        fun method(target: Executable, callback: HookCallback) {
+            handles += hookMethod(target, callback)
+        }
+    }
+
+    /** An optional feature may fail midway. Remove its own hooks in reverse order. */
+    internal fun installBatch(install: HookBatch.() -> Unit): List<XposedInterface.HookHandle> {
         val installed = ArrayList<XposedInterface.HookHandle>()
         try {
-            for (method in methods.distinct()) installed += hookMethod(method, callback)
-            check(installed.isNotEmpty()) { "No executable matched the hook request" }
+            HookBatch(installed).install()
         } catch (error: Throwable) {
             for (handle in installed.asReversed()) {
                 try {

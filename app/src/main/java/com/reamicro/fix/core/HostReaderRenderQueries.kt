@@ -21,7 +21,10 @@ internal object HostReaderRenderQueries {
             "page" to "app.zhendong.reamicro.data.epub.EpubPage", "composer" to "androidx.compose.runtime.Composer",
             "shared" to "app.zhendong.reamicro.ui.reader.components.ReaderSharedState",
         )) out["class:$role"] = base.getValue("class:$logical")
-        fun typeName(role: String) = requireNotNull(bridge.getClassData(out.getValue("class:$role"))).name
+        fun type(role: String) = requireNotNull(bridge.getClassData(out.getValue("class:$role")))
+        val composer = type("composer")
+        val pageType = type("page").name
+        val domType = type("dom").name
         fun iterableSource(value: HostDexCalls.Value): HostDexCalls.Value? {
             val next = value as? HostDexCalls.Call ?: return null
             if (next.descriptor != "Ljava/util/Iterator;->next()Ljava/lang/Object;") return null
@@ -45,19 +48,20 @@ internal object HostReaderRenderQueries {
             index("$role.marks", marksArgument(target, "mark"))
         }
         for ((role, target) in listOf("body" to body, "scroll" to scroll)) {
-            val composer = target.paramTypeNames.indices.single { target.paramTypeNames[it] == typeName("composer") }
-            check(target.paramTypeNames.getOrNull(composer + 1) == "int")
-            index("$role.composer", composer)
+            val slot = target.paramTypeNames.indices.single { target.paramTypeNames[it] == composer.name }
+            check(target.paramTypeNames.getOrNull(slot + 1) == "int")
+            index("$role.composer", slot)
         }
         val container = known("app.zhendong.reamicro.ui.reader.components.EpubContainerKt", "EpubContainer")
         method("container", container)
-        index("container.page", container.paramTypeNames.indices.single { container.paramTypeNames[it] == typeName("page") })
+        index("container.page", container.paramTypeNames.indices.single { container.paramTypeNames[it] == pageType })
         val bodyMarks = out.getValue("value:body.marks").toInt()
         val containerCalls = flow.calls(container.descriptor)
         val containerSources = containerCalls.filter { it.descriptor == body.descriptor }
             .mapNotNull { it.arguments.getOrNull(bodyMarks) as? HostDexCalls.Parameter }.toMutableList()
-        for (constructor in container.invokes.filter { it.isConstructor }) {
-            for (render in constructor.declaredClass!!.methods.filter { it.invokes.any { call -> call.descriptor == body.descriptor } }) {
+        val renderers = body.callers.distinctBy { it.descriptor }.groupBy { it.declaredClassName }
+        for (constructor in container.invokes.filter { it.isConstructor }.distinctBy { it.descriptor }) {
+            for (render in renderers[constructor.declaredClassName].orEmpty()) {
                 val fields = flow.calls(render.descriptor).filter { it.descriptor == body.descriptor }
                     .mapNotNull { it.arguments.getOrNull(bodyMarks) as? HostDexCalls.Field }.map { it.descriptor }.toSet()
                 val sources = flow.writes(constructor.descriptor).filter {
@@ -72,7 +76,7 @@ internal object HostReaderRenderQueries {
         check(Modifier.isStatic(container.modifiers) && container.paramTypeNames[containerMarks] == "java.util.List")
         index("container.marks", containerMarks)
 
-        val shared = requireNotNull(bridge.getClassData(out.getValue("class:shared")))
+        val shared = type("shared")
         val marksField = base.getValue("field:app.zhendong.reamicro.ui.reader.components.ReaderSharedState#marks")
         out["field:shared.marks"] = marksField
         val constructor = shared.methods.filter { it.isConstructor && it.paramCount == 4 &&
@@ -87,13 +91,13 @@ internal object HostReaderRenderQueries {
         val overlay = known("org.epub.ui.ContentKt", "resolveMarkOverlays-xwkQ0AY")
         method("overlay", overlay)
         index("overlay.marks", marksArgument(overlay, "resolved"))
-        for ((role, type) in listOf("dom" to typeName("dom"), "window" to typeName("window"), "length" to "int")) {
+        for ((role, type) in listOf("dom" to domType, "window" to type("window").name, "length" to "int")) {
             index("overlay.$role", overlay.paramTypeNames.indices.single { overlay.paramTypeNames[it] == type })
         }
         val content = known("org.epub.ui.ContentKt", "Content")
         method("content", content)
-        index("content.dom", content.paramTypeNames.indices.single { content.paramTypeNames[it] == typeName("dom") })
-        val composerIndex = content.paramTypeNames.indices.single { content.paramTypeNames[it] == typeName("composer") }
+        index("content.dom", content.paramTypeNames.indices.single { content.paramTypeNames[it] == domType })
+        val composerIndex = content.paramTypeNames.indices.single { content.paramTypeNames[it] == composer.name }
         index("content.composer", composerIndex)
         check(content.paramTypeNames.getOrNull(composerIndex + 1) == "int")
         val consume = known("androidx.compose.runtime.Composer", "consume")
@@ -105,8 +109,7 @@ internal object HostReaderRenderQueries {
         }.distinct().single()
         out["field:localMarks"] = local.descriptor
 
-        val composer = requireNotNull(bridge.getClassData(out.getValue("class:composer")))
-        val endScope = content.invokes.filter { m -> m.className == composer.name && !Modifier.isStatic(m.modifiers) && m.paramCount == 0 &&
+        val endScope = content.invokes.distinctBy { it.descriptor }.filter { m -> m.className == composer.name && !Modifier.isStatic(m.modifiers) && m.paramCount == 0 &&
             m.invokes.any { it.descriptor == "Ljava/util/ArrayList;->remove(I)Ljava/lang/Object;" } }.one("end restart group")
         val currentScope = composer.methods.filter { m -> !Modifier.isStatic(m.modifiers) && m.paramCount == 0 && m.returnTypeName == endScope.returnTypeName &&
             m.invokes.any { it.descriptor == "Ljava/util/ArrayList;->get(I)Ljava/lang/Object;" } &&

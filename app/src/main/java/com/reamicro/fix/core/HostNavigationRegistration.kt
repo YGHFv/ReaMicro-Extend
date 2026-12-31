@@ -9,9 +9,9 @@ internal object HostNavigationRegistration {
     fun find(bridge: DexKitBridge, flow: HostDexCalls, route: String): Pair<String, HostDexCalls.Call> {
         fun containsRoute(value: HostDexCalls.Value): Boolean = value == HostDexCalls.Type(route) ||
             value is HostDexCalls.Call && value.arguments.any(::containsRoute)
-        val candidates = flow.referencingType(route).flatMap { caller ->
+        val candidates = flow.navigationCallers(bridge, route).flatMap { caller ->
             flow.calls(caller).filter { call ->
-                call.arguments.size in setOf(3, 7) && containsRoute(call.arguments[1]) &&
+                (call.arguments.size == 3 || call.arguments.size == 7) && containsRoute(call.arguments[1]) &&
                     (call.arguments.last() is HostDexCalls.Allocation || call.arguments.last() is HostDexCalls.Field) &&
                     bridge.getMethodData(call.descriptor)?.let {
                         Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" && it.paramCount == call.arguments.size

@@ -1,5 +1,6 @@
 package com.reamicro.fix.cloud.local
 
+import com.reamicro.fix.cloud.local.CloudTaskLocalRunner.MerchantTrip
 import org.json.JSONObject
 
 /**
@@ -13,7 +14,6 @@ internal class MerchantDeparture(
     config: CloudTaskLocalRunner.MerchantConfig,
     blessingType: String,
     private val checkpoint: (JSONObject) -> Unit,
-    val loreGeneratedToday: () -> Boolean,
 ) {
     private val context = JSONObject()
         .put("previousTripId", previousTripId)
@@ -31,42 +31,41 @@ internal class MerchantDeparture(
                 "行商出发记录无法恢复，请先确认宿主行程与运签"
             }
         }
-        // A known refusal has not spent materials. Changed departure options may try again.
-        // An unanswered request remains unresolved even if the user edits those options.
-        if (record.length() == 0 || (!sameContext() && !unresolved)) {
-            record = if (record.optString("prayer") == PRAYER_READY) {
-                // A confirmed/reused blessing may already have been consumed elsewhere.
-                // Editing the trip must not reopen prayer for the same departure.
+        // 出发前可以修改行程。已发出的祈禳仍算本趟的一次尝试，改配置也不能重发。
+        if (!sameContext() && !startUnconfirmed(state)) {
+            record = if (mustConfirmPrayer) {
                 record.put("context", context)
             } else JSONObject().put("schema", 1).put("context", context)
         }
     }
 
-    val configuredType: String get() = record.getJSONObject("context").optString("blessingType")
-    val contextChanged: Boolean get() = !sameContext()
-    // 兼容旧版已记录的材料不足状态，继续出发时不再次消耗材料。
-    // Older versions persisted a read-only decision to reserve LUCK. Refresh it on each retry.
-    val prayerSkipped: Boolean get() = record.optString("prayer") == MATERIALS_UNAVAILABLE ||
-        (record.optString("prayer") == PRAYER_SKIPPED && prayerSkipReason != RESERVED_LUCK &&
-            prayerSkipReason != "已有求运签，保留供轶闻使用，不替换")
-    val prayerSkipReason: String get() = record.optString("prayerSkipReason").ifBlank {
-        if (record.optString("prayer") == MATERIALS_UNAVAILABLE) "祈福材料不足" else "祈禳失败"
+    // 旧版 skipped 也记录了保留求运和查询失败。只沿用明确拒绝的结果，签况每次重新查。
+    val prayerRejection: String? get() = when (record.optString("prayer")) {
+        MATERIALS_UNAVAILABLE -> "祈福材料不足"
+        PRAYER_REJECTED -> record.optString("prayerSkipReason").ifBlank { "祈禳失败" }
+        "skipped" -> record.optString("prayerSkipReason").takeIf { it.startsWith("祈禳") && it.contains("失败：") }
+        else -> null
     }
-    val mustConfirmPrayer: Boolean get() = record.optString("prayer") in setOf(PRAYER_PENDING, PRAYER_READY)
-    private val unresolved: Boolean get() = record.optString("prayer") == PRAYER_PENDING || startUnconfirmed(state)
+    val mustConfirmPrayer: Boolean get() = when (record.optString("prayer")) {
+        PRAYER_PENDING, PRAYER_READY -> true
+        else -> record.optBoolean("keepPrayer") || record.optString("start") == START_RETRY
+    }
 
     fun prayerPending() = update("prayer", PRAYER_PENDING)
-    fun prayerReady() {
-        // Read-only confirmation allows changed trip options to proceed while keeping
-        // the prayer guard. Do not clear it between confirmation and the next run.
-        record.put("context", context)
-        update("prayer", PRAYER_READY)
-    }
-    fun skipPrayer(reason: String) {
+    fun prayerReady() = update("prayer", PRAYER_READY)
+    fun prayerRejected(reason: String) {
         record.put("prayerSkipReason", reason)
-        update("prayer", PRAYER_SKIPPED)
+        update("prayer", PRAYER_REJECTED)
     }
-    fun startPending() = update("start", START_PENDING)
+
+    fun startPending(now: Long) {
+        // 出发重试被明确拒绝或限流后，仍要保护最初沿用的运签。
+        if (record.optString("start") == START_RETRY) record.put("keepPrayer", true)
+        record.put("requestedAt", now)
+        record.remove("emptySince")
+        update("start", START_PENDING)
+    }
+
     fun startAccepted() = update("start", START_ACCEPTED)
     fun startRejected() = update("start", "")
 
@@ -98,24 +97,81 @@ internal class MerchantDeparture(
     class CheckpointFailure(cause: Exception) : IllegalStateException("行商进度未保存，未继续请求", cause)
 
     companion object {
-        const val RESERVED_LUCK = "已有求运，保留供轶闻使用，不替换"
         private const val PRAYER_PENDING = "pending"
         private const val PRAYER_READY = "ready"
-        private const val PRAYER_SKIPPED = "skipped"
+        private const val PRAYER_REJECTED = "rejected"
         private const val MATERIALS_UNAVAILABLE = "materials_unavailable"
         private const val START_PENDING = "pending"
         private const val START_ACCEPTED = "accepted"
+        private const val START_RETRY = "retry"
 
         fun startUnconfirmed(state: JSONObject): Boolean {
             val record = state.optJSONObject(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE) ?: return false
             return record.optString("start") in setOf(START_PENDING, START_ACCEPTED)
         }
 
+        fun startWasAccepted(state: JSONObject): Boolean =
+            state.optJSONObject(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE)?.optString("start") == START_ACCEPTED
+
+        // 旧记录没有请求时间。以首次查空为准，手动连点不能缩短或推迟确认期。
+        fun reconcileEmptyTrip(
+            state: JSONObject,
+            now: Long,
+            recentTrips: () -> List<MerchantTrip>,
+        ): MerchantTrip? {
+            val record = state.getJSONObject(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE)
+            val previousId = record.optJSONObject("context")?.nonNegativeLongOrNull("previousTripId")
+            check(record.optInt("schema") == 1 && previousId == state.optLong(LocalTaskStore.KEY_MERCHANT_SETTLED_TRIP)) {
+                "上次出发记录与已结算行程不符，请核对阅微行程"
+            }
+            val firstEmpty = record.nonNegativeLongOrNull("emptySince")
+            if (firstEmpty == null || firstEmpty > now) {
+                record.put("emptySince", now)
+                return null
+            }
+            val retryAt = firstEmpty + CloudTaskLocalRunner.TASK_RETRY_INTERVAL_MS
+            if (now < retryAt) {
+                state.put("nextRunAtOverride", retryAt)
+                return null
+            }
+
+            // 断线期间可能已经走完一趟。用出发时间辨认新行程，不能把历史中任意不同的 ID 当成新行程。
+            val history = recentTrips()
+            val active = history.firstOrNull { it.status.equals("TRAVELING", ignoreCase = true) }
+            if (active != null) {
+                check(active.tripId != previousId) { "行商历史与已结算行程冲突" }
+                return active
+            }
+            val latest = history.maxByOrNull { it.startTimeMs }
+            if (latest != null && latest.tripId != previousId) {
+                val previous = history.firstOrNull { it.tripId == previousId }
+                val requestedAt = record.optLong("requestedAt", firstEmpty)
+                val afterPrevious = previous != null && latest.startTimeMs > previous.startTimeMs
+                val afterRequest = latest.startTimeMs / 1000 >= requestedAt / 1000
+                if (afterPrevious || afterRequest) return latest
+            }
+            // 旧版可能沿用了已有运签，未记录 prayer。重试出发只查签，不补求。
+            if (startWasAccepted(state)) {
+                if (!record.has("requestedAt")) record.put("requestedAt", firstEmpty)
+                record.put("emptySince", now)
+            } else {
+                record.put("start", START_RETRY)
+                record.remove("emptySince")
+            }
+            return null
+        }
+
         fun observeTrip(state: JSONObject, tripId: Long, checkpoint: (JSONObject) -> Unit) {
             if (tripId <= 0L) return
-            val record = state.optJSONObject(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE) ?: return
-            val previous = record.optJSONObject("context")?.optLong("previousTripId") ?: return
-            if (tripId != previous) clear(state, checkpoint)
+            val changed = tripId != state.optLong(LocalTaskStore.KEY_MERCHANT_ACTIVE_TRIP)
+            if (changed) state.put(LocalTaskStore.KEY_MERCHANT_ACTIVE_TRIP, tripId)
+            val previous = state.optJSONObject(CloudTaskLocalRunner.KEY_MERCHANT_DEPARTURE)
+                ?.optJSONObject("context")?.optLong("previousTripId")
+            // 同一次持久化接管新行程并清除待确认记录，避免进程中断时留下两份进度。
+            if (previous != null && tripId != previous) {
+                if (previous > 0L && startUnconfirmed(state)) state.put(LocalTaskStore.KEY_MERCHANT_RESTART_AFTER, previous)
+                clear(state, checkpoint)
+            } else if (changed) checkpoint(state)
         }
 
         private fun clear(state: JSONObject, checkpoint: (JSONObject) -> Unit) {

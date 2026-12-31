@@ -222,18 +222,18 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
 
     override fun list(accountId: String): List<LocalTask> {
         if (accountId.isBlank()) return emptyList()
-        val root = readAccount(accountId) ?: return emptyList()
-        val tasks = root.optJSONObject(KEY_TASKS) ?: return emptyList()
-        val pausedUntil = root.accountRequestPauseUntil()
-        return tasks.keys().asSequence().mapNotNull { type ->
-            tasks.optJSONObject(type)?.let {
-                localTaskFromJson(type, it, pausedUntil).copy(accountGeneration = root.optString("accountGeneration"))
-            }
-        }.toList()
+        return readAccount(accountId)?.mapLocalTasks { task, _ -> task }.orEmpty()
     }
 
     override fun get(accountId: String, taskType: String): LocalTask? =
-        list(accountId).firstOrNull { it.taskType == taskType }
+        if (accountId.isBlank()) null else readAccount(accountId)?.localTask(taskType)
+
+    override fun taskSnapshots(accountId: String): List<LocalTaskSnapshot> {
+        if (accountId.isBlank()) return emptyList()
+        return readAccount(accountId)?.mapLocalTasks { task, raw ->
+            LocalTaskSnapshot(task, localTaskRuntimeState(raw))
+        }.orEmpty()
+    }
 
     fun saveEditedTask(accountId: String, task: LocalTask, token: String, expected: LocalTask?) {
         require(expected == null || expected.taskType == task.taskType) { "任务类型已变更，请重新打开配置" }
@@ -503,7 +503,7 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
                 put(KEY_COURTYARD_RENEW_FISH, task.courtyardRenewFish)
             }
         }
-        .put(KEY_BOOKS, JSONArray(task.books.map { JSONObject().put("bookId", it.bookId).put("name", it.name) }))
+        .put(KEY_BOOKS, task.books.toTaskBooksJson())
         .put(KEY_MERCHANT_AUTO_COMPLETE, task.merchantAutoComplete)
         .put(KEY_MERCHANT_CITY_CODE, task.merchantCityCode)
         .put(KEY_MERCHANT_PRINCIPAL, task.merchantPrincipal)
@@ -662,10 +662,10 @@ class LocalTaskStore(private val contextProvider: () -> Context?) : LocalTaskRep
         const val KEY_LAST_RUN_AT = "lastRunAt"
 
         internal val RUNTIME_STATE_KEYS = setOf(
-            KEY_NEXT_RUN_AT, KEY_LAST_MESSAGE, KEY_LAST_RUN_AT,
+            KEY_NEXT_RUN_AT, KEY_LAST_MESSAGE, KEY_LAST_RUN_AT, LocalTaskRetry.KEY,
             LocalTaskRequests.PAUSED_UNTIL, LocalTaskRequests.HOST_CHECK_AT, LocalTaskRequests.PAWN_EXHAUSTED_DATE,
             LocalTaskRuntimeMerge.UPDATED_AT,
-            "dailyCounterDate", "dailyCounter", "lastDrawItems", "lastDrawResult", "lastDrawAt",
+            "dailyCounterDate", "dailyCounter", "lastDrawItems", "lastDrawResult", "lastDrawAt", CloudTaskLocalRunner.KEY_WISH_PENDING_DATE,
             "drawPending", "drawRewardLoreId", "drawScheduleVersion", LocalTaskRuntimeMerge.DRAW_TRIGGER_CONTEXT,
             "dailyReadDate", "dailyReadMinutes", "bookRotation",
             AutoReadTimeLock.EXTRA_SECONDS, AutoReadGoal.OBSERVED_SECONDS,
@@ -776,7 +776,8 @@ internal fun accountIdsFromStorageKeys(keys: Collection<String>): List<String> =
     keys.mapNotNull(::accountIdFromStorageKey)
 
 internal fun recoveredAutomationState(taskType: String, state: JSONObject, now: Long): JSONObject? {
-    if (taskType !in setOf("yeshe_checkin", "traveling_merchant") || state.optInt("automationStateVersion") >= 1) return null
+    if ((taskType != "yeshe_checkin" && taskType != "traveling_merchant") ||
+        state.optInt("automationStateVersion") >= 1 || LocalTaskRetry.stopped(state)) return null
     return JSONObject(state.toString()).put("automationStateVersion", 1)
         .put(LocalTaskStore.KEY_NEXT_RUN_AT, state.optLong(LocalTaskStore.KEY_NEXT_RUN_AT).takeIf { it > 0L } ?: now).apply {
         if (taskType == "traveling_merchant") {

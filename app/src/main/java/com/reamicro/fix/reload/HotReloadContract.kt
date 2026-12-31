@@ -1,5 +1,6 @@
 package com.reamicro.fix.reload
 
+import com.highcapable.yukihookapi.YukiHook
 import com.reamicro.fix.core.HostPackages
 
 internal object HotReloadContract {
@@ -8,6 +9,8 @@ internal object HotReloadContract {
     const val STATUS = "status"
     const val ID = "request_id"
     const val IN_PLACE = "in_place"
+    const val SCHEMA = "yukihook_schema"
+    const val CURRENT_SCHEMA = YukiHook.SCHEMA_VERSION
     const val PACKAGE_UPGRADE = "package_upgrade"
     const val MESSAGE = "message"
     const val STATE = "state"

@@ -3,6 +3,7 @@ package com.reamicro.fix.notification
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import com.reamicro.fix.cloud.local.TaskRetryNotice
 import org.json.JSONArray
 
 private data class CloudTaskResultItem(
@@ -102,17 +103,22 @@ internal fun cloudTaskNotificationBody(
     result: String,
     dark: Boolean = false,
 ): CloudTaskNotificationBody {
-    if (taskType == "cloud_auto_read") return CloudTaskNotificationBody(IslandStatusCopy.autoReadNotificationText(fallback, result))
-    val displayFallback = if (taskType == "traveling_merchant") merchantNotificationText(fallback) else fallback
+    val prefix = TaskRetryNotice.from(fallback)?.prefix.orEmpty()
+    val body = fallback.removePrefix(prefix)
+    val displayFallback = when (taskType) {
+        "cloud_auto_read" -> return CloudTaskNotificationBody(prefix + IslandStatusCopy.autoReadNotificationText(body, result))
+        "traveling_merchant" -> prefix + merchantNotificationText(body)
+        else -> fallback
+    }
     // The settlement and courtyard actions already contain their own names, quantities and status.
     if (taskType == "traveling_merchant" || taskType == "courtyard_care") return CloudTaskNotificationBody(displayFallback)
     val wish = taskType == WishResultPreview.TASK_TYPE
-    if (wish && (result != "success" || wishSkip(displayFallback) != null)) return CloudTaskNotificationBody(displayFallback)
+    if (wish && (result != "success" || wishSkip(body) != null)) return CloudTaskNotificationBody(displayFallback)
     val items = parseCloudTaskResultItems(itemsJson)
     if (items.isEmpty()) return CloudTaskNotificationBody(displayFallback)
     val color: (String) -> Int? = { quality -> itemInk(quality, wish, dark) }
     val runs = rewardNameRuns(displayFallback, items, color)
-    if (runs.isNotEmpty()) return CloudTaskNotificationBody(displayFallback, runs)
+    if (runs.isNotEmpty() || prefix.isNotEmpty()) return CloudTaskNotificationBody(displayFallback, runs)
     return cloudTaskItemsList(items, color)
 }
 

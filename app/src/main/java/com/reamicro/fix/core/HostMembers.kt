@@ -7,15 +7,32 @@ import com.highcapable.kavaref.condition.base.ExecutableCondition
 import com.highcapable.kavaref.condition.type.Modifiers
 import com.highcapable.kavaref.extension.makeAccessible
 import com.highcapable.kavaref.resolver.processor.MemberProcessor
-import org.luckypray.dexkit.wrap.DexClass
-import org.luckypray.dexkit.wrap.DexField
-import org.luckypray.dexkit.wrap.DexMethod
+import org.luckypray.dexkit.util.DexSignUtil
+import java.lang.invoke.MethodType
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.IdentityHashMap
+
+/** 只拆出成员名和声明类。签名由声明类的加载器解析一次，避免先把每个参数转成字符串再解析。 */
+internal class HostMemberDescriptor(descriptor: String, separator: Char) {
+    val className: String
+    val name: String
+    val signatureStart: Int
+
+    init {
+        val arrow = descriptor.indexOf("->")
+        val start = arrow + 2
+        signatureStart = descriptor.indexOf(separator, start)
+        require(arrow > 0 && signatureStart > start && signatureStart < descriptor.lastIndex) {
+            "Invalid host member descriptor: $descriptor"
+        }
+        className = DexSignUtil.getTypeName(descriptor.substring(0, arrow))
+        name = descriptor.substring(start, signatureStart)
+    }
+}
 
 /** 参数类型保留 Class 身份；不同 ClassLoader 中的同名类型不能互换。 */
 internal sealed class HostMethodParameters {
@@ -50,12 +67,40 @@ internal class HostMembers {
 
     private data class MethodSignature(val name: String, val parameters: List<Class<*>>)
     private data class ConstructorKey(val type: Class<*>, val parameters: List<Class<*>>)
-    // ClassLoader may override equals/hashCode. Cache by identity, including the bootstrap loader.
-    private val typeCache = IdentityHashMap<ClassLoader?, MutableMap<String, Class<*>>>()
-    private val classDescriptorCache = IdentityHashMap<ClassLoader?, MutableMap<String, Class<*>>>()
-    private val descriptorCache = IdentityHashMap<ClassLoader?, MutableMap<String, Method>>()
-    private val fieldDescriptorCache = IdentityHashMap<ClassLoader?, MutableMap<String, Field>>()
-    private val constructorDescriptorCache = IdentityHashMap<ClassLoader?, MutableMap<String, Constructor<*>>>()
+
+    private class LoaderCache(private val loader: ClassLoader?) {
+        private val types = HashMap<String, Class<*>>()
+        private val classes = HashMap<String, Class<*>>()
+        val methods = HashMap<String, Method>()
+        val fields = HashMap<String, Field>()
+        val constructors = HashMap<String, Constructor<*>>()
+
+        // 动态分包可能稍后加载，只记录成功的查询。
+        fun type(name: String): Class<*> = types.getOrPut(name) { Class.forName(name, false, loader) }
+
+        fun named(name: String): Class<*> {
+            if (name.endsWith("[]")) {
+                return java.lang.reflect.Array.newInstance(named(name.removeSuffix("[]")), 0).javaClass
+            }
+            return try {
+                type(name)
+            } catch (error: ClassNotFoundException) {
+                primitive(name) ?: throw error
+            }
+        }
+
+        // DEX 允许混淆后的类名与基本类型同名。例如 Lint; 和 I 转成 Java 名称后都是 int。
+        fun descriptor(value: String): Class<*> = classes.getOrPut(value) {
+            when {
+                value.startsWith('L') -> type(DexSignUtil.getTypeName(value))
+                value.startsWith('[') -> type(value.replace('/', '.'))
+                else -> requireNotNull(primitive(DexSignUtil.getTypeName(value)))
+            }
+        }
+    }
+
+    // 自定义 ClassLoader 可能覆写 equals，必须按实例区分，包括引导类加载器 null。
+    private val loaders = IdentityHashMap<ClassLoader?, LoaderCache>()
     private val hierarchyCache = HashMap<Class<*>, List<Class<*>>>()
     private val symbolHierarchyCache = HashMap<Class<*>, List<Class<*>>>()
     private val methodCache = HashMap<MethodKey, List<Method>>()
@@ -70,16 +115,12 @@ internal class HostMembers {
     /** 每个缓存实例都退场；后续的旧代际回调不得重新填充宿主成员。 */
     internal fun retire() = synchronized(lock) {
         retired = true
-        typeCache.clear()
-        classDescriptorCache.clear()
+        loaders.clear()
         hierarchyCache.clear()
         symbolHierarchyCache.clear()
         methodCache.clear()
         fieldCache.clear()
         constructorCache.clear()
-        descriptorCache.clear()
-        fieldDescriptorCache.clear()
-        constructorDescriptorCache.clear()
         processor.clear()
     }
 
@@ -89,9 +130,9 @@ internal class HostMembers {
 
     private fun Class<*>.scope() = resolve().processor(processor).optional(silent = true)
 
-    // KavaRef 的空参数列表不限制签名，显式指定无参才能区分同名重载。
+    // 空的 vararg 不限制签名，VagueType 也会被 KavaRef 视为通配符。描述符必须逐个匹配 Class。
     private fun ExecutableCondition<*, *, *>.exactParameters(types: List<Class<*>>) {
-        if (types.isEmpty()) emptyParameters() else parameters(*types.toTypedArray())
+        if (types.isEmpty()) emptyParameters() else parameters { actual -> actual == types }
     }
 
     fun declaredMethods(type: Class<*>, condition: MethodCondition<*>.() -> Unit): List<Method> = synchronized(lock) {
@@ -117,12 +158,13 @@ internal class HostMembers {
         else -> value
     }
 
-    /** Only successful lookups are cached: a missing class can become available in a later split. */
-    fun namedClass(name: String, loader: ClassLoader?): Class<*> = synchronized(lock) {
+    private fun cache(loader: ClassLoader?): LoaderCache {
         requireActive()
-        typeCache.getOrPut(loader) { HashMap() }.getOrPut(name) {
-            descriptorType(name, loader)
-        }
+        return loaders.getOrPut(loader) { LoaderCache(loader) }
+    }
+
+    fun namedClass(name: String, loader: ClassLoader?): Class<*> = synchronized(lock) {
+        cache(loader).named(name)
     }
 
     fun hierarchyOf(type: Class<*>): List<Class<*>> = synchronized(lock) {
@@ -147,51 +189,45 @@ internal class HostMembers {
 
     /** 验证描述符只加载类型；静态初始化仍由实际调用、字段读取或构造触发。 */
     fun describedClass(descriptor: String, loader: ClassLoader?): Class<*> = synchronized(lock) {
-        requireActive()
-        classDescriptorCache.getOrPut(loader) { HashMap() }.getOrPut(descriptor) {
-            namedClass(DexClass(descriptor).typeName, loader)
-        }
+        cache(loader).descriptor(descriptor)
     }
 
     /** DexKit 的返回类型也是签名的一部分；不能把 bridge 自动替换成另一个返回类型。 */
     fun describedMethod(descriptor: String, loader: ClassLoader?): Method = synchronized(lock) {
-        requireActive()
-        descriptorCache.getOrPut(loader) { HashMap() }.getOrPut(descriptor) {
-            val dex = DexMethod(descriptor)
-            require(dex.isMethod) { "Expected host method descriptor: $descriptor" }
-            val owner = namedClass(dex.className, loader)
-            val expected = dex.paramTypeNames.map { namedClass(it, owner.classLoader) }
-            val expectedReturn = namedClass(dex.returnTypeName, owner.classLoader)
-            val candidates = declaredMethods(owner) {
-                name(dex.name)
-                exactParameters(expected)
-                returnType(expectedReturn)
+        val source = cache(loader)
+        source.methods.getOrPut(descriptor) {
+            val dex = HostMemberDescriptor(descriptor, '(')
+            require(dex.name != "<init>" && dex.name != "<clinit>") { "Expected host method descriptor: $descriptor" }
+            val owner = source.type(dex.className)
+            val signature = methodType(descriptor.substring(dex.signatureStart), owner)
+            val parameters = signature.parameterArray()
+            val candidates = processor.getDeclaredMethods(owner).filter {
+                it.name == dex.name && it.returnType == signature.returnType() && it.parameterTypes.contentEquals(parameters)
             }
             unique(candidates, descriptor)?.accessible() ?: throw NoSuchMethodException(descriptor)
         }
     }
 
     fun describedField(descriptor: String, loader: ClassLoader?): Field = synchronized(lock) {
-        requireActive()
-        fieldDescriptorCache.getOrPut(loader) { HashMap() }.getOrPut(descriptor) {
-            val dex = DexField(descriptor)
-            val owner = namedClass(dex.className, loader)
-            val expected = namedClass(dex.typeName, owner.classLoader)
-            val candidates = declaredFields(owner) {
-                name(dex.name)
-                type(expected)
-            }
+        val source = cache(loader)
+        source.fields.getOrPut(descriptor) {
+            val dex = HostMemberDescriptor(descriptor, ':')
+            val owner = source.type(dex.className)
+            val expected = cache(owner.classLoader).descriptor(descriptor.substring(dex.signatureStart + 1))
+            val candidates = processor.getDeclaredFields(owner).filter { it.name == dex.name && it.type == expected }
             unique(candidates, descriptor)?.accessible() ?: throw NoSuchFieldException(descriptor)
         }
     }
 
     fun describedConstructor(descriptor: String, loader: ClassLoader?): Constructor<*> = synchronized(lock) {
-        requireActive()
-        constructorDescriptorCache.getOrPut(loader) { HashMap() }.getOrPut(descriptor) {
-            val dex = DexMethod(descriptor)
-            require(dex.isConstructor && dex.returnTypeName == "void") { "Expected constructor: $descriptor" }
-            val owner = namedClass(dex.className, loader)
-            constructor(owner, dex.paramTypeNames.map { namedClass(it, owner.classLoader) })
+        val source = cache(loader)
+        source.constructors.getOrPut(descriptor) {
+            val dex = HostMemberDescriptor(descriptor, '(')
+            require(dex.name == "<init>") { "Expected constructor: $descriptor" }
+            val owner = source.type(dex.className)
+            val signature = methodType(descriptor.substring(dex.signatureStart), owner)
+            require(signature.returnType() == Void.TYPE) { "Expected constructor: $descriptor" }
+            constructor(owner, signature.parameterList())
                 ?: throw NoSuchMethodException(descriptor)
         }
     }
@@ -289,6 +325,7 @@ internal class HostMembers {
                 .values.map { requireNotNull(unique(it, description)) }
 
         private fun selectOverride(methods: List<Method>, description: String): Method {
+            if (methods.size == 1) return methods.single()
             val candidates = methods.distinct()
             // 类的方法实现优先于接口声明，包括 Object 提供的方法。
             val implementations = candidates.filter { !it.declaringClass.isInterface }.ifEmpty { candidates }
@@ -318,6 +355,7 @@ internal class HostMembers {
         }
 
         private fun <T> unique(values: List<T>, description: String): T? {
+            if (values.size <= 1) return values.singleOrNull()
             val candidates = values.distinct()
             require(candidates.size <= 1) {
                 "Ambiguous host member $description: ${candidates.joinToString()}"
@@ -325,22 +363,23 @@ internal class HostMembers {
             return candidates.singleOrNull()
         }
 
-        private fun descriptorType(name: String, loader: ClassLoader?): Class<*> {
-            if (name.endsWith("[]")) {
-                return java.lang.reflect.Array.newInstance(descriptorType(name.removeSuffix("[]"), loader), 0).javaClass
-            }
-            return when (name) {
-                "void" -> Void.TYPE
-                "boolean" -> java.lang.Boolean.TYPE
-                "byte" -> java.lang.Byte.TYPE
-                "short" -> java.lang.Short.TYPE
-                "char" -> java.lang.Character.TYPE
-                "int" -> java.lang.Integer.TYPE
-                "long" -> java.lang.Long.TYPE
-                "float" -> java.lang.Float.TYPE
-                "double" -> java.lang.Double.TYPE
-                else -> Class.forName(name, false, loader)
-            }
+        private fun methodType(signature: String, owner: Class<*>): MethodType = try {
+            MethodType.fromMethodDescriptorString(signature, owner.classLoader)
+        } catch (error: TypeNotPresentException) {
+            throw error.cause as? ClassNotFoundException ?: error
+        }
+
+        private fun primitive(name: String): Class<*>? = when (name) {
+            "void" -> Void.TYPE
+            "boolean" -> java.lang.Boolean.TYPE
+            "byte" -> java.lang.Byte.TYPE
+            "short" -> java.lang.Short.TYPE
+            "char" -> java.lang.Character.TYPE
+            "int" -> java.lang.Integer.TYPE
+            "long" -> java.lang.Long.TYPE
+            "float" -> java.lang.Float.TYPE
+            "double" -> java.lang.Double.TYPE
+            else -> null
         }
     }
 }
@@ -362,12 +401,12 @@ private class StrictMembers : MemberProcessor.Resolver() {
     }
 
     override fun <T : Any> getDeclaredMethods(declaringClass: Class<T>): List<Method> =
-        methods.getOrPut(declaringClass) { declaringClass.declaredMethods.toList() }
+        methods.getOrPut(declaringClass) { declaringClass.declaredMethods.asList() }
 
     override fun <T : Any> getDeclaredFields(declaringClass: Class<T>): List<Field> =
-        fields.getOrPut(declaringClass) { declaringClass.declaredFields.toList() }
+        fields.getOrPut(declaringClass) { declaringClass.declaredFields.asList() }
 
     @Suppress("UNCHECKED_CAST")
     override fun <T : Any> getDeclaredConstructors(declaringClass: Class<T>): List<Constructor<T>> =
-        constructors.getOrPut(declaringClass) { declaringClass.declaredConstructors.toList() } as List<Constructor<T>>
+        constructors.getOrPut(declaringClass) { declaringClass.declaredConstructors.asList() } as List<Constructor<T>>
 }

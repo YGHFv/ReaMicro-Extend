@@ -31,9 +31,11 @@ internal fun ReaderHighlightSettingsSnapshot.enabledHighlightRulesForBook(
     bookTitle: String,
 ): List<ReaderHighlightRule> {
     val globalIds = effectiveGlobalRuleIdsForBook(bookKey, bookTitle)
+    val book = HighlightBookKey(bookKey, bookTitle)
     return rules.filter { rule ->
+        if (rule.missingPattern) return@filter false
         if (rule.bookKey.isBlank()) rule.id in globalIds
-        else rule.enabled && rule.appliesToBook(bookKey, bookTitle)
+        else rule.enabled && book.matches(rule.bookKey, rule.bookTitle)
     }
 }
 
@@ -88,16 +90,12 @@ internal fun buildEditedHighlightStyle(
     )
 }
 
-internal class HighlightConfigCache<V : Any> {
-    private var input: List<String?>? = null
-    private var snapshot: V? = null
-
-    @Synchronized
-    fun get(current: List<String?>, create: () -> V): V {
-        snapshot?.takeIf { input == current }?.let { return it }
-        return create().also { input = current.toList(); snapshot = it }
-    }
-
-    @Synchronized
-    fun clear() { input = null; snapshot = null }
-}
+internal data class HighlightPreferences(
+    val styles: String,
+    val rules: String,
+    val defaultLight: String,
+    val defaultDark: String,
+    val bookRules: String,
+    val color: String,
+    val font: String,
+)

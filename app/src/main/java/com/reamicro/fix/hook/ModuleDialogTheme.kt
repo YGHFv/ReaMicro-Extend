@@ -3,7 +3,6 @@ package com.reamicro.fix.hook
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -13,19 +12,15 @@ import android.widget.ProgressBar
 import com.reamicro.fix.cloud.api.ApiThemeStore
 
 internal object ModuleDialogTheme {
-    @Volatile private var cachedPalette: Palette? = null
+    fun settingsPalette(context: Context): Palette =
+        EmbeddedHostUi.snapshot(context, preferApplication = true)?.let(::fromHost) ?: fallback(context)
 
-    fun update(palette: Palette) {
-        cachedPalette = palette
-    }
+    fun palette(context: Context): Palette = EmbeddedHostUi.snapshot(context)?.let(::fromHost) ?: fallback(context)
 
-    fun invalidate() {
-        cachedPalette = null
-    }
-
-    fun palette(context: Context): Palette {
-        EmbeddedHostUi.snapshot(context)?.let { return fromHost(it) }
-        val darkHint = inferDarkMode(context)
+    fun fallback(context: Context): Palette {
+        val host = EmbeddedHostUi.hostContext(context)
+        val themedContext = host ?: context
+        val darkHint = inferDarkMode(themedContext, host != null)
         val theme = runCatching { ApiThemeStore.palette(context, darkHint) }.getOrNull()
         if (theme != null &&
             theme.pageBackground.isUsableBackground(darkHint) &&
@@ -45,14 +40,10 @@ internal object ModuleDialogTheme {
                 neutralText = theme.neutralText,
                 destructiveText = theme.destructiveText,
                 dynamic = true,
+                dark = darkHint,
             )
         }
-        cachedPalette?.let { cached ->
-            if (cached.matches(darkHint)) {
-                return cached
-            }
-        }
-        return fallbackPalette(context, darkHint)
+        return fallbackPalette(themedContext, darkHint)
     }
 
     internal fun fromHost(native: HostThemeColors.Snapshot): Palette = Palette(
@@ -73,30 +64,14 @@ internal object ModuleDialogTheme {
 
     private fun fallbackPalette(context: Context, dark: Boolean): Palette {
         val fallback = defaultPalette(dark)
-        val page = themeColorByNames(
-            context,
-            listOf("android:windowBackground", "colorBackground", "android:colorBackground"),
-        )?.takeIf { it.isUsableBackground(dark) } ?: fallback.pageBackground
-        val row = themeColorByNames(
-            context,
-            listOf("colorSurface", "colorSurfaceContainer", "colorSurfaceContainerHigh"),
-        )?.takeIf { it.isUsableBackground(dark) } ?: fallback.rowBackground
-        val title = themeColorByNames(
-            context,
-            listOf("colorOnBackground", "colorOnSurface", "android:textColorPrimary"),
-        )?.takeIf { it.isUsableForeground(dark) } ?: fallback.title
-        val body = themeColorByNames(
-            context,
-            listOf("colorOnSurfaceVariant", "android:textColorSecondary"),
-        )?.takeIf { it.isUsableForeground(dark) } ?: fallback.body
-        val border = themeColorByNames(
-            context,
-            listOf("colorOutlineVariant", "colorSurfaceContainerHighest"),
-        )?.takeIf { it.isUsableBackground(dark) } ?: fallback.border
+        val page = themeColor(context, backgroundAttrs) { it.isUsableBackground(dark) }
+            ?: fallback.pageBackground
+        val title = themeColor(context, intArrayOf(android.R.attr.textColorPrimary)) { it.isUsableForeground(dark) }
+            ?: fallback.title
+        val body = themeColor(context, intArrayOf(android.R.attr.textColorSecondary)) { it.isUsableForeground(dark) }
+            ?: fallback.body
         return fallback.copy(
             pageBackground = page,
-            rowBackground = row,
-            border = border,
             title = title,
             body = body,
             neutralText = title,
@@ -123,37 +98,29 @@ internal object ModuleDialogTheme {
         )
     }
 
-    private fun themeColorByNames(context: Context, names: List<String>): Int? {
-        for (name in names) {
-            resolveThemeColor(context, name)?.let { return it }
+    private val backgroundAttrs = intArrayOf(android.R.attr.windowBackground, android.R.attr.colorBackground)
+
+    private inline fun themeColor(context: Context, attrs: IntArray, accept: (Int) -> Boolean): Int? {
+        val value = TypedValue()
+        for (attr in attrs) {
+            if (!context.theme.resolveAttribute(attr, value, true)) continue
+            val color = when {
+                value.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT -> value.data
+                value.resourceId != 0 -> runCatching { context.getColor(value.resourceId) }.getOrNull()
+                else -> null
+            }
+            if (color != null && accept(color)) return color
         }
         return null
     }
 
-    private fun inferDarkMode(context: Context): Boolean {
-        val systemDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        if (systemDark) return true
-        val activity = context as? Activity
-        if (activity != null) {
-            val content = activity.findViewById<View?>(android.R.id.content)
-            content?.findColorInViewTree()?.let { return it.isDarkColor() }
-            (activity.window?.decorView?.background as? ColorDrawable)
-                ?.color
-                ?.takeIf { Color.alpha(it) > 32 }
-                ?.let { return it.isDarkColor() }
+    private fun inferDarkMode(context: Context, isHost: Boolean): Boolean {
+        if (isHost) {
+            (context as? Activity)?.findViewById<View>(android.R.id.content)
+                ?.findColorInViewTree()?.let { return it.isDarkColor() }
+            themeColor(context, backgroundAttrs) { Color.alpha(it) > 32 }?.let { return it.isDarkColor() }
         }
-        listOf(
-            "android:windowBackground",
-            "colorBackground",
-            "android:colorBackground",
-            "colorSurface",
-        ).forEach { name ->
-            resolveThemeColor(context, name)
-                ?.takeIf { Color.alpha(it) > 32 }
-                ?.let { return it.isDarkColor() }
-        }
-        return false
+        return HostEmbeddedStyle.isDark(context)
     }
 
     private fun View.findColorInViewTree(): Int? {
@@ -166,35 +133,6 @@ internal object ModuleDialogTheme {
             current = current.parent as? View
         }
         return null
-    }
-
-    private fun resolveThemeColor(context: Context, name: String): Int? {
-        val attrId = when {
-            name.startsWith("android:") -> {
-                val androidName = name.substringAfter(':')
-                context.resources.getIdentifier(androidName, "attr", "android")
-            }
-            else -> {
-                context.resources.getIdentifier(name, "attr", context.packageName)
-                    .takeIf { it != 0 }
-                    ?: context.resources.getIdentifier(name, "attr", "com.google.android.material")
-            }
-        }
-        if (attrId == 0) return null
-        val value = TypedValue()
-        if (!context.theme.resolveAttribute(attrId, value, true)) return null
-        return when {
-            value.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT -> value.data
-            value.resourceId != 0 -> runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    context.getColor(value.resourceId)
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.resources.getColor(value.resourceId)
-                }
-            }.getOrNull()
-            else -> null
-        }
     }
 
     data class Palette(
@@ -211,13 +149,7 @@ internal object ModuleDialogTheme {
         val dynamic: Boolean = true,
         val onPrimary: Int = Color.WHITE,
         val dark: Boolean? = null,
-    ) {
-        fun matches(dark: Boolean): Boolean =
-            pageBackground.isUsableBackground(dark) &&
-                rowBackground.isUsableBackground(dark) &&
-                title.isUsableForeground(dark) &&
-                body.isUsableForeground(dark)
-    }
+    )
 }
 
 private fun Int.isUsableBackground(dark: Boolean): Boolean =

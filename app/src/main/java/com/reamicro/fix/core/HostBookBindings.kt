@@ -9,25 +9,24 @@ internal object HostBookBindings {
     @Volatile var current: Symbols? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors(): Map<String, String>? = snapshot?.toMap()
+    fun boundDescriptors(): Map<String, String>? = snapshot
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
         current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
             val result = query(session, false)
-            current = restore(result, loader)
-            snapshot = result
+            current = result.binding
+            snapshot = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro book actions unavailable", it) }
     }
 
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>): Map<String, String> = query(session, true, base)
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>): Map<String, String> = query(session, true, base).values
     private fun query(session: HostQuerySession.Session, force: Boolean,
         base: Map<String, String> = requireNotNull(HostAutoScanner.queriedDescriptors())) =
         session.query(KEY, force, validate = { restore(it, session.loader) }, find = { bridge ->
-            HostBookQueries.query(bridge, session.apk, base,
-                requireNotNull(session.cached("reader.controls") ?: HostReaderFeatures.boundDescriptors()))
-        }).values.toMap()
+            HostBookQueries.query(bridge, session.apk, base, session.dependency("reader.controls"))
+        })
 
     class Symbols internal constructor(val members: HostRuntimeBindings.Members, private val values: Map<String, String>) {
         fun method(key: String) = members.method(key)

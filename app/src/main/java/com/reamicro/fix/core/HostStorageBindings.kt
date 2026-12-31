@@ -22,7 +22,7 @@ internal object HostStorageBindings {
     val presentation get() = contracts["presentation"]
     val library get() = contracts["library"]
     val catalog get() = contracts["catalog"]
-    fun boundDescriptors(): Map<String, Map<String, String>> = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors(): Map<String, Map<String, String>> = snapshots.toMap()
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; contracts = emptyMap(); snapshots = emptyMap()
@@ -31,11 +31,11 @@ internal object HostStorageBindings {
             val base = HostAutoScanner.queriedDescriptors().orEmpty()
             var discovery: HostStorageQueries.Discovery? = null
             for (group in HostStorageQueries.GROUPS) runCatching {
-                var contract: Contract? = null
                 val result = session.query("storage.$group",
-                    validate = { contract = restore(group, it, loader) },
+                    validate = { restore(group, it, loader) },
                     find = { bridge -> (discovery ?: HostStorageQueries.Discovery(bridge, apk, base).also { discovery = it }).query(group) })
-                bound[group] = requireNotNull(contract); values["storage.$group"] = result.values.toMap()
+                bound[group] = result.binding
+                values["storage.$group"] = result.values
                 HookRuntime.log("ReaMicro storage.$group ${if (result.cached) "cached" else "resolved"}")
             }.onFailure { HookRuntime.logError("ReaMicro storage.$group unavailable", it) }
         } }.onFailure { HookRuntime.logError("ReaMicro storage query session unavailable", it) }
@@ -49,7 +49,7 @@ internal object HostStorageBindings {
             session.query(key, true,
                 validate = { restore(group, it, session.loader) },
                 find = { bridge -> (discovery ?: HostStorageQueries.Discovery(bridge, session.apk, base).also { discovery = it }).query(group) }
-            ).values.toMap()
+            ).values
         }
     }
 

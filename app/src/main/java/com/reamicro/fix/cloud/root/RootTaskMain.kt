@@ -5,6 +5,7 @@ import com.reamicro.fix.cloud.local.LocalTaskEngine
 import com.reamicro.fix.cloud.local.LocalTaskKey
 import com.reamicro.fix.cloud.local.LocalTaskRunner
 import com.reamicro.fix.cloud.local.MerchantTransport
+import com.reamicro.fix.cloud.local.TaskRetryNotice
 import com.reamicro.fix.cloud.local.rescheduleLocalTasks
 import org.json.JSONArray
 import org.json.JSONObject
@@ -79,18 +80,20 @@ object RootTaskMain {
         val accountId = request?.optString("accountId").orEmpty()
         val taskType = request?.optString("taskType").orEmpty()
         val key = if (accountId.isNotBlank() && taskType.isNotBlank()) LocalTaskKey(accountId, taskType) else null
-        val network = RootTaskNetwork.preparation { !repository.executionEnabled() }
+        val preparation = RootTaskNetwork.preparation { !repository.executionEnabled() }
         RootTaskLog.begin()
-        RootDirectNetwork.begin()
+        val network = RootDirectNetwork.begin(preparation)
         val completed = try {
             LocalTaskEngine(repository,
-                beforeExecute = { id, task ->
+                beforeExecute = { id, task, attempt ->
                     val transport = if (task.taskType == "traveling_merchant")
                         MerchantTransport.beforeQuery(task, repository.runtimeState(id, task.taskType)) else MerchantTransport.NONE
-                    notifyProgress(repository, id, task.taskType, "waking", transport)
-                    RootDirectNetwork.use(network.ensureReady())
+                    notifyProgress(repository, id, task.taskType, "waking", transport, attempt)
+                    network.prepare()
                 },
-                onExecuting = { id, task, transport -> notifyProgress(repository, id, task.taskType, "running", transport) },
+                onExecuting = { id, task, transport, attempt ->
+                    notifyProgress(repository, id, task.taskType, "running", transport, attempt)
+                },
                 onFinished = { id, task -> notifyProgress(repository, id, task.taskType, "finished") },
             )
                 .runDue(force = request?.optBoolean("force") == true, requested = key,
@@ -173,11 +176,12 @@ object RootTaskMain {
     }
 
     private fun notifyProgress(repository: RootTaskRepository, accountId: String, type: String, phase: String,
-        transport: MerchantTransport = MerchantTransport.NONE) {
+        transport: MerchantTransport = MerchantTransport.NONE, retryAttempt: Int = 0) {
         try {
             RootTaskNotificationDelivery(6_000L, 3L, cancelled = { !repository.executionEnabled() })
                 .deliver(RootTaskNotificationBroadcast(
-                id = "progress:$accountId:$type", title = "", text = "", result = "", items = "",
+                id = "progress:$accountId:$type", title = "", result = "", items = "",
+                text = TaskRetryNotice.forAttempt(retryAttempt)?.prefix.orEmpty(),
                 accountId = accountId, accountLabel = repository.accountLabel(accountId), taskType = type,
                 phase = phase, eventAt = System.currentTimeMillis(),
                 accountGeneration = repository.accountGeneration(accountId),

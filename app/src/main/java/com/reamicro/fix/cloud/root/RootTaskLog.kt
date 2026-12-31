@@ -4,7 +4,10 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import com.reamicro.fix.BuildConfig
+import com.reamicro.fix.association.network.HttpResponseException
 import com.reamicro.fix.cloud.local.LocalTaskRecord
+import com.reamicro.fix.cloud.local.LocalTaskRetry
+import com.reamicro.fix.cloud.local.TaskRetryNotice
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,7 +39,11 @@ internal object RootTaskLog {
 
     fun finish(records: List<LocalTaskRecord>) {
         for (record in records) {
-            capture("TASK", "result", JSONObject().put("type", record.taskType).put("result", record.result))
+            val result = JSONObject().put("type", record.taskType).put("result", record.result)
+            TaskRetryNotice.from(record.message)?.let { retry ->
+                result.put("retryAttempt", retry.number).put("retryLimit", LocalTaskRetry.LIMIT).put("retryStopped", retry.stopped)
+            }
+            capture("TASK", "result", result)
         }
         capture("TASK", "run_end", JSONObject().put("attemptedCount", records.size)
             .put("successCount", records.count { it.result == "success" })
@@ -59,6 +66,7 @@ internal object RootTaskLog {
             .put("gaiError", event.dns?.gaiError ?: JSONObject.NULL)
             .put("errno", event.dns?.errno ?: JSONObject.NULL)
             .put("dnsNetworkHandle", event.dns?.networkHandle ?: JSONObject.NULL)
+            .put("dnsFallbackFromHandle", event.dns?.fallbackFromHandle)
             .put("dnsVpnPresent", event.dns?.vpnPresent ?: JSONObject.NULL)
             .put("dnsIpv4Count", event.dns?.ipv4Count ?: JSONObject.NULL)
             .put("dnsIpv6Count", event.dns?.ipv6Count ?: JSONObject.NULL)
@@ -72,11 +80,25 @@ internal object RootTaskLog {
             } ?: JSONObject.NULL))
     }
 
-    fun requestFailure(url: String, error: Throwable, elapsedMs: Long) {
+    fun networkChanged(previousHandle: Long, preferredHandle: Long?) {
         if (!enabled) return
-        val detail = JSONObject().put("host", runCatching { URI(url).host }.getOrNull().orEmpty())
+        capture("NETWORK", "network_changed", JSONObject()
+            .put("previousNetworkHandle", previousHandle)
+            .put("preferredNetworkHandle", preferredHandle ?: "none"))
+    }
+
+    fun requestFailure(url: String, error: Throwable, elapsedMs: Long, networkHandle: Long?) {
+        if (!enabled) return
+        val uri = runCatching { URI(url) }.getOrNull()
+        val detail = JSONObject().put("host", uri?.host.orEmpty())
             .put("requestElapsedMs", elapsedMs).put("exceptionChain", exceptionChain(error))
+            .put("requestNetworkHandle", networkHandle)
             .put("requestRoute", "direct")
+        if (error is HttpResponseException) detail.put("httpStatus", error.statusCode)
+        when (val operation = uri?.path?.substringAfterLast('/')) {
+            "get-traveling-merchant", "get-traveling-merchant-history", "settle-traveling-merchant",
+            "start-traveling-merchant", "get-taoist-blessing", "pray-taoist-blessing" -> detail.put("operation", operation)
+        }
         // 每轮最多补采一次真实失败时状态，避免诊断把多个失败拖成额外长等待。
         if (!failureProbed && error !is InterruptedException && !Thread.currentThread().isInterrupted) {
             failureProbed = true

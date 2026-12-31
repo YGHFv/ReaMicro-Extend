@@ -10,18 +10,19 @@ internal object HostCrashBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var descriptors: Map<String, String>? = null
-    fun boundDescriptors() = descriptors?.toMap()
+    fun boundDescriptors() = descriptors
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; descriptors = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, false)
-            current = restore(values, loader); descriptors = values
+            val result = query(session, false)
+            current = result.binding
+            descriptors = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro crash reporting query unavailable", it) }
     }
-    fun rescan(session: HostQuerySession.Session) = query(session, true)
+    fun rescan(session: HostQuerySession.Session) = query(session, true).values
     private fun query(session: HostQuerySession.Session, force: Boolean) =
         session.query(KEY, force, validate = { restore(it, session.loader) },
-            find = HostCrashQueries::query).values.toMap()
+            find = HostCrashQueries::query)
     class Contract internal constructor(val guards: List<Pair<Method, Any?>>, val deopt: List<Method>)
     internal fun restore(values: Map<String, String>, loader: ClassLoader): Contract {
         val providers = values.getValue("value:initProviders").toInt().also { check(it in 0..8) }

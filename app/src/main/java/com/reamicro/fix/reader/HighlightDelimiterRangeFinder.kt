@@ -7,8 +7,9 @@ object HighlightDelimiterRangeFinder {
     fun parseDelimiters(pattern: String): Delimiters? {
         val trimmed = pattern.trim()
         if (trimmed.isEmpty()) return null
-        if (trimmed.length % 2 != 0) return Delimiters(trimmed, trimmed)
-        val half = trimmed.length / 2
+        val count = trimmed.codePointCount(0, trimmed.length)
+        if (count % 2 != 0) return Delimiters(trimmed, trimmed)
+        val half = trimmed.offsetByCodePoints(0, count / 2)
         return Delimiters(trimmed.substring(0, half), trimmed.substring(half))
     }
 

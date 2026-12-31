@@ -9,7 +9,6 @@ internal const val LOG_PREFIX = "ReaMicro LSP"
 
 internal const val DIVIDER_KT_CLASS = HostClasses.Host.DIVIDER_KT
 
-internal const val READER_RULE_SHEET_HEIGHT_DP = 355
 internal const val FUNCTION0_CLASS = HostClasses.Kotlin.FUNCTION0
 internal const val FUNCTION1_CLASS = HostClasses.Kotlin.FUNCTION1
 internal const val FUNCTION2_CLASS = HostClasses.Kotlin.FUNCTION2

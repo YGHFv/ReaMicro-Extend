@@ -11,21 +11,23 @@ internal object HostEpubServicesBindings {
     val svg get() = contracts["svg"]
     val css get() = contracts["css"]
     val metadata get() = contracts["metadata"]
-    fun boundDescriptors() = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors() = snapshots.toMap()
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; contracts = emptyMap(); snapshots = emptyMap()
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val found = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
-            contracts = found.mapKeys { it.key.substringAfter('.') }.mapValues { (group, values) -> restore(group, values, loader) }
-            snapshots = found
+            val results = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
+            contracts = results.entries.associate { (key, result) -> key.substringAfter('.') to result.binding }
+            snapshots = results.mapValues { it.value.values }
         } }.onFailure { HookRuntime.logError("ReaMicro EPUB service queries unavailable", it) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, base, true)
-    private fun query(session: HostQuerySession.Session, base: Map<String, String>, force: Boolean): Map<String, Map<String, String>> {
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) =
+        query(session, base, true).mapValues { it.value.values }
+
+    private fun query(session: HostQuerySession.Session, base: Map<String, String>, force: Boolean): Map<String, HostQuerySession.Result<Contract>> {
         return session.collect(QUERY_KEYS) { key ->
             val group = key.substringAfter('.')
             session.query(key, force, validate = { restore(group, it, session.loader) },
-                find = { HostEpubServicesQueries.query(group, it, session.apk, base) }).values.toMap()
+                find = { HostEpubServicesQueries.query(group, it, session.apk, base) })
         }
     }
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {

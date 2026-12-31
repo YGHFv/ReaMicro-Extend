@@ -44,6 +44,7 @@ internal object HostQueryRegistry {
         "reader.fontCompletion",
         "reader.fontFamilies",
         "reader.fontPreview",
+        "reader.fontSheetHeight",
         "reader.highlightDom",
         "reader.highlightText",
         "reader.highlightUi",
@@ -94,4 +95,5 @@ internal object HostQueryRegistry {
         "ui.native",
         "ui.typography",
     )
+    val featureKeys: Set<String> = keys.filterNotTo(linkedSetOf()) { it.startsWith("symbols.") }
 }

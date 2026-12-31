@@ -41,14 +41,12 @@ internal object EmbeddedHostUi {
     private val fontCache=WeakHashMap<ClassLoader,MutableMap<Boolean,Typeface>>()
     @Volatile private var uiFontResolver:(()->Typeface?)?=null
     @Volatile private var uiFontFamilyResolver:((Context)->FontFamily)?=null
-    @Volatile private var materialFontFamilyResolver:((Context, FontFamily)->FontFamily)?=null
     private var typographyWarningReported = false
 
     init {
         ModuleResources.cleanup {
             uiFontResolver = null
             uiFontFamilyResolver = null
-            materialFontFamilyResolver = null
             synchronized(fontCache) { fontCache.clear() }
             typographyStyles = emptyMap()
             textMetrics = TextMetrics()
@@ -59,7 +57,6 @@ internal object EmbeddedHostUi {
     }
     fun bindUiFontResolver(resolver:()->Typeface?){uiFontResolver=resolver}
     fun bindUiFontFamilyResolver(resolver:(Context)->FontFamily){uiFontFamilyResolver=resolver}
-    fun bindMaterialFontFamilyResolver(resolver:(Context,FontFamily)->FontFamily){materialFontFamilyResolver=resolver}
     fun uiFontFamily(context:Context):FontFamily {
         val host=hostContext(context) ?: return FontFamily.Default
         return uiFontFamilyResolver?.invoke(host) ?: HostEmbeddedStyle.fonts(host).serif
@@ -76,9 +73,10 @@ internal object EmbeddedHostUi {
         }
         return null
     }
-    fun snapshot(context: Context): HostThemeColors.Snapshot? {
-        val host=hostContext(context) ?: return null
-        return HostThemeColors.snapshot(host,HostEmbeddedStyle.isDark(host))
+    fun snapshot(context: Context, preferApplication: Boolean = false): HostThemeColors.Snapshot? {
+        val host = hostContext(context) ?: return null
+        if (preferApplication) HostThemeColors.applicationSnapshot()?.let { return it }
+        return HostThemeColors.snapshotOrNull(host, HostEmbeddedStyle.isDark(host))
     }
     fun scale(context: Context): Float = hostContext(context)?.let { StructureBookDetailDividerStyle.scale(it.classLoader) } ?: 1f
     fun dp(context: Context, value: Float): Float = value * scale(context) * context.resources.displayMetrics.density
@@ -173,7 +171,8 @@ internal object EmbeddedHostUi {
         }
     }
     fun thoughtInput(input: EditText) {
-        val context=input.context;val native=snapshot(context) ?: return
+        val context = input.context
+        val native = snapshot(context, preferApplication = true) ?: return
         text(input, "BodyLarge")
         input.backgroundTintList=null
         input.setTextColor(native.roles.getValue("OnBackground"))

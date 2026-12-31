@@ -1,5 +1,7 @@
 package com.reamicro.fix.cloud.api
 
+import com.reamicro.fix.cloud.local.AutoReadTimeLock
+import com.reamicro.fix.cloud.local.nonNegativeLongOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -46,7 +48,7 @@ class CloudTaskManager(client: ApiServerClient) {
             .put("executionMode", cloudTaskExecutionMode(taskType))
             .put("schedule", JSONObject().put("intervalSeconds", scheduleSeconds.coerceAtLeast(60)))
             .put("request", request)
-        return parseCloudTask(client.createTask(body))
+        return parseCloudTask(client.createTask(body).taskData())
     }
 
     fun saveAutomation(
@@ -56,49 +58,50 @@ class CloudTaskManager(client: ApiServerClient) {
         timeOfDay: String,
         request: JSONObject = JSONObject(),
     ): CloudTask {
-        val schedule = cloudAutomationSchedule(taskType, timeOfDay)
-        val taskRequest = request.put("credentialId", credentialId)
+        val body = JSONObject()
+            .put("executionMode", cloudTaskExecutionMode(taskType))
+            .put("enabled", enabled)
+            .put("schedule", cloudAutomationSchedule(taskType, timeOfDay))
+            .put("request", request.put("credentialId", credentialId))
         val existing = list().firstOrNull { it.taskType == taskType && it.credentialId == credentialId }
-        return if (existing == null) {
-            val body = JSONObject()
-                .put("taskType", taskType)
-                .put("executionMode", cloudTaskExecutionMode(taskType))
-                .put("enabled", enabled)
-                .put("schedule", schedule)
-                .put("request", taskRequest)
-            parseCloudTask(client.createTask(body))
+        val response = if (existing == null) {
+            client.createTask(body.put("taskType", taskType))
         } else {
-            parseCloudTask(client.configureTask(existing.id, JSONObject()
-                .put("enabled", enabled)
-                .put("executionMode", cloudTaskExecutionMode(taskType))
-                .put("schedule", schedule)
-                .put("request", taskRequest)))
+            client.configureTask(existing.id, body)
         }
+        val saved = response.confirmedTask(existing?.id, enabled)
+        check(saved.taskType == taskType && saved.credentialId == credentialId) {
+            "云端返回的任务或账号不符，请刷新任务列表"
+        }
+        if (taskType == AutoReadTimeLock.TASK_TYPE) {
+            val books = request.optJSONArray("books")
+            check(saved.books.size == (books?.length() ?: 0) && saved.books.indices.all { index ->
+                saved.books[index].bookId == books?.optJSONObject(index)?.nonNegativeLongOrNull("bookId")
+            }) { "云端返回的书单与所选书籍不符，请刷新任务列表" }
+        }
+        return saved
     }
 
     fun list(): List<CloudTask> {
-        val json = client.listTasks()
-        val items = json.optJSONObject("data")?.optJSONArray("items") ?: JSONArray()
-        return (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::parseCloudTask) }
+        // Only an explicit empty list means there is no existing task to update.
+        val items = client.listTasks().taskData().optJSONArray("items") ?: error("未收到云端任务列表，请刷新后重试")
+        return List(items.length()) { index ->
+            val item = items.optJSONObject(index) ?: error("云端任务列表不完整，请刷新后重试")
+            parseCloudTask(item)
+        }
     }
 
-    fun pause(id: String) = parseCloudTask(client.taskAction(id, "pause"))
-    fun resume(id: String) = parseCloudTask(client.taskAction(id, "resume"))
-    fun cancel(id: String) = parseCloudTask(client.taskAction(id, "cancel"))
+    fun pause(id: String) = client.taskAction(id, "pause").confirmedTask(id, false)
+    fun resume(id: String) = client.taskAction(id, "resume").confirmedTask(id, true)
+    fun cancel(id: String) = parseCloudTask(client.taskAction(id, "cancel").taskData())
 
-    fun runNow(id: String) = parseCloudTask(client.taskAction(id, "run"))
+    fun runNow(id: String) = parseCloudTask(client.taskAction(id, "run").taskData())
 
     fun credentials(): List<ReaMicroCredential> {
-        val items = client.listReaMicroCredentials().optJSONObject("data")?.optJSONArray("items") ?: JSONArray()
-        return (0 until items.length()).mapNotNull { index ->
-            val item = items.optJSONObject(index) ?: return@mapNotNull null
-            ReaMicroCredential(
-                id = item.optString("id"),
-                label = item.optString("label", "阅微账号"),
-                accountId = item.optString("accountId"),
-                updatedAt = item.optLong("updatedAt"),
-                lastVerifyMessage = item.optString("lastVerifyMessage"),
-            )
+        val items = client.listReaMicroCredentials().taskData().optJSONArray("items") ?: error("未收到云端账号列表，请刷新后重试")
+        return List(items.length()) { index ->
+            val item = items.optJSONObject(index) ?: error("云端账号列表不完整，请刷新后重试")
+            item.credential()
         }
     }
 
@@ -107,15 +110,38 @@ class CloudTaskManager(client: ApiServerClient) {
             .put("token", token)
             .put("label", label)
             .put("accountId", accountId))
-        val item = root.optJSONObject("data") ?: root
-        return ReaMicroCredential(
-            id = item.optString("id"),
-            label = item.optString("label", "阅微账号"),
-            accountId = item.optString("accountId"),
-            updatedAt = item.optLong("updatedAt"),
-            lastVerifyMessage = item.optString("lastVerifyMessage"),
-        )
+        val credential = root.taskData().credential()
+        check(accountId.isBlank() || credential.accountId == accountId) { "云端返回的账号不符，请刷新任务列表" }
+        return credential
     }
+}
+
+private fun JSONObject.taskData(): JSONObject {
+    when (optString("code", "OK")) {
+        "OK", "200", "0" -> return optJSONObject("data") ?: this
+        else -> error(optString("message").ifBlank { "云端请求失败，请刷新任务列表" })
+    }
+}
+
+private fun JSONObject.credential(): ReaMicroCredential {
+    val id = opt("id") as? String
+    check(!id.isNullOrBlank()) { "未收到云端账号凭据，请刷新任务列表" }
+    return ReaMicroCredential(
+        id = id,
+        label = optString("label", "阅微账号"),
+        accountId = optString("accountId"),
+        updatedAt = optLong("updatedAt"),
+        lastVerifyMessage = optString("lastVerifyMessage"),
+    )
+}
+
+private fun JSONObject.confirmedTask(expectedId: String?, enabled: Boolean): CloudTask {
+    val data = taskData()
+    val task = parseCloudTask(data)
+    check((expectedId == null || task.id == expectedId) && data.opt("enabled") == enabled) {
+        "云端返回的任务或启用状态不符，请刷新任务列表"
+    }
+    return task
 }
 
 internal fun cloudTaskExecutionMode(@Suppress("UNUSED_PARAMETER") taskType: String): String = "server"
@@ -133,22 +159,24 @@ internal fun cloudAutomationSchedule(taskType: String, timeOfDay: String): JSONO
 
 internal const val TRAVELING_MERCHANT_POLL_SECONDS = 4L * 3_600L
 
-internal fun parseCloudTask(root: JSONObject): CloudTask {
-    val data = root.optJSONObject("data") ?: root
+private fun parseCloudTask(data: JSONObject): CloudTask {
+    val id = data.opt("id") as? String
+    val taskType = data.opt("taskType") as? String
+    check(!id.isNullOrBlank() && !taskType.isNullOrBlank()) { "云端任务信息不完整，请刷新任务列表" }
     val configuration = data.optJSONObject("configuration") ?: JSONObject()
     val booksJson = configuration.optJSONArray("books") ?: JSONArray()
     val books = (0 until booksJson.length()).mapNotNull { index ->
         val item = booksJson.optJSONObject(index) ?: return@mapNotNull null
-        val bookId = item.optLong("bookId", item.optLong("cloudBookId", 0L))
+        val bookId = item.nonNegativeLongOrNull("bookId") ?: item.nonNegativeLongOrNull("cloudBookId") ?: return@mapNotNull null
         if (bookId <= 0L) return@mapNotNull null
         CloudTaskBook(
             bookId = bookId,
-            name = item.optString("name"),
+            name = (item.opt("name") as? String).orEmpty().ifBlank { (item.opt("bookName") as? String).orEmpty() },
         )
     }
     return CloudTask(
-        id = data.optString("id"),
-        taskType = data.optString("taskType"),
+        id = id,
+        taskType = taskType,
         credentialId = data.optString("credentialId"),
         status = data.optString("status"),
         enabled = data.optBoolean("enabled", false),

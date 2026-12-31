@@ -106,8 +106,10 @@ object HostHotReload {
             check(!activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus()) {
                 "阅微窗口已离开前台"
             }
-            val response = activity.contentResolver.call(uri, HotReloadContract.REQUEST, null,
-                Bundle().apply { putBoolean(HotReloadContract.IN_PLACE, true) })
+            val response = activity.contentResolver.call(uri, HotReloadContract.REQUEST, null, Bundle().apply {
+                putBoolean(HotReloadContract.IN_PLACE, true)
+                putInt(HotReloadContract.SCHEMA, HotReloadContract.CURRENT_SCHEMA)
+            })
             requireNotNull(response?.getString(HotReloadContract.ID))
             HookRuntime.logAlways("ReaMicro API102 request submitted pid=${android.os.Process.myPid()}")
         }.onFailure {

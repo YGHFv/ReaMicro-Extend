@@ -206,7 +206,7 @@ internal fun ReaMicroSettingsHook.renderInjectedSettingsScreen(requestedRoute: I
         targetUnit()
     }
     nativeUi.scaffold(topBar, backgroundDim(composer), content, composer)
-    updateModuleDialogTheme(composer)
+    EmbeddedHostUi.captureTypography(composer)
 }
 internal fun ReaMicroSettingsHook.renderHostTopBar(title: String, composer: Any) {
     renderHostTopBar(title, composer) {
@@ -218,24 +218,10 @@ internal fun ReaMicroSettingsHook.renderHostTopBar(title: String, composer: Any,
     invokeAppTopBar(title = title, composer = composer, onBack = onBack)
 }
 
-internal fun ReaMicroSettingsHook.renderReaderSheetTopBar(title: String, composer: Any, onClose: () -> Unit) {
-    val windowInsets = readerSheetWindowInsets(composer)
-    val closeIcon = closeImageVector()
-    invokeAppTopBar(
-        title = title,
-        composer = composer,
-        onBack = onClose,
-        navIcon = closeIcon,
-        windowInsets = windowInsets,
-    )
-}
-
 internal fun ReaMicroSettingsHook.invokeAppTopBar(
     title: String,
     composer: Any,
     onBack: (() -> Unit)?,
-    navIcon: Any? = null,
-    windowInsets: Any? = null,
     actions: Any? = null,
 ) {
     val m = appTopBarMethod()
@@ -245,7 +231,7 @@ internal fun ReaMicroSettingsHook.invokeAppTopBar(
             targetUnit()
         }
     }
-    val args = AppTopBarArguments.forCount(m.parameterCount).plan(title, composer, backProxy, navIcon, windowInsets, actions)
+    val args = AppTopBarArguments.forCount(m.parameterCount).plan(title, composer, backProxy, null, null, actions)
     m.invoke(null, *args)
 }
 
@@ -699,8 +685,9 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
             ),
         )
 
-        val followsGlobal = highlight.bookFollowsGlobalRules(route.bookKey)
-        val enabledGlobalIds = highlight.effectiveGlobalRuleIdsForBook(route.bookKey)
+        val hasBook = route.bookKey.isNotBlank()
+        val enabledGlobalIds = if (hasBook) highlight.globalRulesEnabledForBook(route.bookKey, route.bookTitle) else null
+        val followsGlobal = enabledGlobalIds == null
         val globalRows = buildList {
             add(
                 ActionRow(
@@ -708,10 +695,10 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
                     title = "\u6dfb\u52a0\u5168\u5c40\u89c4\u5219",
                     subtitle = "\u65b0\u589e\u4e00\u6761\u56fa\u5b9a\u6587\u672c\u6216\u6b63\u5219\u9ad8\u4eae\u89c4\u5219",
                     singleLineSubtitle = true,
-                    onClick = { openReaderHighlightRuleDialog(newReaderHighlightRule()) },
+                    onClick = { openNewReaderHighlightRuleDialog() },
                 ),
             )
-            add(
+            if (hasBook) add(
                 ActionRow(
                     key = "reader_plan_global_follow_${route.bookKey.hashCode()}",
                     title = "\u8ddf\u968f\u5168\u5c40",
@@ -722,7 +709,7 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
                             checked = followsGlobal,
                             composer = itemComposer,
                         ) { enabled ->
-                            settings.setReaderHighlightBookFollowsGlobalRules(route.bookKey, enabled)
+                            settings.setReaderHighlightBookFollowsGlobalRules(route.bookKey, route.bookTitle, enabled)
                             bumpReaderHighlightVersion()
                         }
                     },
@@ -735,16 +722,16 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
                         key = "reader_plan_global_rule_${route.bookKey.hashCode()}_${rule.id}",
                         title = rule.name,
                         subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                        trailingContent = { itemComposer ->
+                        trailingContent = if (rule.missingPattern) null else { itemComposer ->
                             renderHostActionSwitch(
                                 key = "reader_plan_global_rule_switch_${route.bookKey.hashCode()}_${rule.id}",
-                                checked = rule.id in enabledGlobalIds,
+                                checked = enabledGlobalIds?.contains(rule.id) ?: rule.enabled,
                                 composer = itemComposer,
                             ) { enabled ->
-                                if (followsGlobal) {
-                                    settings.setReaderHighlightRuleEnabled(rule.id, enabled)
+                                if (hasBook) {
+                                    settings.setReaderHighlightBookGlobalRuleEnabled(route.bookKey, route.bookTitle, rule.id, enabled)
                                 } else {
-                                    settings.setReaderHighlightBookGlobalRuleEnabled(route.bookKey, rule.id, enabled)
+                                    settings.setReaderHighlightRuleEnabled(rule.id, enabled)
                                 }
                                 bumpReaderHighlightVersion()
                             }
@@ -756,7 +743,14 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
             }
         }
 
-        val bookRules = highlight.bookRules(route.bookKey)
+        addLazyItem(lazyListScope, "reader_plan_style_${route.bookKey}".hashCode()) { itemComposer ->
+            renderHostActionCard(styleRows, itemComposer)
+        }
+        addLazyItem(lazyListScope, "reader_plan_global_${route.bookKey}".hashCode()) { itemComposer ->
+            renderHostActionCard(globalRows, itemComposer)
+        }
+        if (!hasBook) return@functionProxy targetUnit()
+        val bookRules = highlight.bookRules(route.bookKey, route.bookTitle)
         val bookRows = buildList {
             add(
                 ActionRow(
@@ -764,11 +758,7 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
                     title = "\u6dfb\u52a0\u672c\u4e66\u89c4\u5219",
                     subtitle = "\u65b0\u589e\u672c\u4e66\u56fa\u5b9a\u6587\u672c\u6216\u6b63\u5219\u9ad8\u4eae\u89c4\u5219",
                     singleLineSubtitle = true,
-                    onClick = {
-                        openReaderHighlightRuleDialog(
-                            newReaderHighlightRule(route.bookKey, route.bookTitle),
-                        )
-                    },
+                    onClick = { openNewReaderHighlightRuleDialog(route.bookKey, route.bookTitle) },
                 ),
             )
             bookRules.forEach { rule ->
@@ -777,7 +767,7 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
                         key = "reader_plan_book_rule_${rule.id}",
                         title = rule.name,
                         subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                        trailingContent = { itemComposer ->
+                        trailingContent = if (rule.missingPattern) null else { itemComposer ->
                             renderHostActionSwitch(
                                 key = "reader_plan_book_rule_switch_${rule.id}",
                                 checked = rule.enabled,
@@ -803,12 +793,6 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
                 )
             }
         }
-        addLazyItem(lazyListScope, "reader_plan_style_${route.bookKey}".hashCode()) { itemComposer ->
-            renderHostActionCard(styleRows, itemComposer)
-        }
-        addLazyItem(lazyListScope, "reader_plan_global_${route.bookKey}".hashCode()) { itemComposer ->
-            renderHostActionCard(globalRows, itemComposer)
-        }
         addLazyItem(lazyListScope, "reader_plan_book_${route.bookKey}".hashCode()) { itemComposer ->
             renderHostActionCard(bookRows, itemComposer)
         }
@@ -817,18 +801,6 @@ internal fun ReaMicroSettingsHook.renderReaderCompletionPlanContent(
     renderHostLazyColumn(innerPaddings, listContent, composer)
 }
 
-internal fun ReaMicroSettingsHook.renderReaderSheetBackHandler(composer: Any, onClose: () -> Unit) {
-    val back = functionProxy("ReaderHighlightRulesSheetBack", FUNCTION0_CLASS) {
-        onClose()
-        targetUnit()
-    }
-    renderReaderSheetNavigationBackHandler(composer, back)
-    nativeUi.backHandler(true, back, composer)
-}
-
-internal fun ReaMicroSettingsHook.renderReaderSheetNavigationBackHandler(composer: Any, back: Any) {
-    requireNotNull(com.reamicro.fix.core.HostHighlightUiBindings.current).sheetNavigationBack(composer, back)
-}
 internal fun ReaMicroSettingsHook.renderCloudCompletionSettingsContent(innerPaddings: Any, composer: Any) {
     val listContent = functionProxy("CloudCompletionList", FUNCTION1_CLASS) { args ->
         val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
@@ -1724,7 +1696,7 @@ internal fun ReaMicroSettingsHook.addLazyItem(lazyListScope: Any, key: Int, item
     nativeUi.addItem(lazyListScope, itemKey ?: "reamicro-$key", content)
 }
 internal fun ReaMicroSettingsHook.settingsCardModifier(composer: Any, backgroundOverride: Long? = null): Any {
-    updateModuleDialogTheme(composer)
+    EmbeddedHostUi.captureTypography(composer)
     val ui = requireNotNull(com.reamicro.fix.core.HostUiBindings.current)
     val scheme = colorScheme(composer)
     return nativeUi.card(modifierInstance(), backgroundOverride ?: ui.call("backgroundAuto", scheme) as Long,

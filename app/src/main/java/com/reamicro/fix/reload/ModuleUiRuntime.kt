@@ -2,15 +2,18 @@ package com.reamicro.fix.reload
 
 import android.os.Looper
 import android.view.View
+import androidx.collection.ObjectList
 import androidx.compose.runtime.snapshots.ObserverHandle
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.text.intl.LocaleList
 import com.highcapable.kavaref.condition.type.Modifiers
 import com.reamicro.fix.core.HostMembers
 import com.reamicro.fix.core.HostMethodParameters
 import com.reamicro.fix.xposed.HookRuntime
-import java.lang.reflect.Modifier
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -47,8 +50,7 @@ internal object ModuleUiRuntime {
     private var coroutineThreadLocal: ThreadLocal<*>? = null
     private var eventLoopActive: Method? = null
     private var eventLoopEmpty: Method? = null
-    private var composeViews: Any? = null
-    private var composeViewCount: Method? = null
+    private var composeViews: ObjectList<*>? = null
     private var propertiesCallbackField: Field? = null
     private val propertiesCallback = Runnable { }
     @Volatile private var mainEventLoop: Any? = null
@@ -164,7 +166,7 @@ internal object ModuleUiRuntime {
             val loader = requireNotNull(ModuleUiRuntime::class.java.classLoader)
             check(Snapshot::class.java.classLoader === loader) { "Compose runtime is shared with another ClassLoader" }
             check(kotlinx.coroutines.Job::class.java.classLoader === loader) { "Coroutine runtime is shared with another ClassLoader" }
-            val uiDispatcher = Class.forName("androidx.compose.ui.platform.AndroidUiDispatcher", false, loader)
+            val uiDispatcher = AndroidUiDispatcher::class.java
             check(uiDispatcher.classLoader === loader)
             composeMain = requireNotNull(members.field(uiDispatcher, "Main\$delegate")).get(null) as Lazy<*>
             val manager = Class.forName("androidx.compose.ui.platform.GlobalSnapshotManager", false, loader)
@@ -233,7 +235,7 @@ internal object ModuleUiRuntime {
         val selectedText = Class.forName(
             "androidx.compose.foundation.text.selection.SelectedTextType", false, loader,
         )
-        val locales = Class.forName("androidx.compose.ui.text.intl.LocaleList", false, loader)
+        val locales = LocaleList::class.java
         val factory = Class.forName(
             "androidx.compose.foundation.text.selection.PlatformSelectionBehaviors_androidKt", false, loader,
         )
@@ -259,8 +261,11 @@ internal object ModuleUiRuntime {
             returnType(implementation)
             parameters(*parameters.toTypedArray())
         }
-        check(callers.size == 1) { "Module text-classifier factory is ambiguous" }
-        check(HookRuntime.deoptimize(callers.single())) { "Cannot deoptimize module text-classifier factory" }
+        check(callers.isNotEmpty()) { "Module text-classifier factory is missing" }
+        // R8 can add a forwarding method with the same signature as the factory.
+        for (caller in callers) {
+            check(HookRuntime.deoptimize(caller)) { "Cannot deoptimize module text-classifier factory" }
+        }
     }
 
     private fun prepareRuntimeInspection(loader: ClassLoader) {
@@ -287,14 +292,11 @@ internal object ModuleUiRuntime {
         check(callback.get(null) == null) { "Compose system-properties observer already registered" }
         val views = requireNotNull(members.field(view, "composeViews"))
         check(Modifier.isStatic(views.modifiers))
-        val list = requireNotNull(views.get(null))
-        val size = requireNotNull(members.method(list.javaClass, "getSize", HostMethodParameters.Exact(emptyList())))
-        check(size.returnType == Int::class.javaPrimitiveType)
-        check(synchronized(list) { size.invoke(list) == 0 }) { "Compose view already attached" }
+        val list = views.get(null) as ObjectList<*>
+        check(synchronized(list) { list.isEmpty() }) { "Compose view already attached" }
         callback.set(null, propertiesCallback)
         propertiesCallbackField = callback
         composeViews = list
-        composeViewCount = size
     }
 
     /** Called on main after owner cancellation; the reference is checked again immediately before retirement. */
@@ -341,7 +343,7 @@ internal object ModuleUiRuntime {
             return "模块界面的系统属性监听发生变化"
         }
         composeViews?.let { list ->
-            if (synchronized(list) { composeViewCount?.invoke(list) != 0 }) {
+            if (synchronized(list) { list.isNotEmpty() }) {
                 return "模块 Compose 窗口仍在退出"
             }
         }
@@ -390,7 +392,6 @@ internal object ModuleUiRuntime {
         defaultExecutorThread = null
         composeMain = null
         composeViews = null
-        composeViewCount = null
         propertiesCallbackField = null
         // Keep started claimed until this ClassLoader is discarded; no global manager may restart.
         snapshotStarted = null

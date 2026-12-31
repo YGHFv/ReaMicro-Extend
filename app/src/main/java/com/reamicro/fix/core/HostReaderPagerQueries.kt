@@ -12,8 +12,31 @@ internal object HostReaderPagerQueries {
     private const val P = "app.zhendong.reamicro."
     private fun List<MethodData>.one(role: String) = distinctBy { it.descriptor }.singleOrNull()
         ?: error("Reader pager $role is missing or ambiguous")
-    private fun ClassData.isA(parent: ClassData): Boolean = name == parent.name ||
+    private fun ClassData.isA(parent: String): Boolean = name == parent ||
         interfaces.any { it.isA(parent) } || superClass?.isA(parent) == true
+
+    fun effects(bridge: DexKitBridge, composer: String, roles: List<String>): List<MethodData> =
+        bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().modifiers(Modifier.STATIC)
+            .returnType("void").paramCount(roles.size + 2, 13))).filter { method ->
+            val params = method.paramTypeNames
+            params.last() == "int" && params[params.size - 2] == composer &&
+                roles.last() in params && params.filter { it in roles } == roles
+        }
+
+    fun swipeEffect(effects: List<MethodData>, swipeDeps: String, pagerName: () -> String?): MethodData {
+        // Translate and Cover can share an overlay. The shorter signature without a
+        // style or PagerState belongs to the separate curl controller.
+        val candidates = effects.filter { it.paramTypeNames.indexOf(swipeDeps) == it.paramCount - 4 }
+        val shared = candidates.filter { candidate ->
+            val style = candidate.paramTypes[candidate.paramCount - 3]
+            style.superClass?.name == "java.lang.Enum" && style.methods.any {
+                it.isStaticInitializer && it.usingStrings.containsAll(listOf("Translate", "Cover"))
+            }
+        }
+        if (shared.isNotEmpty()) return shared.one("shared overlay and translate")
+        val pager = requireNotNull(pagerName()) { "Missing reader PagerState" }
+        return candidates.filter { it.paramTypes[it.paramCount - 3].isA(pager) }.one("swipe effects with pager")
+    }
 
     fun query(bridge: DexKitBridge, apk: String, base: Map<String, String>): Map<String, String> = buildMap {
         val flow = HostDexCalls(apk)
@@ -37,55 +60,34 @@ internal object HostReaderPagerQueries {
             .usingEqStrings("SwipePagerDeps(getVirtualPage="))).filter { it.paramCount == 0 && it.returnTypeName == "java.lang.String" }
             .one("swipe dependencies").declaredClass)
         put("class:swipeDeps", swipeDeps.descriptor)
-        val effects = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().returnType("void").paramCount(9, 13)))
-            .filter { Modifier.isStatic(it.modifiers) &&
-                it.paramTypeNames.filter { p -> p in listOf(receiver.name, model.name, flows.name, actions.name, deps.name, swipeDeps.name) } ==
-                    listOf(receiver.name, model.name, flows.name, actions.name, deps.name, swipeDeps.name) &&
-                it.paramTypeNames.takeLast(2) == listOf(composer.name, "int") }
-        for ((role, suffix) in listOf("swipe" to emptyList(), "overlay" to listOf("int", "boolean", function1.name, function1.name, function2.name),
-            "static" to listOf("int", function1.name, function1.name, function0.name))) {
-            val candidates = effects.filter {
-                val tail = it.paramTypeNames.drop(it.paramTypeNames.indexOf(swipeDeps.name) + 1).dropLast(2)
-                if (role == "swipe") tail.isEmpty() || (tail.size == 1 && it.paramTypes[it.paramCount - 3].isA(pager))
-                else tail == suffix || (role == "overlay" && tail == listOf("int", "boolean", function1.name, function2.name))
-            }
-            val legacy = if (role == "swipe") candidates.filter {
-                it.paramCount == 9 && it.paramTypes[it.paramCount - 3].isA(pager)
-            } else emptyList()
-            val effect = method(role, legacy.ifEmpty { candidates }.one("$role effects"))
+        val effects = effects(bridge, composer.name,
+            listOf(receiver.name, model.name, flows.name, actions.name, deps.name, swipeDeps.name))
+        fun tail(vararg parameters: String) = effects.filter {
+            val params = it.paramTypeNames
+            params.subList(params.indexOf(swipeDeps.name) + 1, params.size - 2) == parameters.asList()
+        }
+        val overlay = (tail("int", "boolean", function1.name, function1.name, function2.name) +
+            tail("int", "boolean", function1.name, function2.name)).one("overlay effects")
+        val static = tail("int", function1.name, function1.name, function0.name)
+        val swipe = swipeEffect(effects, swipeDeps.name) { pager.name }
+        for ((role, effect) in listOf("swipe" to swipe, "overlay" to overlay,
+            "static" to static.one("static effects"))) {
+            method(role, effect)
             index("$role.owner", effect.paramTypeNames.indices.single { effect.paramTypeNames[it] == receiver.name })
             index("$role.model", effect.paramTypeNames.indices.single { effect.paramTypeNames[it] == model.name })
-            val modern = role == "swipe" && effect.paramTypeNames.indexOf(swipeDeps.name) == effect.paramCount - 3
-            if (modern) {
-                put("value:swipe.native", "true")
-                index("swipe.current", -1)
-                val render = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
-                    .paramCount(12).returnType("void"))).filter {
-                    it.paramCount == 12 && it.paramTypeNames.take(9) ==
-                        listOf("int", "int", "boolean", "int", function1.name,
-                            function2.name, function2.name, function2.name, function0.name) &&
-                        it.paramTypeNames.takeLast(2) == listOf(composer.name, "int")
-                }.one("native swipe render")
-                val callback = render.callers.filter { Modifier.isPublic(it.modifiers) &&
-                    !Modifier.isStatic(it.modifiers) && it.paramTypeNames == List(2) { "java.lang.Object" } &&
-                    it.declaredClass?.methods?.any { ctor -> ctor.isConstructor &&
-                        ctor.paramTypeNames.containsAll(listOf(receiver.name, model.name, swipeDeps.name)) } == true }
-                    .one("native swipe content")
-                val ctor = callback.declaredClass!!.methods.filter { it.isConstructor &&
-                    it.paramTypeNames.containsAll(listOf(receiver.name, model.name, swipeDeps.name)) }
-                    .one("native swipe content capture")
-                method("swipe.content", callback)
-                method("swipe.render", render)
-                for ((key, cls) in listOf("owner" to receiver, "model" to model)) {
-                    val slot = ctor.paramTypeNames.indices.single { ctor.paramTypeNames[it] == cls.name }
-                    put("field:swipe.content.$key", flow.writes(ctor.descriptor).single {
-                        it.receiver == HostDexCalls.Parameter(0) && it.value == HostDexCalls.Parameter(slot + 1)
-                    }.field)
+            if (role == "swipe") {
+                val slot = effect.paramCount - 3
+                if (effect.paramTypes[slot].superClass?.name == "java.lang.Enum") {
+                    check(effect.invokes.any { it.descriptor == overlay.descriptor })
+                    index("swipe.style", slot)
+                } else {
+                    index("swipe.current", slot)
                 }
-            } else index("$role.current", effect.paramTypeNames.indices.single {
-                if (role == "swipe") effect.paramTypes[it].isA(pager)
-                else it < effect.paramCount - 2 && effect.paramTypeNames[it] == "int"
-            })
+            } else {
+                index("$role.current", effect.paramTypeNames.indices.single {
+                    it < effect.paramCount - 2 && effect.paramTypeNames[it] == "int"
+                })
+            }
         }
         val shelf = known(P + "ui.home.BookshelfScreenKt", "BookshelfPage-NpZTi58")
         method("current", shelf.invokes.filter { !Modifier.isStatic(it.modifiers) && it.className == pager.name &&

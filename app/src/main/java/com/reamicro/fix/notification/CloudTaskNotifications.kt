@@ -18,6 +18,7 @@ import android.net.Uri
 import com.reamicro.fix.cloud.local.CourtyardCare
 import com.reamicro.fix.cloud.local.LocalTaskRunner
 import com.reamicro.fix.cloud.local.MerchantTransport
+import com.reamicro.fix.cloud.local.TaskRetryNotice
 import com.reamicro.fix.logging.ModuleAndroidLog
 
 object CloudTaskNotifications {
@@ -333,17 +334,18 @@ object CloudTaskNotifications {
         fullTitle: String,
         outerGlow: Boolean,
         merchantTransport: MerchantTransport = MerchantTransport.NONE,
+        retry: TaskRetryNotice? = null,
     ): HyperFocusProtocolV3.Payload {
         val spec = LiveNotificationRenderer.taskProgressLiveSpec(phase)
         val compactTitle = IslandStatusCopy.compactTaskIslandTitle(fullTitle, taskType)
         return HyperFocusProtocolV3.Payload(
             template = HyperFocusProtocolV3.CardTemplate.MULTI_PROGRESS,
             title = compactTitle,
-            content = IslandStatusCopy.taskProgressContent(phase, taskType),
-            shortText = spec.shortText,
+            content = retry?.prefix.orEmpty() + IslandStatusCopy.taskProgressContent(phase, taskType),
+            shortText = retry?.shortText ?: spec.shortText,
             islandLeftText = LiveNotificationRenderer.taskIslandLeftLabel(taskType),
             ticker = compactTitle,
-            progressTitle = IslandStatusCopy.taskProgressBarTitle(phase, taskType, spec.progressInTotal),
+            progressTitle = retry?.title ?: IslandStatusCopy.taskProgressBarTitle(phase, taskType, spec.progressInTotal),
             progressPoints = 2,
             progress = spec.progressInTotal,
             isOngoing = true,
@@ -357,8 +359,9 @@ object CloudTaskNotifications {
     }
 
     internal fun progress(context: Context, accountId: String, accountLabel: String, taskType: String, phase: String,
-        merchantTransport: MerchantTransport = MerchantTransport.NONE) {
-        val update = intent("", "", "", "", accountId = accountId, accountLabel = accountLabel, taskType = taskType,
+        merchantTransport: MerchantTransport = MerchantTransport.NONE, retryAttempt: Int = 0) {
+        val prefix = TaskRetryNotice.forAttempt(retryAttempt)?.prefix.orEmpty()
+        val update = intent("", "", prefix, "", accountId = accountId, accountLabel = accountLabel, taskType = taskType,
             merchantTransportType = merchantTransport.name)
             .putExtra(EXTRA_ACCOUNT_GENERATION, com.reamicro.fix.cloud.local.LocalTaskStore { context }.accountGeneration(accountId))
             .putExtra(EXTRA_PHASE, phase).putExtra(EXTRA_EVENT_AT, System.currentTimeMillis().toString())
@@ -401,11 +404,12 @@ object CloudTaskNotifications {
                 if (!ModuleNotificationPermission.canPost(context, channelId)) return false
                 val label = intent.getStringExtra(EXTRA_ACCOUNT_LABEL).orEmpty().ifBlank { accountId }
                 val transport = MerchantTransport.from(intent.getStringExtra(MerchantTransport.TYPE))
+                val retry = TaskRetryNotice.from(intent.getStringExtra(EXTRA_TEXT).orEmpty())
                 fun send() {
                     if (NotificationDismissals.isDismissed(context, dismissalToken)) return
                     val notification = buildTaskProgress(
                         context, channelId, config, taskType, phase, dismissalToken,
-                        accountId, label, transport,
+                        accountId, label, transport, retry = retry,
                     )
                     manager.notify(tag, BASE_NOTIFICATION_ID, notification)
                 }
@@ -432,10 +436,11 @@ object CloudTaskNotifications {
         label: String,
         merchantTransport: MerchantTransport,
         timeoutMs: Long = 15 * 60_000L,
+        retry: TaskRetryNotice? = null,
     ): Notification {
         val progressSpec = LiveNotificationRenderer.taskProgressLiveSpec(phase)
         val progressGlyph = IslandGlyphMotion.forTaskProgress(taskType, merchantTransport, progressSpec.badgeKind)
-        val progressBody = IslandStatusCopy.taskProgressContent(phase, taskType)
+        val progressBody = retry?.prefix.orEmpty() + IslandStatusCopy.taskProgressContent(phase, taskType)
         val title = LocalTaskRunner.localTaskTitle(taskType)
         val fullTitle = if (label.isBlank()) title else "$label · $title"
         val tapIntent = contentIntent(context, accountId)
@@ -481,7 +486,7 @@ object CloudTaskNotifications {
         }
         when (config.style) {
             NotificationStyle.LIVE_ACTIVITY -> {
-                val liveChip = LiveNotificationRenderer.taskProgressLiveChipText(taskType, phase)
+                val liveChip = retry?.shortText ?: LiveNotificationRenderer.taskProgressLiveChipText(taskType, phase)
                 builder
                     .setContentText(progressBody)
                     .addAction(Notification.Action.Builder(null, "查看记录", tapIntent).build())
@@ -508,7 +513,7 @@ object CloudTaskNotifications {
                 }
             }
             NotificationStyle.MI_ISLAND -> {
-                val payload = progressIslandPayload(taskType, phase, fullTitle, config.miIslandOuterGlow, merchantTransport)
+                val payload = progressIslandPayload(taskType, phase, fullTitle, config.miIslandOuterGlow, merchantTransport, retry)
                 builder.addExtras(HyperFocusProtocolV3.buildExtrasBundle(context, payload))
             }
             NotificationStyle.STANDARD -> Unit

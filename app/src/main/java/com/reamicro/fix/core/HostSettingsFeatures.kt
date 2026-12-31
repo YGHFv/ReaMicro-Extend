@@ -16,7 +16,7 @@ internal object HostSettingsFeatures {
     @Volatile internal var initializationAttempted: Boolean = false
         private set
     @Volatile private var descriptors: Map<String, String>? = null
-    internal fun boundDescriptors(): Map<String, String>? = descriptors?.toMap()
+    internal fun boundDescriptors(): Map<String, String>? = descriptors
 
     class Symbols internal constructor(
         val root: Method,
@@ -50,12 +50,11 @@ internal object HostSettingsFeatures {
         var bound: Map<String, String>? = null
         current = runCatching {
             HostQuerySession.use(loader, apkPath, dataDir) { session ->
-                var restored: Symbols? = null
                 val result = session.query("settings.entry",
-                    validate = { restored = restore(it, loader) }, find = { query(it, apkPath) })
+                    validate = { restore(it, loader) }, find = { query(it, apkPath) })
                 HookRuntime.log("ReaMicro settings entry ${if (result.cached) "cached" else "resolved"}")
-                bound = result.values.toMap()
-                requireNotNull(restored)
+                bound = result.values
+                result.binding
             }
         }.onFailure { HookRuntime.logError("ReaMicro settings entry query unavailable", it) }.getOrNull()
         descriptors = bound.takeIf { current != null }

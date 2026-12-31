@@ -9,29 +9,28 @@ internal object HostManualEditBindings {
     @Volatile var unlock: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshots: Map<String, Map<String, String>> = emptyMap()
-    fun boundDescriptors() = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors() = snapshots.toMap()
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; publisher = null; unlock = null; snapshots = emptyMap()
         val resolved = linkedMapOf<String, Map<String, String>>()
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
             for (key in QUERY_KEYS) runCatching {
-                val values = query(session, key, false, requireNotNull(HostUiBindings.boundDescriptors()),
+                val result = query(session, key, false, requireNotNull(HostUiBindings.boundDescriptors()),
                     HostAssociationBindings.boundDescriptors().orEmpty(),
                     HostRuntimeBindings.boundDescriptors()["runtime.navigation"].orEmpty())
-                val result = restore(key, values, loader)
-                if (key == "manual.publisher") publisher = result else unlock = result
-                resolved[key] = values
+                if (key == "manual.publisher") publisher = result.binding else unlock = result.binding
+                resolved[key] = result.values
             }.onFailure { HookRuntime.logError("ReaMicro $key unavailable", it) }
         } }.onFailure { HookRuntime.logError("ReaMicro manual editor query session unavailable", it) }
         snapshots = resolved
     }
     fun rescan(session: HostQuerySession.Session, ui: Map<String, String>, association: Map<String, String>,
-        navigation: Map<String, String>) = session.collect(QUERY_KEYS) { query(session, it, true, ui, association, navigation) }
+        navigation: Map<String, String>) = session.collect(QUERY_KEYS) { query(session, it, true, ui, association, navigation).values }
     private fun query(session: HostQuerySession.Session, key: String, force: Boolean, ui: Map<String, String>,
         association: Map<String, String>, navigation: Map<String, String>) =
         session.query(key, force, validate = { restore(key, it, session.loader) },
-            find = { HostManualEditQueries.query(key.substringAfter('.'), it, session.apk, ui, association, navigation) }).values.toMap()
+            find = { HostManualEditQueries.query(key.substringAfter('.'), it, session.apk, ui, association, navigation) })
 
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun method(role: String) = members.method(role)

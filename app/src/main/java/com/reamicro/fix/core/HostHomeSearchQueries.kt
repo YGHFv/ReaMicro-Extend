@@ -36,7 +36,8 @@ internal object HostHomeSearchQueries {
         check(close.isA(event))
         val dispatch = save("dispatch", home.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
             it.paramTypeNames == listOf(event.name) && it.returnTypeName == "void" }.one("event dispatcher"))
-        check(dispatch.descriptor in flow.referencingType(search.descriptor) && dispatch.descriptor in flow.referencingType(close.descriptor))
+        val dispatchUses = flow.typeReferenceCheck(dispatch.descriptor)
+        check(dispatchUses(search.descriptor) && dispatchUses(close.descriptor))
         save("entry", home.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) && it.paramCount == 1 &&
             it.returnTypeName == "void" && it.invokes.any { call -> call.descriptor == dispatch.descriptor } }.one("intent entry"))
         val taps = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().name("toString").paramCount(0)
@@ -44,7 +45,7 @@ internal object HostHomeSearchQueries {
             .mapNotNull { it.declaredClass }.distinctBy { it.descriptor }.filter { it.isA(event) &&
                 it.fields.count { f -> !Modifier.isStatic(f.modifiers) && f.typeName == cloud.name } == 1 }
         val tap = cls("tap", taps.single())
-        check(dispatch.descriptor in flow.referencingType(tap.descriptor))
+        check(dispatchUses(tap.descriptor))
         save("tap", tap.methods.filter { it.isConstructor && it.paramTypeNames == listOf(cloud.name) }.one("cloud tap constructor"))
         field("tap.book", tap.fields.single { !Modifier.isStatic(it.modifiers) && it.typeName == cloud.name }.descriptor)
         val records = HostRecordQueries.query(apk, mapOf("class:state" to state.descriptor, "class:search" to search.descriptor))

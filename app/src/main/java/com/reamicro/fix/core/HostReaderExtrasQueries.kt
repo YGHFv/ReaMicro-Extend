@@ -11,7 +11,8 @@ import org.luckypray.dexkit.result.MethodData
 
 /** Reader extras bind behavior and data flow from the current APK, independently per feature. */
 internal object HostReaderExtrasQueries {
-    val GROUPS = listOf("autoPage", "fontFamilies", "fontCompletion", "fontPreview", "importOverwrite", "importMetadata", "virtualPageGuard")
+    val GROUPS = listOf("autoPage", "fontFamilies", "fontCompletion", "fontPreview", "fontSheetHeight", "importOverwrite", "importMetadata", "virtualPageGuard")
+    val FONT_SHEETS = listOf("EpubFamily", "BuildInFamily", "UserFamily")
     private const val VM = "app.zhendong.reamicro.ui.reader.ReaderViewModel"
     private const val PROVIDER = "org.epub.FontProvider"
     private const val FAMILY = "androidx.compose.ui.text.font.FontFamily"
@@ -23,7 +24,12 @@ internal object HostReaderExtrasQueries {
     private const val IDENTIFIER = "org.epub.structure.metadata.Identifier"
     private fun List<MethodData>.one(label: String) = distinctBy { it.descriptor }.singleOrNull()
         ?: error("$label: expected one method, found ${distinctBy { it.descriptor }.map { it.descriptor }}")
-    class Discovery(private val bridge: DexKitBridge, private val apk: String, private val base: Map<String, String>) {
+    class Discovery(
+        private val bridge: DexKitBridge,
+        private val session: HostQuerySession.Session,
+        private val base: Map<String, String>,
+    ) {
+        private val apk = session.apk
         private val flow by lazy { HostDexCalls(apk) }
         private fun known(logical: String) = requireNotNull(bridge.getClassData(base.getValue("class:$logical")))
         private fun method(value: String) = requireNotNull(bridge.getMethodData(value))
@@ -70,6 +76,7 @@ internal object HostReaderExtrasQueries {
             "fontFamilies" -> fontFamilies(this)
             "fontCompletion" -> fontCompletion(this)
             "fontPreview" -> fontPreview(this)
+            "fontSheetHeight" -> fontSheetHeight(this)
             "importOverwrite" -> importOverwrite(this)
             "importMetadata" -> importMetadata(this)
             "virtualPageGuard" -> virtualPages(this)
@@ -130,6 +137,57 @@ internal object HostReaderExtrasQueries {
                 candidate.returnTypeName == family.name && candidate.usingFields.any { it.field.descriptor == songField } &&
                 candidate.usingFields.map { it.field }.filter { it.declaredClassName == provider.name && it.typeName == family.name }
                     .distinctBy { it.descriptor }.size == 2 }.one("original built-in song family"))
+        }
+
+        private fun fontSheetHeight(out: Output) {
+            val ui = session.dependency(HostUiBindings.KEY)
+            val height = out.method("height", method(ui.getValue("method:height")))
+            val dp = out.method("dpInt", method(ui.getValue("method:dpInt")))
+            val receiver = out.type("receiver", known("app.zhendong.reamicro.arch.MVIViewModel"))
+            val book = out.type("book", known(BOOK))
+            val composer = out.type("composer", known("androidx.compose.runtime.Composer"))
+            val function3 = out.type("function3", known("kotlin.jvm.functions.Function3"))
+            val sheet = base.getValue("field:app.zhendong.reamicro.ui.reader.ReaderUiState#sheetStatus")
+            val status = out.type("status", requireNotNull(bridge.getFieldData(sheet)).type)
+            for (role in FONT_SHEETS) {
+                val identity = anchor(role).filter {
+                    it.paramCount == 0 && it.returnTypeName == "java.lang.String" &&
+                        it.declaredClass?.let { type -> isSubtype(type, status) } == true
+                }.one("$role sheet")
+                val singleton = requireNotNull(identity.declaredClass)
+                val instance = singleton.fields.single { Modifier.isStatic(it.modifiers) && it.typeName == singleton.name }
+                val params = listOf(receiver.name, status.name) + (if (role == "EpubFamily") listOf(book.name) else emptyList()) +
+                    listOf(composer.name, "int")
+                val root = out.method("root.$role", instance.readers.filter {
+                    Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" && it.paramTypeNames == params
+                }.one("$role root"))
+                val ctor = root.invokes.filter { it.isConstructor && it.declaredClass?.let { type -> isSubtype(type, function3) } == true }
+                    .one("$role content constructor")
+                val closure = requireNotNull(ctor.declaredClass)
+                val body = out.method("body.$role", closure.methods.filter { candidate ->
+                    candidate.isMethod && !Modifier.isStatic(candidate.modifiers) &&
+                        candidate.paramTypeNames == List(3) { "java.lang.Object" } && candidate.returnTypeName == "java.lang.Object" &&
+                        candidate.usingFields.any { it.field.descriptor == instance.descriptor }
+                }.one("$role body"))
+                body.callers.filter { it.isMethod }.distinctBy { it.descriptor }.forEachIndexed { i, caller ->
+                    out.method("body.$role.caller.$i", caller)
+                }
+                // R8 can merge closures and store both captures as Object. Resolve the casts in that body.
+                val casts = flow.casts(body.descriptor)
+                fun capture(name: String, kind: ClassData) {
+                    val fields = closure.fields.filter { !Modifier.isStatic(it.modifiers) && it.typeName == kind.name }.map { it.descriptor } +
+                        casts.filter { it.type == kind.descriptor }.mapNotNull { (it.value as? HostDexCalls.Field)?.descriptor }
+                    out.field("body.$role.$name", fields.distinct().single())
+                }
+                capture("status", status)
+                capture("owner", receiver)
+                val heights = flow.calls(body.descriptor).filter { it.descriptor == height.descriptor }.map { call ->
+                    val density = call.arguments.last() as? HostDexCalls.Call ?: error("$role height has no density conversion")
+                    check(density.descriptor == dp.descriptor)
+                    (density.arguments.single() as? HostDexCalls.Literal)?.value ?: error("$role height has no literal")
+                }
+                out.value("body.$role.height", heights.distinct().single().toInt())
+            }
         }
 
         private fun fontPreview(out: Output) {

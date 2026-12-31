@@ -23,7 +23,7 @@ internal object HostReaderFeatures {
         private set
     @Volatile private var descriptors: Map<String, String>? = null
 
-    internal fun boundDescriptors(): Map<String, String>? = descriptors?.toMap()
+    internal fun boundDescriptors(): Map<String, String>? = descriptors
 
     class Symbols(private val members: Map<String, Method>, private val fields: Map<String, Field>,
         private val constructors: Map<String, Constructor<*>>, val loader: ClassLoader) {
@@ -64,18 +64,17 @@ internal object HostReaderFeatures {
         var bound: Map<String, String>? = null
         current = runCatching {
             HostQuerySession.use(loader, apkPath, dataDir) { session ->
-                var restored: Symbols? = null
                 val result = session.query("reader.controls",
-                    validate = { values -> restored = restore(values, loader) },
+                    validate = { values -> restore(values, loader) },
                     find = ::query)
-                val symbols = requireNotNull(restored)
+                val symbols = result.binding
                 runCatching {
                     val obsolete = File(dataDir, "files/reamicro_reader_features.json")
                     check(!obsolete.exists() || obsolete.delete()) { "Cannot remove obsolete reader feature cache" }
                 }.onFailure { HookRuntime.logError("ReaMicro obsolete reader cache cleanup failed", it) }
                 val source = if (result.cached) "cached" else "resolved"
                 HookRuntime.log("ReaMicro reader features $source: ${symbols.methodCount} methods")
-                bound = result.values.toMap()
+                bound = result.values
                 symbols
             }
         }.onFailure {
@@ -102,8 +101,8 @@ internal object HostReaderFeatures {
                 HookRuntime.logError("ReaMicro reader $label query unavailable", it)
             }
         }
-        val content = save("content", anchor("翻页方式", "查看插图", "覆盖", "平移", "滚动"))
-        check(content.paramCount == 3 && content.returnTypeName == "java.lang.Object")
+        val content = save("content", find(MethodMatcher.create().usingEqStrings("翻页方式", "覆盖", "平移", "滚动")
+            .paramCount(3).returnType("java.lang.Object")).one("page controls"))
         val title = save("title", content.invokes.filter {
             it.paramCount == 4 && it.paramTypeNames.first() == "java.lang.String" &&
                 it.paramTypeNames.last() == "int" && it.returnTypeName == "void"
@@ -113,11 +112,11 @@ internal object HostReaderFeatures {
         save("previewModifier", content.invokes.filter {
             it.paramTypeNames == listOf("int", modifier) && it.returnTypeName == modifier
         }.one("page corner preview modifier"))
-        save("button", content.invokes.filter {
+        val button = save("button", content.invokes.filter {
             it.paramCount == 5 && it.paramTypeNames.take(2) == listOf("java.lang.String", "boolean") &&
                 it.paramTypeNames[3] == composer
         }.one("page mode button"))
-        val function0 = result.getValue("button").let { content.invokes.first { m -> m.descriptor == it }.paramTypeNames[2] }
+        val function0 = button.paramTypeNames[2]
         save("settingsTopBar", anchor("更多设置").invokes.filter {
             Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" && AppTopBarArguments.matches(it.paramTypeNames, composer, function0)
         }.one("reader settings top bar"))
@@ -198,11 +197,15 @@ internal object HostReaderFeatures {
                 // ContentDescription stores a list; StateDescription stores the scalar string.
                 it.invokes.any { call -> call.paramCount == 1 && call.returnTypeName == "java.util.List" }
         }.one("listening ruler content description"))
-        save("unit", find(MethodMatcher.create().usingEqStrings("kotlin.Unit").paramCount(0).returnType("java.lang.String"))
+        val unit = save("unit", find(MethodMatcher.create().usingEqStrings("kotlin.Unit").paramCount(0).returnType("java.lang.String"))
             .filter { it.name == "toString" && !Modifier.isStatic(it.modifiers) }.one("kotlin Unit"))
-        save("modifier", find(MethodMatcher.create().usingEqStrings("Modifier")).filter {
+        val modifierCompanion = save("modifier", find(MethodMatcher.create().usingEqStrings("Modifier")).filter {
             it.name == "toString" && it.declaredClass?.interfaces?.any { type -> type.name == modifier } == true
         }.one("Modifier companion"))
+        for ((role, method) in listOf("unit" to unit, "modifier" to modifierCompanion)) {
+            val owner = requireNotNull(method.declaredClass)
+            result["field:$role"] = owner.fields.single { Modifier.isStatic(it.modifiers) && it.typeName == owner.name }.descriptor
+        }
         val state = anchor("MutableState(value=", ")@").className
         save("state", find(MethodMatcher.create().returnType(state).paramTypes("java.lang.Object")).filter {
             Modifier.isStatic(it.modifiers)
@@ -210,7 +213,7 @@ internal object HostReaderFeatures {
         val dispatch = save("dispatch", find(MethodMatcher.create().usingEqStrings("ReaderViewModel", "摘抄内容: ")).filter {
             it.paramCount == 1 && it.returnTypeName == "void" && !Modifier.isStatic(it.modifiers)
         }.one("reader intent receiver"))
-        save("sendIntent", requireNotNull(dispatch.declaredClass?.superClass).methods.filter {
+        val sendIntent = save("sendIntent", requireNotNull(dispatch.declaredClass?.superClass).methods.filter {
             it.paramTypeNames == dispatch.paramTypeNames && it.returnTypeName == "void" && Modifier.isFinal(it.modifiers)
         }.one("reader intent queue"))
         save("tap", anchor("TapDirection(direction="))
@@ -225,16 +228,16 @@ internal object HostReaderFeatures {
             parent = parent.superClass
         }
         check("clear" in result) { "Reader lifecycle clear missing" }
+        val swipeDeps by lazy(LazyThreadSafetyMode.NONE) { anchor("SwipePagerDeps(getVirtualPage=").className }
         optional("overlay") {
-            val deps = anchor("SwipePagerDeps(getVirtualPage=").className
             val overlay = save("overlayAction", find(MethodMatcher.create().returnType("void").paramCount(16, 18)).filter {
                 val p = it.paramTypeNames
                 val start = if (it.paramCount == 18) 13 else 12
-                deps in p.take(start) && p.drop(start).take(4) == listOf("int", "float", "float", "boolean") &&
+                swipeDeps in p.take(start) && p.drop(start).take(4) == listOf("int", "float", "float", "boolean") &&
                     Modifier.isStatic(it.modifiers)
             }.one("overlay completion action"))
             val coroutine = overlay.invokes.filter {
-                it.isConstructor && it.paramCount >= 16 && deps in it.paramTypeNames
+                it.isConstructor && it.paramCount >= 16 && swipeDeps in it.paramTypeNames
             }.one("overlay completion coroutine").declaredClass
             val resume = save("overlayResume", requireNotNull(coroutine).methods.filter {
                 it.paramTypeNames == listOf("java.lang.Object") && it.returnTypeName == "java.lang.Object" &&
@@ -246,60 +249,55 @@ internal object HostReaderFeatures {
             }.one("overlay tween factory"))
         }
         optional("swipe") {
-            val deps = anchor("SwipePagerDeps(getVirtualPage=").className
-            val tweenType = org.luckypray.dexkit.wrap.DexMethod(result.getValue("tween")).returnTypeName
             val stateType = anchor("ReaderPagerState(initialPage=").className
             val flows = anchor("ReaderPagerFlows(bookProgress=").className
             val actions = anchor("ReaderPagerActions(onJumpCompleted=").className
             val pagerDeps = anchor("ReaderPagerDeps(findVirtualPageForCfi=").className
-            val pagerType = anchor("currentPageOffsetFraction ", " is not within the range -0.5 to 0.5").className
-            val candidates = find(MethodMatcher.create().paramCount(9, 11).returnType("void")).filter {
-                val p = it.paramTypeNames
-                Modifier.isStatic(it.modifiers) &&
-                    p.filter { name -> name in listOf(stateType, flows, actions, pagerDeps, deps) } ==
-                    listOf(stateType, flows, actions, pagerDeps, deps) && p.takeLast(2) == listOf(composer, "int")
-            }
-            val legacy = candidates.filter {
-                it.paramCount == 9 && it.paramTypeNames.indexOf(deps) == 5 &&
-                    generateSequence(it.paramTypes[6]) { type -> type.superClass }.any { type -> type.name == pagerType }
-            }
-            // 带 PagerState 的实现与上层容器共存时，必须绑定真正执行翻页的 effects。
-            val swipe = save("swipeEffects", (legacy.ifEmpty {
-                candidates.filter { it.paramTypeNames.indexOf(deps) == it.paramCount - 3 }
-            }).one("swipe effects"))
-            if (swipe.paramTypeNames.indexOf(deps) == swipe.paramCount - 3) return@optional
-            val pagerTypes = generateSequence(swipe.paramTypes[swipe.paramCount - 3]) { it.superClass }.map { it.name }.toSet()
-            val wrapper = find(MethodMatcher.create().paramCount(5).returnType("java.lang.Object")).filter {
-                val p = it.paramTypeNames
-                p[0] in pagerTypes && p[1] == "int" && p[2] == tweenType && p[4] == "int"
-            }.one("pager animate default wrapper")
-            save("swipeAnimate", wrapper.invokes.filter {
+            val candidates = HostReaderPagerQueries.effects(bridge, composer,
+                listOf(sendIntent.className, stateType, flows, actions, pagerDeps, swipeDeps))
+            val swipe = save("swipeEffects", HostReaderPagerQueries.swipeEffect(candidates, swipeDeps) {
+                find(MethodMatcher.create().usingEqStrings("currentPageOffsetFraction ",
+                    " is not within the range -0.5 to 0.5")).singleOrNull()?.className
+            })
+            if (swipe.paramTypes[swipe.paramCount - 3].superClass?.name == "java.lang.Enum") return@optional
+            val pagerTypes = generateSequence(swipe.paramTypes[swipe.paramCount - 3]) { it.superClass }
+                .map { it.name }.takeWhile { it != "java.lang.Object" }.toSet()
+            val fling = save("swipeFlingFactory", find(MethodMatcher.create()
+                .paramTypes(null, null, composer, "int", "int"))
+                .filter { it.paramTypeNames[0] in pagerTypes && Modifier.isStatic(it.modifiers) }.one("reader fling factory"))
+            val tweenType = fling.paramTypeNames[1]
+            val layout = save("swipeLayout", fling.callers.filter {
+                val fields = it.declaredClass?.fields.orEmpty().map { f -> f.typeName }
+                stateType in fields && swipeDeps in fields && fields.any { f -> f in pagerTypes } && it.paramCount == 3
+            }.one("reader swipe layout"))
+            check(layout.returnTypeName == "java.lang.Object")
+            save("swipeTween", layout.invokes.filter {
+                Modifier.isStatic(it.modifiers) && it.returnTypeName == tweenType && it.paramCount == 4 &&
+                    it.paramTypeNames.take(2) == listOf("int", "int") && it.paramTypeNames.last() == "int"
+            }.one("swipe tween factory"))
+            val wrapper = find(MethodMatcher.create().paramTypes(null, "int", tweenType, null, "int")
+                .returnType("java.lang.Object")).filter { it.paramTypeNames[0] in pagerTypes }
+                .one("pager animate default wrapper")
+            val animate = save("swipeAnimate", wrapper.invokes.filter {
                 it.className in pagerTypes && it.paramCount == 3 && it.paramTypeNames[0] == "int" &&
                     it.returnTypeName == "java.lang.Object" && !Modifier.isStatic(it.modifiers)
             }.one("pager animate"))
-            val fling = save("swipeFlingFactory", find(MethodMatcher.create().paramCount(5)).filter {
-                it.paramTypeNames[0] in pagerTypes && it.paramTypeNames.drop(1) == listOf(tweenType, composer, "int", "int")
-            }.one("reader fling factory"))
-            save("swipeFling", requireNotNull(fling.returnType).methods.filter {
-                it.paramCount == 3 && it.paramTypeNames[1] == "float" && it.returnTypeName == "java.lang.Object"
-            }.one("fling execution"))
-            val layout = save("swipeLayout", fling.callers.filter {
-                val fields = it.declaredClass?.fields.orEmpty().map { f -> f.typeName }
-                stateType in fields && deps in fields && fields.any { f -> f in pagerTypes } && it.paramCount == 3
-            }.one("reader swipe layout"))
-            check(layout.returnTypeName == "java.lang.Object")
+            val flingType = requireNotNull(fling.returnType)
+            val spec = flingType.fields.single {
+                !Modifier.isStatic(it.modifiers) && it.typeName == animate.paramTypeNames[1]
+            }
+            // The pager can bypass the public fling method. Both entry points reach this
+            // coroutine, which reads the animation spec each time it resumes.
+            val resume = save("swipeFling", spec.readers.filter {
+                !Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf("java.lang.Object") &&
+                    it.returnTypeName == "java.lang.Object" && it.className != flingType.name
+            }.one("swipe fling coroutine"))
+            result["field:swipeFlingSpec"] = spec.descriptor
+            result["field:swipeFlingOwner"] = requireNotNull(resume.declaredClass).fields.single {
+                !Modifier.isStatic(it.modifiers) && it.typeName == flingType.name
+            }.descriptor
         }
         result.putAll(HostReaderExtraMotion.query(bridge))
-        for (role in listOf("unit", "modifier")) {
-            val owner = requireNotNull(bridge.getMethodData(result.getValue(role))?.declaredClass)
-            result["field:$role"] = owner.fields.single { Modifier.isStatic(it.modifiers) && it.typeName == owner.name }.descriptor
-        }
-        if ("swipeFling" in result) {
-            val animate = requireNotNull(bridge.getMethodData(result.getValue("swipeAnimate")))
-            val owner = requireNotNull(bridge.getMethodData(result.getValue("swipeFling"))?.declaredClass)
-            result["field:swipeFlingSpec"] = owner.fields.single { !Modifier.isStatic(it.modifiers) &&
-                it.typeName == animate.paramTypeNames[1] }.descriptor
-        }
         return result
     }
 
@@ -345,8 +343,11 @@ internal object HostReaderFeatures {
             val owner = methods.getValue(role).declaringClass
             field(role, owner, owner, true)
         }
-        if ("swipeFling" in methods) field("swipeFlingSpec", methods.getValue("swipeFling").declaringClass,
-            methods.getValue("swipeAnimate").parameterTypes[1])
+        if ("swipeFling" in methods) {
+            val owner = methods.getValue("swipeFlingFactory").returnType
+            field("swipeFlingOwner", methods.getValue("swipeFling").declaringClass, owner)
+            field("swipeFlingSpec", owner, methods.getValue("swipeAnimate").parameterTypes[1])
+        }
         if ("extraCurlDispatch" in methods) {
             val owner = methods.getValue("extraCurlDispatch").declaringClass
             check(constructors.getValue("extraCurlOwner").let {
@@ -453,31 +454,34 @@ internal object HostReaderFeatures {
         val clear = shape("clear", 0, void, false)
         check(Modifier.isFinal(clear.modifiers) && clear.declaringClass.isAssignableFrom(dispatch.declaringClass))
 
+        fun tweenType(key: String): Class<*> {
+            val tween = shape(key, 4, static = true)
+            tween.at(0 to int, 1 to int, 3 to int)
+            check(!tween.returnType.isPrimitive && !tween.parameterTypes[2].isPrimitive)
+            return tween.returnType
+        }
         optional("overlayAction", "overlayResume", "tween") {
             val action = methods.getValue("overlayAction")
             check(action.parameterCount in 16..18)
             val start = if (action.parameterCount == 18) 13 else 12
             shape("overlayAction", action.parameterCount, void, true).at(start to int, start + 1 to float, start + 2 to float, start + 3 to boolean)
             shape("overlayResume", 1, any, false).params(any)
-            shape("tween", 4, static = true).also {
-                it.at(0 to int, 1 to int, 3 to int)
-                check(!it.returnType.isPrimitive && !it.parameterTypes[2].isPrimitive)
-            }
+            tweenType("tween")
         }
-        if (methods["swipeEffects"]?.let { it.parameterCount == 10 } == true) {
-            shape("swipeEffects", 10, void, true).at(8 to composer, 9 to int)
-        } else optional("swipeEffects", "swipeAnimate", "swipeFlingFactory", "swipeFling", "swipeLayout") {
-            val tween = methods.getValue("tween").returnType
+        methods["swipeEffects"]?.let { effects ->
+            val count = effects.parameterCount
+            check(count in 8..13)
+            shape("swipeEffects", count, void, true).at(count - 2 to composer, count - 1 to int)
+            check(effects.parameterTypes[count - 3].isEnum == ("swipeAnimate" !in methods))
+        }
+        optional("swipeAnimate", "swipeFlingFactory", "swipeFling", "swipeLayout", "swipeTween") {
+            val tween = tweenType("swipeTween")
             val effects = methods.getValue("swipeEffects")
-            check(effects.parameterCount in 9..11)
-            shape("swipeEffects", effects.parameterCount, void, true).at(effects.parameterCount - 2 to composer, effects.parameterCount - 1 to int)
             val animate = shape("swipeAnimate", 3, any, false).also { it.at(0 to int) }
             check(animate.parameterTypes[1].isAssignableFrom(tween))
             val factory = shape("swipeFlingFactory", 5, static = true).also { it.at(1 to tween, 2 to composer, 3 to int, 4 to int) }
             check(factory.parameterTypes[0].isAssignableFrom(effects.parameterTypes[effects.parameterCount - 3]))
-            val fling = shape("swipeFling", 3, any, false).also { it.at(1 to float, 2 to animate.parameterTypes[2]) }
-            check(factory.returnType == fling.declaringClass &&
-                fling.declaringClass.declaredHostFields { type(animate.parameterTypes[1]) }.size == 1)
+            shape("swipeFling", 1, any, false).params(any)
             shape("swipeLayout", 3, any, false)
         }
         optional("extraCurlDuration", "extraCurlDispatch", "extraCurlTouch", "extraCurlCleanup", "extraCurlFirst",

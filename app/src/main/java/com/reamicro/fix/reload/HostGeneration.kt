@@ -32,6 +32,12 @@ internal object HostGeneration : Application.ActivityLifecycleCallbacks {
 
     fun unsupportedExtension(id: String) { blockedByExtension = id }
 
+    private fun reloadBlocker(): String? {
+        blockedByExtension?.let { return "external feature cannot be safely released: $it" }
+        if (com.reamicro.fix.core.HookInstallReport.failures().isNotEmpty()) return "current generation has incomplete hooks"
+        return null
+    }
+
     fun prepare(requireForeground: Boolean, saveState: (Array<Any>) -> Unit): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             HookRuntime.logAlways("ReaMicro API102 rejected: framework callback is on main thread")
@@ -44,12 +50,8 @@ internal object HostGeneration : Application.ActivityLifecycleCallbacks {
             HookRuntime.logAlways("ReaMicro API102 rejected: ${archive.reason}")
             return false
         }
-        if (com.reamicro.fix.core.HookInstallReport.failures().isNotEmpty()) {
-            HookRuntime.logAlways("ReaMicro API102 rejected: current generation has incomplete hooks")
-            return false
-        }
-        blockedByExtension?.let {
-            HookRuntime.logAlways("ReaMicro API102 rejected: external feature has no retirement contract: $it")
+        reloadBlocker()?.let {
+            HookRuntime.logAlways("ReaMicro API102 rejected: $it")
             return false
         }
         var retiring = false
@@ -79,6 +81,8 @@ internal object HostGeneration : Application.ActivityLifecycleCallbacks {
                 // buffer. A failed/timed-out copy leaves this generation fully intact.
                 if (composition?.let { HostCompositionReload.prepareFrame(it) } == false) return false
                 onMain {
+                    // Activity callbacks can install extensions while the frame is being copied.
+                    reloadBlocker()?.let { error(it) }
                     composition?.let {
                         val activity = it[0] as Activity
                         check(!activity.isDestroyed && !activity.isFinishing) { "宿主页面已退出" }

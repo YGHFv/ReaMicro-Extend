@@ -7,6 +7,11 @@ import java.lang.reflect.Modifier
 import java.util.ArrayDeque
 import org.luckypray.dexkit.DexKitBridge
 
+internal fun dexRegisterWidth(type: CharSequence): Int = when (type.toString()) {
+    "J", "D" -> 2
+    else -> 1
+}
+
 /** Small, conservative reaching-value analysis for native API call arguments.
  * A value survives a control-flow merge only when every incoming path agrees.
  */
@@ -63,13 +68,35 @@ internal class HostDexCalls(apk: String) {
     fun nullDefaults(descriptor: String): List<NullDefault> = analysis(descriptor).nullDefaults
     fun comparisons(descriptor: String): List<Comparison> = analysis(descriptor).comparisons
     private fun analysis(descriptor: String): Analysis = cache.getOrPut(descriptor) { analyze(index.method(descriptor)) }
-    fun referencingType(type: String): List<String> = index.referencingType(type)
-    private fun descriptor(m: MethodReference) = "${m.definingClass}->${m.name}(${m.parameterTypes.joinToString("")})${m.returnType}"
+    fun navigationCallers(bridge: DexKitBridge, route: String): List<String> = index.navigationCallers(bridge, route)
+    fun typeReferenceCheck(caller: String): (String) -> Boolean = index.typeReferenceCheck(caller)
     private fun descriptor(f: FieldReference) = "${f.definingClass}->${f.name}:${f.type}"
-    private fun words(i: Instruction): List<Int> = when (i) {
-        is FiveRegisterInstruction -> listOf(i.registerC, i.registerD, i.registerE, i.registerF, i.registerG).take(i.registerCount)
-        is RegisterRangeInstruction -> (i.startRegister until i.startRegister + i.registerCount).toList()
-        else -> emptyList()
+
+    private fun invoke(instruction: Instruction, ref: MethodReference, state: Array<Value>): Call {
+        val fixed = (instruction as? FiveRegisterInstruction)?.let {
+            intArrayOf(it.registerC, it.registerD, it.registerE, it.registerF, it.registerG)
+        }
+        val count = (instruction as? VariableRegisterInstruction)?.registerCount ?: 0
+        fun value(word: Int): Value = when {
+            word >= count -> Unknown
+            fixed != null -> state[fixed[word]]
+            instruction is RegisterRangeInstruction -> state[instruction.startRegister + word]
+            else -> Unknown
+        }
+        val types = ref.parameterTypes
+        val args = ArrayList<Value>(types.size + 1)
+        var word = 0
+        if (!instruction.opcode.toString().startsWith("INVOKE_STATIC")) args.add(value(word++))
+        val descriptor = buildString {
+            append(ref.definingClass).append("->").append(ref.name).append('(')
+            for (type in types) {
+                append(type)
+                args.add(value(word))
+                word += dexRegisterWidth(type)
+            }
+            append(')').append(ref.returnType)
+        }
+        return Call(descriptor, args)
     }
     private fun bounded(v: Value, depth: Int = 0): Value = when {
         depth >= 5 -> Unknown
@@ -91,27 +118,41 @@ internal class HostDexCalls(apk: String) {
         val offsets = IntArray(code.size)
         var offset = 0
         code.forEachIndexed { i, instruction -> offsets[i] = offset; offset += instruction.codeUnits }
-        val at = offsets.withIndex().associate { it.value to it.index }
-        val initial = MutableList<Value>(body.registerCount + 1) { Unknown }
+        fun at(address: Int): Int? = offsets.binarySearch(address).takeIf { it >= 0 }
+        val initial = Array<Value>(body.registerCount + 1) { Unknown }
         val parameters = (if (method.accessFlags and 8 == 0) listOf(method.definingClass) else emptyList()) + method.parameterTypes
-        var register = body.registerCount - parameters.sumOf { if (it.toString() in setOf("J", "D")) 2 else 1 }
-        parameters.forEachIndexed { i, type -> initial[register] = knownParameters[i]?.let(::Literal) ?: Parameter(i); register += if (type.toString() in setOf("J", "D")) 2 else 1 }
-        val pending = ArrayDeque<Int>()
-        val states = arrayOfNulls<List<Value>>(code.size)
-        if (code.isEmpty()) return Analysis(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-        states[0] = initial; pending.add(0)
-        fun invoke(instruction: Instruction, state: List<Value>): Call? {
-            val reference = (instruction as? ReferenceInstruction)?.reference as? MethodReference ?: return null
-            val regs = words(instruction)
-            val types = (if (instruction.opcode.toString().startsWith("INVOKE_STATIC")) emptyList() else listOf(reference.definingClass)) + reference.parameterTypes
-            var word = 0
-            val args = types.map { type ->
-                val value = regs.getOrNull(word)?.let { state[it] } ?: Unknown
-                word += if (type.toString() in setOf("J", "D")) 2 else 1
-                value
-            }
-            return Call(descriptor(reference), args)
+        var register = body.registerCount - parameters.sumOf(::dexRegisterWidth)
+        parameters.forEachIndexed { i, type ->
+            initial[register] = knownParameters[i]?.let(::Literal) ?: Parameter(i)
+            register += dexRegisterWidth(type)
         }
+        val pending = ArrayDeque<Int>()
+        val states = arrayOfNulls<Array<Value>>(code.size)
+        val invocations = arrayOfNulls<Call>(code.size)
+        val queued = BooleanArray(code.size)
+        if (code.isEmpty()) return Analysis(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        // Inputs are shared by branches. Only copy a merge if it actually changes a register.
+        fun propagate(target: Int, incoming: Array<Value>) {
+            val old = states[target]
+            if (old == null) {
+                states[target] = incoming
+            } else {
+                var merged: Array<Value>? = null
+                for (slot in old.indices) {
+                    if (old[slot] === Unknown || old[slot] === incoming[slot]) continue
+                    val value = merge(old[slot], incoming[slot])
+                    if (value == old[slot]) continue
+                    if (merged == null) merged = old.copyOf()
+                    merged[slot] = value
+                }
+                states[target] = merged ?: return
+            }
+            if (!queued[target]) {
+                queued[target] = true
+                pending.add(target)
+            }
+        }
+        propagate(0, initial)
         fun bitMask(left: Value, right: Value): Value {
             if (left is Literal && right is Literal) return Literal(left.value and right.value)
             val parameter = (left as? Parameter) ?: (right as? Parameter) ?: return Unknown
@@ -119,10 +160,13 @@ internal class HostDexCalls(apk: String) {
             val bit = literal.value.toInt()
             return if (bit > 0 && bit.countOneBits() == 1) BitMask(parameter.index, bit) else Unknown
         }
+        val tryBlocks = body.tryBlocks
+        val next = ArrayList<Int>(2)
         while (pending.isNotEmpty()) {
             val index = pending.removeFirst()
+            queued[index] = false
             val instruction = code[index]
-            val state = states[index]!!.toMutableList()
+            val state = states[index]!!.copyOf()
             val op = instruction.opcode.toString()
             val one = instruction as? OneRegisterInstruction
             val two = instruction as? TwoRegisterInstruction
@@ -134,27 +178,33 @@ internal class HostDexCalls(apk: String) {
                 op.startsWith("MOVE_RESULT") -> state[one!!.registerA] = state.last()
                 op.startsWith("MOVE") && two != null -> state[two.registerA] = state[two.registerB]
                 (op.startsWith("SGET") || op.startsWith("IGET")) && ref is FieldReference -> {
-                    val value = if (method.accessFlags and 8 == 0 && op.startsWith("IGET") && two != null && state[two.registerB] == Parameter(0))
-                        knownFields[descriptor(ref)] else null
-                    state[one!!.registerA] = value?.let(::Literal) ?: Field(descriptor(ref))
+                    val field = descriptor(ref)
+                    val value = if (knownFields.isNotEmpty() && method.accessFlags and 8 == 0 && op.startsWith("IGET") &&
+                        two != null && state[two.registerB] == Parameter(0)) knownFields[field] else null
+                    state[one!!.registerA] = value?.let(::Literal) ?: Field(field)
                 }
                 op == "NEW_INSTANCE" -> state[one!!.registerA] = Allocation((ref as TypeReference).type, offsets[index])
                 op == "CHECK_CAST" || op == "NOP" -> Unit
-                op in setOf("AND_INT_LIT8", "AND_INT_LIT16") && instruction is NarrowLiteralInstruction && two != null ->
+                (op == "AND_INT_LIT8" || op == "AND_INT_LIT16") && instruction is NarrowLiteralInstruction && two != null ->
                     state[two.registerA] = bitMask(state[two.registerB], Literal(instruction.narrowLiteral.toLong()))
                 op == "AND_INT" && instruction is ThreeRegisterInstruction ->
                     state[instruction.registerA] = bitMask(state[instruction.registerB], state[instruction.registerC])
                 op == "AND_INT_2ADDR" && two != null -> state[two.registerA] = bitMask(state[two.registerA], state[two.registerB])
-                op in setOf("ADD_INT", "SUB_INT") && instruction is ThreeRegisterInstruction ->
+                (op == "ADD_INT" || op == "SUB_INT") && instruction is ThreeRegisterInstruction ->
                     state[instruction.registerA] = bounded(Arithmetic(op.substringBefore('_'), state[instruction.registerB], state[instruction.registerC]))
-                op in setOf("ADD_INT_2ADDR", "SUB_INT_2ADDR") && two != null ->
+                (op == "ADD_INT_2ADDR" || op == "SUB_INT_2ADDR") && two != null ->
                     state[two.registerA] = bounded(Arithmetic(op.substringBefore('_'), state[two.registerA], state[two.registerB]))
                 op == "INT_TO_FLOAT" && two != null ->
                     state[two.registerA] = bounded(Conversion(op, state[two.registerB]))
-                op.startsWith("INVOKE") -> state[state.lastIndex] = invoke(instruction, state)?.let { bounded(it) } ?: Unknown
+                op.startsWith("INVOKE") -> {
+                    // The last visit has the merged input. Keep its full arguments for consumers.
+                    val call = if (ref is MethodReference) invoke(instruction, ref, state) else null
+                    invocations[index] = call
+                    state[state.lastIndex] = call?.let { bounded(it) } ?: Unknown
+                }
                 instruction.opcode.setsRegister() && one != null -> state[one.registerA] = Unknown
             }
-            val next = mutableListOf<Int>()
+            next.clear()
             val branch = if (op.startsWith("IF_") && one != null) {
                 val left = state[one.registerA] as? Literal
                 val right = if (two != null) state[two.registerB] as? Literal else Literal(0)
@@ -167,48 +217,41 @@ internal class HostDexCalls(apk: String) {
             } else null
             if (!op.startsWith("RETURN") && op != "THROW" && !op.startsWith("GOTO") && branch != true && index + 1 < code.size) next += index + 1
             if (instruction is OffsetInstruction && (op.startsWith("IF_") || op.startsWith("GOTO"))) {
-                if (branch != false) at[offsets[index] + instruction.codeOffset]?.let(next::add)
-            } else if (instruction is OffsetInstruction && op in setOf("PACKED_SWITCH", "SPARSE_SWITCH")) {
-                val payload = at[offsets[index] + instruction.codeOffset]?.let { code[it] } as? SwitchPayload
+                if (branch != false) at(offsets[index] + instruction.codeOffset)?.let(next::add)
+            } else if (instruction is OffsetInstruction && (op == "PACKED_SWITCH" || op == "SPARSE_SWITCH")) {
+                val payload = at(offsets[index] + instruction.codeOffset)?.let { code[it] } as? SwitchPayload
                 val key = one?.let { state[it.registerA] } as? Literal
                 if (payload != null && key != null) {
                     val selected = payload.switchElements.singleOrNull { it.key.toLong() == key.value }
                     if (selected != null) {
                         next.clear()
-                        at[offsets[index] + selected.offset]?.let(next::add)
+                        at(offsets[index] + selected.offset)?.let(next::add)
                     }
-                } else payload?.switchElements?.forEach { at[offsets[index] + it.offset]?.let(next::add) }
+                } else payload?.switchElements?.forEach { at(offsets[index] + it.offset)?.let(next::add) }
             }
-            for (target in next.distinct()) {
-                val old = states[target]
-                val merged = old?.mapIndexed { i, value -> merge(value, state[i]) } ?: state.toList()
-                if (old != merged) { states[target] = merged; pending.add(target) }
-            }
+            for (target in next) propagate(target, state)
             // A failed operation preserves unrelated registers. In particular, graphics setup
             // often computes viewport dimensions before a recoverable tint-resource lookup.
             // Merge the pre-instruction state and invalidate only the result/destination.
-            if (instruction.opcode.canThrow()) for (block in body.tryBlocks) if (offsets[index] in block.startCodeAddress until block.startCodeAddress + block.codeUnitCount) {
-                val exceptional = states[index]!!.toMutableList()
+            if (instruction.opcode.canThrow()) for (block in tryBlocks) if (offsets[index] in block.startCodeAddress until block.startCodeAddress + block.codeUnitCount) {
+                val exceptional = states[index]!!.copyOf()
                 exceptional[exceptional.lastIndex] = Unknown
                 if (instruction.opcode.setsRegister() && one != null) {
                     exceptional[one.registerA] = Unknown
                     if (instruction.opcode.setsWideRegister()) exceptional[one.registerA + 1] = Unknown
                 }
                 for (handler in block.exceptionHandlers) {
-                    val target = at[handler.handlerCodeAddress] ?: continue
-                    val old = states[target]
-                    val merged = old?.mapIndexed { i, value -> merge(value, exceptional[i]) } ?: exceptional.toList()
-                    if (old != merged) { states[target] = merged; pending.add(target) }
+                    val target = at(handler.handlerCodeAddress) ?: continue
+                    propagate(target, exceptional)
                 }
             }
         }
-        val calls = code.mapIndexedNotNull { i, instruction ->
-            states[i]?.takeIf { instruction.opcode.toString().startsWith("INVOKE") }?.let { invoke(instruction, it) }
-        }
+        val calls = invocations.filterNotNull()
         val writes = code.mapIndexedNotNull { i, instruction ->
             val state = states[i] ?: return@mapIndexedNotNull null
-            val reference = (instruction as? ReferenceInstruction)?.reference as? FieldReference ?: return@mapIndexedNotNull null
             val op = instruction.opcode.toString()
+            if (!op.startsWith("IPUT") && !op.startsWith("SPUT")) return@mapIndexedNotNull null
+            val reference = (instruction as? ReferenceInstruction)?.reference as? FieldReference ?: return@mapIndexedNotNull null
             when {
                 op.startsWith("IPUT") && instruction is TwoRegisterInstruction ->
                     Write(descriptor(reference), state[instruction.registerB], state[instruction.registerA])
@@ -235,7 +278,7 @@ internal class HostDexCalls(apk: String) {
                 val reference = (instruction as? ReferenceInstruction)?.reference
                 if ((op == "CONST_STRING" || op == "CONST_STRING_JUMBO") && reference is StringReference) return reference.string
                 if (op.startsWith("GOTO") && instruction is OffsetInstruction) {
-                    cursor = at[offsets[cursor] + instruction.codeOffset] ?: return null
+                    cursor = at(offsets[cursor] + instruction.codeOffset) ?: return null
                 } else if (op == "NOP" || op.startsWith("MOVE") || op.startsWith("CONST")) cursor++
                 else return null
             }
@@ -250,7 +293,7 @@ internal class HostDexCalls(apk: String) {
             val literal = (left as? Literal) ?: (right as? Literal) ?: return@mapIndexedNotNull null
             val value = if (left is Literal) right else left
             if (value == Unknown || value is Literal) return@mapIndexedNotNull null
-            val edge = if (op == "IF_EQ") at[offsets[index] + (instruction as OffsetInstruction).codeOffset] else index + 1
+            val edge = if (op == "IF_EQ") at(offsets[index] + (instruction as OffsetInstruction).codeOffset) else index + 1
             val label = edge?.let(::edgeText) ?: return@mapIndexedNotNull null
             EqualityText(value, literal.value, label)
         }.distinct()
@@ -259,7 +302,7 @@ internal class HostDexCalls(apk: String) {
             if (op != "IF_EQZ" && op != "IF_NEZ") return@flatMapIndexed emptyList()
             val state = states[index] ?: return@flatMapIndexed emptyList()
             val mask = state[(instruction as OneRegisterInstruction).registerA] as? BitMask ?: return@flatMapIndexed emptyList()
-            var cursor = if (op == "IF_NEZ") at[offsets[index] + (instruction as OffsetInstruction).codeOffset]
+            var cursor = if (op == "IF_NEZ") at(offsets[index] + (instruction as OffsetInstruction).codeOffset)
                 ?: return@flatMapIndexed emptyList() else index + 1
             val found = arrayListOf<NullDefault>()
             val seen = hashSetOf<Int>()
@@ -274,18 +317,19 @@ internal class HostDexCalls(apk: String) {
                     val register = (current as OneRegisterInstruction).registerA
                     (states[cursor]?.get(register) as? Parameter)?.let { found += NullDefault(it.index, mask.parameter, mask.bit) }
                 }
-                if (currentOp.startsWith("GOTO") && current is OffsetInstruction) cursor = at[offsets[cursor] + current.codeOffset] ?: break
+                if (currentOp.startsWith("GOTO") && current is OffsetInstruction) cursor = at(offsets[cursor] + current.codeOffset) ?: break
                 else if (currentOp == "NOP" || currentOp.startsWith("MOVE") || currentOp.startsWith("CONST")) cursor++
                 else break
             }
             found
         }.distinct()
         val comparisons = code.mapIndexedNotNull { index, instruction ->
-            val op = instruction.opcode.toString()
-            if (op !in setOf("IF_EQ", "IF_NE", "IF_LT", "IF_LE", "IF_GT", "IF_GE")) return@mapIndexedNotNull null
             val pair = instruction as? TwoRegisterInstruction ?: return@mapIndexedNotNull null
             val state = states[index] ?: return@mapIndexedNotNull null
-            Comparison(op, state[pair.registerA], state[pair.registerB])
+            when (val op = instruction.opcode.toString()) {
+                "IF_EQ", "IF_NE", "IF_LT", "IF_LE", "IF_GT", "IF_GE" -> Comparison(op, state[pair.registerA], state[pair.registerB])
+                else -> null
+            }
         }.distinct()
         return Analysis(calls, writes, casts, labels, nullDefaults, comparisons)
     }

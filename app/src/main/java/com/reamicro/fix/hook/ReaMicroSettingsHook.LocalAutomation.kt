@@ -9,7 +9,6 @@ import com.reamicro.fix.cloud.local.AutoReadGoal
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
 import com.reamicro.fix.cloud.local.CourtyardCare
 import com.reamicro.fix.cloud.local.LocalTask
-import com.reamicro.fix.cloud.local.LocalTaskBook
 import com.reamicro.fix.cloud.local.LocalTaskRecord
 import com.reamicro.fix.cloud.local.LocalTaskStore
 import com.reamicro.fix.hook.settings.*
@@ -361,11 +360,13 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
         var pawnPropOptions = if (spec.taskType == "pawn") toPawnOptions(store.runtimeState(accountId, "pawn")) else emptyList()
 
         var refreshedPawnCatalog: JSONObject? = null
+        val bookEntry = if (spec.autoRead) HostReadingBookEntry(this, activity, currentCredential, task?.books.orEmpty()) else null
         lateinit var editor: HostLocalTaskEditor
         editor = HostLocalTaskEditor(
             activity, spec, task,
             "${currentCredential.label.ifBlank { "当前阅微账号" }} · $accountId",
             com.reamicro.fix.ui.multiSelectSummary(pawnPropOptions, pawnPropSelection),
+            bookEntry = bookEntry,
             onPawnClick = {
                 showNativeMultiSelectDialog(
                     activity,
@@ -387,10 +388,10 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                         refreshedPawnCatalog = fetched.catalog
                         val state = JSONObject().put(CloudTaskLocalRunner.KEY_PAWN_PROP_CATALOG, fetched.catalog)
                         store.recordState(accountId, "pawn", state)
-                        pawnPropOptions = toPawnOptions(state)
-                        pawnPropOptions
+                        toPawnOptions(state)
                     },
                     refreshLabel = "刷新期物清单",
+                    update = { items -> items.also { pawnPropOptions = it } },
                 ) { confirmed ->
                     pawnPropSelection = confirmed
                     editor.pawnSummaryView?.text = com.reamicro.fix.ui.multiSelectSummary(pawnPropOptions, pawnPropSelection)
@@ -434,14 +435,6 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                 editor.drawLimit?.text.toString().toIntOrNull()?.takeIf { it in 0..20 }
                     ?: run { editor.form.showError("每日祈愿上限应为 0 到 20", editor.drawLimit); return@save }
             } else 3
-            val selectedBooks = if (spec.autoRead && !editor.usesRecentBooks) {
-                runCatching {
-                    parseLocalReadingBooks(editor.books?.text.toString()).also {
-                        require(it.isNotEmpty()) { "请至少填写一本图书，或选择最近阅读" }
-                    }
-                }.onFailure { editor.form.showError(it.message ?: "图书格式无效", editor.books) }
-                    .getOrNull() ?: return@save
-            } else emptyList()
             if (currentCredential.token.isBlank() || accountId.isBlank()) {
                 editor.form.showError("当前阅微登录密钥不完整，请重新登录后重试")
                 return@save
@@ -468,7 +461,7 @@ private fun ReaMicroSettingsHook.openLocalAutomationTaskDialog(
                 stopAtReadGoal = stopAtGoal,
                 dailyReadGoalMinutes = goalMinutes ?: readingTask.dailyReadGoalMinutes,
                 dailyDrawLimit = dailyDrawLimit,
-                books = selectedBooks,
+                books = bookEntry?.books.orEmpty(),
                 hostReadOncePerDay = if (spec.autoRead) editor.readOncePerDay?.isChecked != false else task?.hostReadOncePerDay ?: true,
                 courtyardWateringEnabled = if (spec.taskType == "courtyard_care") editor.courtyardWatering?.isChecked == true
                     else task?.courtyardWateringEnabled ?: false,
@@ -564,17 +557,6 @@ internal fun ReaMicroSettingsHook.disableCloudAutomationTask(accountId: String, 
             }
         }
     }.apply { isDaemon = true; start() }
-}
-
-private fun parseLocalReadingBooks(raw: String): List<LocalTaskBook> {
-    val text = raw.trim()
-    if (text.isBlank()) return emptyList()
-    return text.lineSequence().map(String::trim).filter(String::isNotBlank).map { line ->
-        val parts = line.split('|', limit = 2)
-        val id = parts.first().trim().toLongOrNull() ?: error("自定义图书 ID 无效：${parts.first()}")
-        require(id > 0L) { "自定义图书 ID 必须大于 0" }
-        LocalTaskBook(bookId = id, name = parts.getOrNull(1)?.trim().orEmpty())
-    }.toList()
 }
 
 private fun ReaMicroSettingsHook.localAutomationVersionState(): Any {

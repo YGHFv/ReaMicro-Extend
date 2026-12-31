@@ -8,17 +8,18 @@ internal object HostParagraphCommentBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors() = snapshot?.toMap()
+    fun boundDescriptors() = snapshot
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
-            current = restore(values, loader); snapshot = values
+            val result = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
+            current = result.binding
+            snapshot = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro paragraph comment query unavailable", it) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, base, true)
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, base, true).values
     private fun query(session: HostQuerySession.Session, base: Map<String, String>, force: Boolean) = session.query(KEY, force, validate = { restore(it, session.loader) },
-        find = { HostParagraphCommentQueries.query(it, session.apk, base) }).values.toMap()
+        find = { HostParagraphCommentQueries.query(it, session.apk, base) })
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun type(role: String) = members.type(role)
         fun method(role: String) = members.method(role)

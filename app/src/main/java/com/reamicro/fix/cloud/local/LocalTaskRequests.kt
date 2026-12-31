@@ -1,6 +1,8 @@
 package com.reamicro.fix.cloud.local
 
+import android.net.Network
 import com.reamicro.fix.association.network.HttpResponseException
+import com.reamicro.fix.cloud.root.RootDirectNetwork
 import com.reamicro.fix.reload.TaskCancellation
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -17,13 +19,17 @@ internal object LocalTaskRequests {
 
     // Claim a start time only after waiting. Cancellation must precede any mutation checkpoint.
     @Synchronized
-    fun awaitTurn(beforeSend: () -> Unit) {
+    fun awaitTurn(beforeSend: () -> Unit): Network? {
         TaskCancellation.checkCurrent()
         val remaining = interval - (System.nanoTime() - lastStart)
         if (remaining > 0L) TimeUnit.NANOSECONDS.sleep(remaining)
         TaskCancellation.checkRequestCurrent()
+        // 限速等待期间可能切网。联网复核完成后再校验配置、持久化出发或祈禳记录。
+        val network = RootDirectNetwork.forRequest()
+        if (network != null) TaskCancellation.checkRequestCurrent()
         beforeSend()
         lastStart = System.nanoTime()
+        return network
     }
 
     fun pausesAccount(error: Throwable): Boolean =
@@ -36,6 +42,8 @@ private val INTEGER_LITERAL = Regex("-?[0-9]+(?:[eE][+-]?[0-9]+)?")
 // as floating point. Reject fractions and values outside the exact integer range.
 internal fun JSONObject.nonNegativeLongOrNull(key: String): Long? {
     val literal = when (val raw = opt(key)) {
+        is Long -> return raw.takeIf { it >= 0L }
+        is Int -> return raw.toLong().takeIf { it >= 0L }
         is String -> raw.takeIf(INTEGER_LITERAL::matches)
         is Double -> raw.takeIf { it in 0.0..9_007_199_254_740_991.0 }?.toString()
         is Float -> raw.takeIf { it in 0f..16_777_215f }?.toString()

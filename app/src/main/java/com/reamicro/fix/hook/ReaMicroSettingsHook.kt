@@ -40,15 +40,11 @@ class ReaMicroSettingsHook(
     internal val itemCount = ThreadLocal.withInitial { 0 }
     internal val injectingModuleItem = ThreadLocal.withInitial { false }
 
-    internal val highlightScreenBuildDepth = ThreadLocal.withInitial { 0 }
-    internal val highlightEntryInjected = ThreadLocal.withInitial { false }
-
     internal val navigatingModuleRoute = ThreadLocal.withInitial { false }
     internal val navigationPages = InjectedNavigationState(this)
     internal val bookStructurePages = BookStructurePages(this)
     internal val methodCache = mutableMapOf<String, Method>()
 
-    @Volatile internal var highlightScreenEntryOnClick: (() -> Unit)? = null
     @Volatile internal var aboutVersionTapCount: Int = 0
 
     @Volatile internal var aboutVersionUiState: Any? = null
@@ -72,6 +68,7 @@ class ReaMicroSettingsHook(
     @Volatile internal var cloudAutomationLoaded: Boolean = false
     @Volatile internal var cloudAutomationAccountId: String = ""
     internal var cloudAutomationIdentity: AccountHostRuntime.Identity? = null
+    @Volatile internal var cloudAutomationServerCheck: (() -> Boolean)? = null
     @Volatile internal var cloudAutomationError: String = ""
     @Volatile internal var cloudAutomationTasks: List<com.reamicro.fix.cloud.api.CloudTask> = emptyList()
     @Volatile internal var cloudAutomationCredentials: List<com.reamicro.fix.cloud.api.ReaMicroCredential> = emptyList()
@@ -93,9 +90,6 @@ class ReaMicroSettingsHook(
 
     internal val onlineEpubHeaderPreviewCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    @Volatile internal var readerHighlightSheetSubPageUiState: Any? = null
-
-    @Volatile internal var readerHighlightScreenPlanUiState: Any? = null
     @Volatile internal var profileBackgroundVersionUiState: Any? = null
     @Volatile internal var bookshelfSettingsVersionUiState: Any? = null
     @Volatile internal var syncSettingsVersionUiState: Any? = null
@@ -329,7 +323,7 @@ class ReaMicroSettingsHook(
     }
 
     internal inner class SettingsDialogColors(context: Context, paletteOverride: ModuleDialogTheme.Palette? = null) {
-        private val palette = paletteOverride ?: ModuleDialogTheme.palette(context)
+        private val palette = paletteOverride ?: ModuleDialogTheme.settingsPalette(context)
         val card: Int = palette.pageBackground
         val border: Int = palette.border
         val title: Int = palette.title
@@ -399,103 +393,18 @@ class ReaMicroSettingsHook(
 
         fun renderReaderHighlightScreenEntryCard(
             bookKey: String,
-            bookTitle: String,
             composer: Any,
             onClick: () -> Unit,
         ): Boolean =
             activeInstance?.runCatching {
                 this.renderReaderHighlightScreenEntryCard(
                     bookKey = bookKey,
-                    bookTitle = bookTitle,
                     composer = composer,
                     onClick = onClick,
                 )
                 true
             }?.onFailure {
                 HookRuntime.log("$LOG_PREFIX reader highlight screen entry card render failed: ${it.stackTraceToString()}")
-            }?.getOrDefault(false) ?: false
-
-        fun renderReaderHighlightScreenContainer(
-            bookKey: String,
-            bookTitle: String,
-            composer: Any,
-            onEntryClick: () -> Unit,
-        ): Boolean =
-            activeInstance?.runCatching {
-                this.renderReaderHighlightScreenContainer(
-                    bookKey = bookKey,
-                    bookTitle = bookTitle,
-                    composer = composer,
-                    onEntryClick = onEntryClick,
-                )
-                true
-            }?.onFailure {
-                HookRuntime.log("$LOG_PREFIX reader highlight screen container render failed: ${it.stackTraceToString()}")
-            }?.getOrDefault(false) ?: false
-
-        fun addReaderHighlightScreenEntryLazyItem(
-            lazyListScope: Any,
-            bookKey: String,
-            bookTitle: String,
-            onClick: () -> Unit,
-        ): Boolean =
-            activeInstance?.runCatching {
-                this.addReaderHighlightScreenEntryLazyItem(
-                    lazyListScope = lazyListScope,
-                    bookKey = bookKey,
-                    bookTitle = bookTitle,
-                    onClick = onClick,
-                )
-                true
-            }?.onFailure {
-                HookRuntime.log("$LOG_PREFIX reader highlight screen entry lazy item failed: ${it.stackTraceToString()}")
-            }?.getOrDefault(false) ?: false
-
-        fun beginHighlightScreenBuild(onClick: () -> Unit) {
-            activeInstance?.beginHighlightScreenBuild(onClick)
-        }
-
-        fun endHighlightScreenBuild() {
-            activeInstance?.endHighlightScreenBuild()
-        }
-
-        fun renderReaderHighlightRulesSheetFromReader(
-            globalRules: Boolean,
-            bookKey: String,
-            bookTitle: String,
-            composer: Any,
-            onClose: () -> Unit,
-        ): Boolean =
-            activeInstance?.runCatching {
-                this.renderReaderHighlightRulesSheetFromReader(
-                    globalRules = globalRules,
-                    bookKey = bookKey,
-                    bookTitle = bookTitle,
-                    composer = composer,
-                    onClose = onClose,
-                )
-                true
-            }?.onFailure {
-                HookRuntime.log("$LOG_PREFIX reader highlight rules sheet render failed: ${it.stackTraceToString()}")
-            }?.getOrDefault(false) ?: false
-
-        fun readerHighlightScreenPlanValue(): Int =
-            activeInstance?.runCatching { this.readerHighlightScreenPlanValue() }?.getOrDefault(0) ?: 0
-
-        fun setReaderHighlightScreenPlan(page: Int) {
-            activeInstance?.setReaderHighlightScreenPlan(page)
-        }
-
-        fun renderReaderHighlightScreenPlanPage(
-            bookKey: String,
-            bookTitle: String,
-            composer: Any,
-        ): Boolean =
-            activeInstance?.runCatching {
-                this.renderReaderHighlightScreenPlanPage(bookKey, bookTitle, composer)
-                true
-            }?.onFailure {
-                HookRuntime.log("$LOG_PREFIX reader highlight plan page render failed: ${it.stackTraceToString()}")
             }?.getOrDefault(false) ?: false
     }
 }

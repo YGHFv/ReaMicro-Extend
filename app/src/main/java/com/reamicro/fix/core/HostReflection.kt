@@ -90,7 +90,7 @@ fun Class<*>.hostField(name: String): Field = findHostField(name, hostMembers())
     ?: throw NoSuchFieldException("${this.name}#$name")
 
 fun Class<*>.hostFieldOrNull(name: String): Field? = try {
-    hostField(name)
+    findHostField(name, hostMembers())
 } catch (_: NoSuchFieldException) {
     null
 }
@@ -114,8 +114,31 @@ private fun Class<*>.findHostMethods(
         if (returnType != null && method.returnType != returnType) return emptyList()
         return listOf(method)
     }
-    relocatedMethods(name, parameters, members, returnType)?.let { return it }
-    val names = mappedMethodNames(name).ifEmpty { listOf(name) }
+    if (HostSymbols.isIdentity) return members.methods(this, name, parameters, returnType = returnType)
+
+    // R8 可能合并或迁移 Kotlin 门面；一次遍历收齐本地别名和迁移后的静态方法。
+    val localOwners = mutableListOf<String>()
+    val relocated = linkedSetOf<Pair<String, String>>()
+    for (type in members.hierarchyOf(this)) {
+        for (logical in HostSymbols.logicalClassesOf(type.name)) {
+            val owner = HostSymbols.resolveMethodOwner(logical, name)
+            if (owner != HostSymbols.resolveClass(logical)) {
+                relocated += owner to HostSymbols.resolveMethodName(logical, name)
+            } else if (owner == type.name) {
+                localOwners += logical
+            }
+        }
+    }
+    // 已迁移的签名缺失时不能回旧门面猜短名。
+    if (relocated.isNotEmpty()) return relocated.flatMap { (owner, actual) ->
+        val target = members.namedClass(owner, classLoader)
+        members.methods(target, actual, parameters, staticOnly = true, returnType = returnType)
+    }.distinct()
+
+    val names = linkedSetOf(HostSymbols.resolveMethodName(this, name))
+    for (logical in localOwners) names += HostSymbols.resolveMethodName(logical, name)
+    names.remove(name)
+    if (names.isEmpty()) return members.methods(this, name, parameters, returnType = returnType)
     return names.flatMap { members.methods(this, it, parameters, returnType = returnType) }
 }
 
@@ -137,6 +160,7 @@ private fun Class<*>.findHostField(name: String, members: HostMembers): Field? {
             require(it.declaringClass.isAssignableFrom(this)) { "Queried field owner does not match ${this.name}: $it" }
         }
     }
+    if (HostSymbols.isIdentity) return members.field(this, name)
     val actualClass = this.name
     val mappedNames = buildSet {
         add(HostSymbols.resolveFieldName(this@findHostField, name))
@@ -145,39 +169,4 @@ private fun Class<*>.findHostField(name: String, members: HostMembers): Field? {
     val mapped = mappedNames.mapNotNull { members.field(this, it) }.distinct()
     require(mapped.size <= 1) { "Ambiguous host field ${this.name}#$name: ${mapped.joinToString()}" }
     return if (mappedNames.isNotEmpty()) mapped.singleOrNull() else members.field(this, name)
-}
-
-private fun Class<*>.mappedMethodNames(name: String): List<String> {
-    return buildSet {
-        add(HostSymbols.resolveMethodName(this@mappedMethodNames, name))
-        // 合并门面可能有多个逻辑别名；不能用别名的枚举顺序选择同签名函数。
-        for (type in hostMembers().hierarchyOf(this@mappedMethodNames)) {
-            val candidates = HostSymbols.logicalClassesOf(type.name).mapNotNull { logical ->
-                if (HostSymbols.resolveMethodOwner(logical, name) != type.name) null
-                else HostSymbols.resolveMethodName(logical, name).takeIf { it != name }
-            }
-            addAll(candidates)
-        }
-    }.filter { it != name }
-}
-
-/** null 表示无重定位；空集合表示已有重定位但该签名缺失，不允许回旧门面猜短名。 */
-private fun Class<*>.relocatedMethods(
-    name: String,
-    parameters: HostMethodParameters,
-    members: HostMembers,
-    returnType: Class<*>? = null,
-): List<Method>? {
-    val routes = members.hierarchyOf(this).flatMap { type ->
-        HostSymbols.logicalClassesOf(type.name).mapNotNull { logical ->
-            val owner = HostSymbols.resolveMethodOwner(logical, name)
-            if (owner == HostSymbols.resolveClass(logical)) null
-            else owner to HostSymbols.resolveMethodName(logical, name)
-        }
-    }.distinct()
-    if (routes.isEmpty()) return null
-    return routes.flatMap { (owner, resolvedName) ->
-        val target = members.namedClass(owner, classLoader)
-        members.methods(target, resolvedName, parameters, staticOnly = true, returnType = returnType)
-    }.distinct()
 }

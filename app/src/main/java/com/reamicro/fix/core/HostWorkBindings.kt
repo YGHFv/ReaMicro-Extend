@@ -12,22 +12,22 @@ internal object HostWorkBindings {
     @Volatile var initializationAttempted = false; private set
     @Volatile var current: Contract? = null; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors() = snapshot?.toMap()
+    fun boundDescriptors() = snapshot
     fun requireCurrent() = requireNotNull(current) { "Native work contract unavailable" }
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            var bound: Contract? = null
             val result = session.query(KEY,
-                validate = { bound = restore(it, loader) },
+                validate = { restore(it, loader) },
                 find = { HostWorkQueries.query(it, apk, HostAutoScanner.queriedDescriptors().orEmpty()) })
-            current = requireNotNull(bound); snapshot = result.values.toMap()
+            current = result.binding
+            snapshot = result.values
             HookRuntime.log("ReaMicro $KEY ${if (result.cached) "cached" else "resolved"}")
         } }.onFailure { HookRuntime.logError("ReaMicro native work unavailable", it) }
     }
     fun rescan(session: HostQuerySession.Session, base: Map<String, String>) =
         session.query(KEY, true,
-            validate = { restore(it, session.loader) }, find = { HostWorkQueries.query(it, session.apk, base) }).values.toMap()
+            validate = { restore(it, session.loader) }, find = { HostWorkQueries.query(it, session.apk, base) }).values
 
     class Contract internal constructor(private val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun type(role: String) = members.type(role)

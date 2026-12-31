@@ -17,6 +17,13 @@ internal object HostBookUiQueries {
         private fun known(owner: String, name: String) = requireNotNull(bridge.getMethodData(base.getValue("method:$owner#$name")))
         private fun anchor(value: String) = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(value)))
         private val flow by lazy { HostDexCalls(apk) }
+        private val activity by lazy { requireNotNull(bridge.getClassData(HostQuerySession.mainActivityDescriptor)) }
+        private val activityResult by lazy {
+            activity.methods.filter {
+                it.name == "onActivityResult" && !Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+                    it.paramTypeNames == listOf("int", "int", "android.content.Intent")
+            }.one("document picker result")
+        }
         private fun valueFields(value: HostDexCalls.Value): List<String> = when (value) {
             is HostDexCalls.Field -> listOf(value.descriptor)
             is HostDexCalls.Call -> value.arguments.flatMap(::valueFields)
@@ -454,9 +461,6 @@ internal object HostBookUiQueries {
             val alignName = align.methods.filter { Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf("int") &&
                 it.returnTypeName == "java.lang.String" && it.usingStrings.containsAll(listOf("Start", "End", "Unspecified")) }.one("text alignment names")
             val alignConstructor = align.methods.filter { it.isConstructor && it.paramTypeNames == listOf("int") }.one("text alignment box")
-            val activity = requireNotNull(bridge.getClassData(P + "MainActivity"))
-            val result = activity.methods.filter { !Modifier.isStatic(it.modifiers) && it.name == "onActivityResult" &&
-                it.paramTypeNames == listOf("int", "int", "android.content.Intent") && it.returnTypeName == "void" }.one("editor picker result")
             val invoke = function.methods.filter { it.isMethod && !Modifier.isStatic(it.modifiers) &&
                 it.paramCount == 0 && it.returnTypeName == "java.lang.Object" }.one("metadata callback")
             for ((role, cls) in listOf("book" to book, "composer" to composer, "function" to function, "vector" to vector,
@@ -464,7 +468,7 @@ internal object HostBookUiQueries {
                 "align" to align, "modifier" to icon.paramTypes[2], "activity" to activity)) put("class:$role", cls.descriptor)
             for ((role, method) in listOf("title" to title, "sync" to sync, "icon" to icon, "image" to image, "edit" to edit,
                 "books" to books, "toFile" to toFile, "alignName" to alignName,
-                "activityResult" to result, "invoke" to invoke)) put("method:$role", method.descriptor)
+                "activityResult" to activityResult, "invoke" to invoke)) put("method:$role", method.descriptor)
             for ((role, text) in listOf("copy" to "Outlined.ContentCopy", "next" to "AutoMirrored.Filled.NavigateNext",
                 "local" to "Colored.AndroidOs", "baidu" to "Colored.BaiduNetdisk", "yun115" to "Colored.Yun115", "aliyun" to "Colored.Aliyun")) {
                 val method = anchor(text).filter { Modifier.isStatic(it.modifiers) && it.paramCount == 0 && it.returnTypeName == vector.name }.one("$role icon")
@@ -671,14 +675,12 @@ internal object HostBookUiQueries {
             put("value:header.composer", (header.paramCount - 2).toString())
             val icon = anchor("Colored.AndroidOs").filter { Modifier.isStatic(it.modifiers) && it.paramCount == 0 &&
                 it.returnTypeName == drive.paramTypeNames.first() }.one("local storage icon")
-            val activity = requireNotNull(bridge.getClassData(P + "MainActivity"))
-            val result = activity.methods.filter { it.name == "onActivityResult" && !Modifier.isStatic(it.modifiers) &&
-                it.paramTypeNames == listOf("int", "int", "android.content.Intent") && it.returnTypeName == "void" }.one("document picker result")
             val invoke = function.methods.filter { !Modifier.isStatic(it.modifiers) && it.isMethod && it.paramCount == 0 &&
                 it.returnTypeName == "java.lang.Object" }.one("export callback")
             for ((role, cls) in listOf("book" to book, "composer" to composer, "function" to function,
                 "activity" to activity, "vector" to requireNotNull(icon.returnType))) put("class:$role", cls.descriptor)
-            for ((role, m) in listOf("content" to content, "header" to header, "drive" to drive, "icon" to icon, "activityResult" to result, "invoke" to invoke)) put("method:$role", m.descriptor)
+            for ((role, m) in listOf("content" to content, "header" to header, "drive" to drive, "icon" to icon,
+                "activityResult" to activityResult, "invoke" to invoke)) put("method:$role", m.descriptor)
             for (role in listOf("uid", "uuid", "title")) put("field:book.$role", base.getValue("field:${P}data.db.entity.Book#$role"))
         }
     }

@@ -24,7 +24,7 @@ class HotReloadProvider : ContentProvider() {
         return when (method) {
             HotReloadContract.REQUEST -> {
                 check(extras?.getBoolean(HotReloadContract.IN_PLACE) == true) { "Update the host generation before reloading" }
-                HotReloadService.request(uid, pid, requireNotNull(caller))
+                HotReloadService.request(uid, pid, requireNotNull(caller), extras.getInt(HotReloadContract.SCHEMA))
             }
             HotReloadContract.STATUS -> HotReloadService.status(arg.orEmpty(), uid, pid)
             else -> throw IllegalArgumentException("Unknown reload operation")

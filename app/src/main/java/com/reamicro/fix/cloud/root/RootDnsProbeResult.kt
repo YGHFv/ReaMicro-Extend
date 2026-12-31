@@ -10,10 +10,12 @@ internal data class RootDnsProbeResult(
     val vpnPresent: Boolean? = null,
     val ipv4Count: Int? = null,
     val ipv6Count: Int? = null,
+    val fallbackFromHandle: Long? = null,
 ) {
     fun fields(): Map<String, String> = linkedMapOf("dnsReady" to ready.toString()).apply {
         if (!ready) put("errorType", errorType)
         networkHandle?.let { put("networkHandle", it.toString()) }
+        fallbackFromHandle?.let { put("fallbackFromHandle", it.toString()) }
         vpnPresent?.let { put("vpnPresent", it.toString()) }
         ipv4Count?.let { put("ipv4Count", it.toString()) }
         ipv6Count?.let { put("ipv6Count", it.toString()) }
@@ -52,15 +54,19 @@ internal data class RootDnsProbeResult(
             if (exitCode == 0 && fields["dnsReady"] == "true") {
                 val ipv4 = count("ipv4Count") ?: return protocolError()
                 val ipv6 = count("ipv6Count") ?: return protocolError()
+                val fallback = fields["fallbackFromHandle"]?.let { value ->
+                    value.toLongOrNull()?.takeIf { it > 0 && it != handle } ?: return protocolError()
+                }
                 if (handle == null || vpn == null || ipv4 + ipv6 !in 1..MAX_ADDRESSES ||
-                    fields.keys != SUCCESS_FIELDS
+                    fields.keys - "fallbackFromHandle" != SUCCESS_FIELDS
                 ) return protocolError()
                 return RootDnsProbeResult(
                     ready = true, networkHandle = handle, vpnPresent = vpn, ipv4Count = ipv4, ipv6Count = ipv6,
+                    fallbackFromHandle = fallback,
                 )
             }
             if (exitCode == 2 && fields["dnsReady"] == "false") {
-                if ("ipv4Count" in fields || "ipv6Count" in fields) return protocolError()
+                if ("ipv4Count" in fields || "ipv6Count" in fields || "fallbackFromHandle" in fields) return protocolError()
                 if (listOf("gaiError", "errno").any { it in fields && fields[it]?.toIntOrNull() == null }) {
                     return protocolError()
                 }
@@ -79,7 +85,7 @@ internal data class RootDnsProbeResult(
 
         private const val MAX_ADDRESSES = 256
         private val SUCCESS_FIELDS = setOf("dnsReady", "networkHandle", "vpnPresent", "ipv4Count", "ipv6Count")
-        private val FIELD_NAMES = SUCCESS_FIELDS + setOf("errorType", "gaiError", "errno")
+        private val FIELD_NAMES = SUCCESS_FIELDS + setOf("fallbackFromHandle", "errorType", "gaiError", "errno")
         private fun protocolError() = RootDnsProbeResult(errorType = "DnsProbeProtocolError")
     }
 }

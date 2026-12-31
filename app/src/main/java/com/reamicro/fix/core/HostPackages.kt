@@ -1,15 +1,29 @@
 package com.reamicro.fix.core
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 
 internal object HostPackages {
-    val all: Set<String> = setOf(
-        "app.zhendong.reamicro",
-        "app.zhendong.reamicro.fix",
-    )
+    const val PRIMARY = "app.zhendong.reamicro"
+    const val FIX = "app.zhendong.reamicro.fix"
+    const val DEFAULT_ACTIVITY = "$PRIMARY.MainActivity"
+    val all: Set<String> = setOf(PRIMARY, FIX)
 
     fun contains(packageName: String?): Boolean = packageName in all
+
+    // Native callbacks receive the original name. Match YukiHook's package dispatch normalization.
+    fun processName(raw: String): String = raw.substringBefore('\u0000').trimEnd('\uFFFD')
+
+    /** Resolve activity aliases as well as renamed launcher classes. */
+    @Suppress("DEPRECATION")
+    fun mainActivity(context: Context): String {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(context.packageName)
+        val info = runCatching { context.packageManager.resolveActivity(intent, 0)?.activityInfo }.getOrNull()
+        if (info == null || info.packageName != context.packageName) return DEFAULT_ACTIVITY
+        return info.targetActivity ?: info.name ?: DEFAULT_ACTIVITY
+    }
 
     data class Check(val accepted: Boolean, val reason: String)
 

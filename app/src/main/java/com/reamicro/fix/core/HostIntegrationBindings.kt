@@ -5,51 +5,51 @@ import java.lang.reflect.Modifier
 
 /** Initialized before hooks; a rescan updates the next generation's cache only. */
 internal object HostIntegrationBindings {
+    val QUERY_KEYS = listOf("integration.androidView", "integration.webDavRoute", "integration.activity")
     @Volatile var androidView: HostRuntimeBindings.Members? = null; private set
     @Volatile var webDavRoute: HostRuntimeBindings.Members? = null; private set
     @Volatile var activity: HostRuntimeBindings.Members? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var snapshots: Map<String, Map<String, String>> = emptyMap()
 
-    fun boundDescriptors(): Map<String, Map<String, String>> = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors(): Map<String, Map<String, String>> = snapshots.toMap()
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
         androidView = null; webDavRoute = null; activity = null; snapshots = emptyMap()
         val bound = linkedMapOf<String, Map<String, String>>()
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            for (group in listOf("androidView", "webDavRoute", "activity")) runCatching {
-                val values = query(session, group, false)
-                val members = restore(group, values, loader)
+            for (key in QUERY_KEYS) runCatching {
+                val group = key.substringAfter('.')
+                val result = query(session, group, false)
+                val members = result.binding
                 when (group) {
                     "androidView" -> androidView = members
                     "webDavRoute" -> webDavRoute = members
                     "activity" -> activity = members
                 }
-                bound["integration.$group"] = values.toMap()
-            }.onFailure { HookRuntime.logError("ReaMicro integration.$group unavailable", it) }
+                bound[key] = result.values
+            }.onFailure { HookRuntime.logError("ReaMicro $key unavailable", it) }
         } }.onFailure { HookRuntime.logError("ReaMicro integration query session unavailable", it) }
         snapshots = bound
     }
 
     fun rescan(session: HostQuerySession.Session): Map<String, Map<String, String>> {
-        return session.collect(listOf("androidView", "webDavRoute", "activity").map { "integration.$it" }) { key ->
-            query(session, key.substringAfter('.'), true)
+        return session.collect(QUERY_KEYS) { key ->
+            query(session, key.substringAfter('.'), true).values
         }
     }
 
-    private fun query(session: HostQuerySession.Session, group: String, force: Boolean): Map<String, String> =
+    private fun query(session: HostQuerySession.Session, group: String, force: Boolean) =
         session.query("integration.$group", force,
             validate = { restore(group, it, session.loader) }, find = { bridge -> when (group) {
                 "activity" -> HostIntegrationQueries.activity(bridge)
                 "androidView" -> HostIntegrationQueries.androidView(bridge, session.apk,
-                    requireNotNull(session.cached("reader.controls")
-                        ?: HostReaderFeatures.boundDescriptors()))
+                    session.dependency("reader.controls"))
                 "webDavRoute" -> HostIntegrationQueries.webDavRoute(bridge, session.apk,
-                    requireNotNull(session.cached("runtime.navigation")
-                        ?: HostRuntimeBindings.boundDescriptors()["runtime.navigation"]))
+                    session.dependency("runtime.navigation"))
                 else -> error("Unknown integration group: $group")
-            } }).values.toMap()
+            } })
 
     internal fun restore(group: String, values: Map<String, String>, loader: ClassLoader): HostRuntimeBindings.Members {
         val required = when (group) {

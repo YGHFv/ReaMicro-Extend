@@ -18,7 +18,7 @@ internal object HostCompositionQueries {
         fun type(d: String) = requireNotNull(bridge.getClassData(d))
         fun field(d: String) = requireNotNull(bridge.getFieldData(d))
         val flow = HostDexCalls(apk)
-        val activity = type("Lapp/zhendong/reamicro/MainActivity;")
+        val activity = type(HostQuerySession.mainActivityDescriptor)
         val onCreate = activity.methods.filter { it.methodName == "onCreate" &&
             it.paramTypeNames == listOf("android.os.Bundle") && it.returnTypeName == "void" }.one("activity lifecycle")
         val function2 = type(ui.getValue("class:function2"))

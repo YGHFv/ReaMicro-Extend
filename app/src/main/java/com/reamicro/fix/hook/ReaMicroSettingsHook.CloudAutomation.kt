@@ -1,6 +1,7 @@
 package com.reamicro.fix.hook
 
 import com.reamicro.fix.reload.runOnModuleUiThread
+import com.reamicro.fix.reload.TaskCancellation
 
 import android.text.InputType
 import android.widget.TextView
@@ -11,9 +12,10 @@ import com.reamicro.fix.cloud.api.CloudTaskManager
 import com.reamicro.fix.cloud.api.ReaMicroCredential
 import com.reamicro.fix.cloud.api.mirrorToModule
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
+import com.reamicro.fix.cloud.local.LocalTaskBook
+import com.reamicro.fix.cloud.local.toTaskBooksJson
 import com.reamicro.fix.hook.settings.*
 import com.reamicro.fix.xposed.HookRuntime
-import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -88,8 +90,8 @@ internal fun ReaMicroSettingsHook.renderCloudAutomationSettingsContent(innerPadd
     val listContent = functionProxy("CloudAutomationList", FUNCTION1_CLASS) { args ->
         val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
         cloudAutomationVersionValue()
-        ensureCloudAutomationLoaded()
-        val currentCredential = runCatching { accountController.currentCloudCredential() }.getOrNull()
+        val currentCredential = ensureCloudAutomationLoaded()
+        val owner = cloudAutomationServerCheck
         val serverCredential = currentCredential?.let(::cloudAutomationServerCredential)
         val accountRows = listOf(
             ActionRow(
@@ -107,7 +109,9 @@ internal fun ReaMicroSettingsHook.renderCloudAutomationSettingsContent(innerPadd
                 title = spec.title,
                 subtitle = cloudAutomationTaskSubtitle(spec, task, currentCredential, serverCredential),
                 onClick = {
-                    if (cloudAutomationLoading && !cloudAutomationLoaded) {
+                    if (!isCurrentCloudRow(owner, spec, task)) {
+                        showToast("任务列表已更新，请重新选择任务")
+                    } else if (cloudAutomationLoading && !cloudAutomationLoaded) {
                         showToast("正在读取云端任务，请稍候")
                     } else {
                         openCloudAutomationTaskDialog(spec, task)
@@ -130,75 +134,94 @@ internal fun ReaMicroSettingsHook.renderCloudAutomationSettingsContent(innerPadd
 }
 
 internal fun ReaMicroSettingsHook.resetCloudAutomationState() {
+    cloudAutomationServerCheck = null
+    cloudAutomationLoading = false
     cloudAutomationLoaded = false
     cloudAutomationError = ""
+    cloudAutomationTasks = emptyList()
+    cloudAutomationCredentials = emptyList()
+    cloudAutomationUpdatingTaskTypes = emptySet()
+}
+
+// Different servers can use the same task and credential IDs.
+private fun ReaMicroSettingsHook.isCurrentCloudRow(
+    owner: (() -> Boolean)?,
+    spec: CloudAutomationTaskSpec,
+    task: CloudTask?,
+): Boolean {
+    if (owner !== cloudAutomationServerCheck) return false
+    val credential = cloudAutomationCredentials.firstOrNull { it.accountId == cloudAutomationAccountId }
+    return credential?.let { cloudAutomationTask(spec.taskType, it.id) } === task
+}
+
+private fun ReaMicroSettingsHook.checkCloudAutomationServer(): Boolean {
+    if (cloudAutomationServerCheck?.invoke() != false) return true
+    resetCloudAutomationState()
+    bumpCloudAutomationVersion()
+    showToast("API 服务器设置已变更，请重新选择任务")
+    return false
 }
 
 private fun ReaMicroSettingsHook.reloadCloudAutomationState() {
-    if (cloudAutomationLoading) return
-    cloudAutomationLoaded = false
-    cloudAutomationError = ""
+    if (!cloudAutomationLoading && cloudAutomationUpdatingTaskTypes.isEmpty()) resetCloudAutomationState()
     bumpCloudAutomationVersion()
     ensureCloudAutomationLoaded()
 }
 
-private fun ReaMicroSettingsHook.ensureCloudAutomationLoaded() {
-    val activity = activityProvider() ?: return
+private fun ReaMicroSettingsHook.ensureCloudAutomationLoaded(): AccountCompletionController.CurrentCloudCredential? {
+    val activity = activityProvider() ?: return null
     val identity = AccountHostRuntime.snapshot(activity)
     val currentCredential = runCatching { accountController.currentCloudCredential() }.getOrNull()
-        ?.takeIf { it.accountId == identity?.accountId?.toString() && it.token == identity?.token }
+        ?.takeIf { identity != null && it.accountId == identity.accountId.toString() && it.token == identity.token }
     val accountId = currentCredential?.accountId.orEmpty()
     if (cloudAutomationAccountId != accountId || cloudAutomationIdentity?.generation != identity?.generation ||
-        cloudAutomationIdentity?.session !== identity?.session) {
+        cloudAutomationIdentity?.session !== identity?.session || cloudAutomationServerCheck?.invoke() == false) {
         cloudAutomationIdentity = identity
         cloudAutomationAccountId = accountId
-        cloudAutomationLoaded = false
-        cloudAutomationLoading = false
-        cloudAutomationError = ""
-        cloudAutomationTasks = emptyList()
-        cloudAutomationCredentials = emptyList()
-        cloudAutomationUpdatingTaskTypes = emptySet()
+        resetCloudAutomationState()
     }
-    if (cloudAutomationLoaded || cloudAutomationLoading) return
-    if (currentCredential == null) {
+    if (cloudAutomationLoaded || cloudAutomationLoading) return currentCredential
+    if (currentCredential == null || identity == null) {
         cloudAutomationLoaded = true
         cloudAutomationError = "请先在阅微登录账号"
-        return
+        return null
     }
     val store = ApiServerSettingsStore { activity.applicationContext }
-    val serverSettings = store.get()
-    if (!serverSettings.enabled || serverSettings.baseUrl.isBlank()) {
+    val server = store.taskSnapshot(accountId, bindAccount = true)
+    if (!server.settings.enabled || server.settings.baseUrl.isBlank()) {
         cloudAutomationLoaded = true
         cloudAutomationError = "请先启用并配置 API 服务器"
-        return
+        return currentCredential
     }
-    if (serverSettings.hostAccountId != accountId) {
-        store.bindHostAccount(accountId)
-        serverSettings.copy(hostAccountId = accountId).mirrorToModule(activity.applicationContext)
-    }
+    if (server.accountBound) server.settings.mirrorToModule(activity.applicationContext)
+    cloudAutomationServerCheck = server.isCurrent
     cloudAutomationLoading = true
     com.reamicro.fix.reload.ModuleResources.thread {
+        fun isCurrent() = cloudAutomationServerCheck === server.isCurrent && server.isCurrent() &&
+            AccountHostRuntime.isCurrent(identity, activity)
         val result = runCatching {
-            val ticket = requireNotNull(identity)
-            check(AccountHostRuntime.isCurrent(ticket, activity)) { "账号已切换，请重新读取任务" }
-            val manager = CloudTaskManager(ApiServerClient(store, serverSettings.copy(hostAccountId = accountId)))
-            val credentials = manager.credentials()
-            check(AccountHostRuntime.isCurrent(ticket, activity)) { "账号已切换，请重新读取任务" }
-            credentials to manager.list()
+            TaskCancellation(::isCurrent).run {
+                val manager = CloudTaskManager(ApiServerClient(store, server.settings))
+                manager.credentials() to manager.list()
+            }
         }
         activity.runOnModuleUiThread {
-            if (cloudAutomationAccountId != accountId || cloudAutomationIdentity?.generation != identity?.generation ||
-                identity == null || !AccountHostRuntime.isCurrent(identity, activity)) return@runOnModuleUiThread
+            // A newer page owns its loading state, even if the account switched back to the same ID.
+            if (cloudAutomationServerCheck !== server.isCurrent) return@runOnModuleUiThread
+            if (!isCurrent()) {
+                resetCloudAutomationState()
+                bumpCloudAutomationVersion()
+                return@runOnModuleUiThread
+            }
             result.onSuccess { (credentials, tasks) ->
                 cloudAutomationCredentials = credentials
                 cloudAutomationTasks = tasks
                 cloudAutomationError = ""
-                cloudAutomationLoaded = true
             }.onFailure { error ->
                 cloudAutomationError = error.message?.takeIf(String::isNotBlank) ?: "读取云端任务失败"
-                cloudAutomationLoaded = true
                 HookRuntime.log("$CLOUD_AUTOMATION_LOG_PREFIX load failed: ${error.stackTraceToString()}")
             }
+            cloudAutomationLoaded = true
             cloudAutomationLoading = false
             bumpCloudAutomationVersion()
         }
@@ -207,6 +230,7 @@ private fun ReaMicroSettingsHook.ensureCloudAutomationLoaded() {
         isDaemon = true
         start()
     }
+    return currentCredential
 }
 
 private fun ReaMicroSettingsHook.cloudAutomationServerCredential(
@@ -274,6 +298,7 @@ private fun ReaMicroSettingsHook.renderCloudAutomationTaskSwitch(
     task: CloudTask?,
     composer: Any,
 ) {
+    val owner = cloudAutomationServerCheck
     val targetChecked = task?.enabled == true
     val state = rememberBooleanState(composer, targetChecked)
     fun updateChecked(value: Boolean) {
@@ -288,6 +313,10 @@ private fun ReaMicroSettingsHook.renderCloudAutomationTaskSwitch(
     }
     val onCheckedChange = functionProxy("CloudAutomationSwitch${spec.taskType}", FUNCTION1_CLASS) { args ->
         val enabled = args?.getOrNull(0) as? Boolean ?: return@functionProxy targetUnit()
+        if (!isCurrentCloudRow(owner, spec, task)) {
+            showToast("任务列表已更新，请重新选择任务")
+            return@functionProxy targetUnit()
+        }
         val applied = setCloudAutomationTaskEnabled(spec, task, enabled, ::updateChecked)
         updateChecked(applied)
         targetUnit()
@@ -314,19 +343,32 @@ private fun ReaMicroSettingsHook.setCloudAutomationTaskEnabled(
     val accountId = cloudAutomationAccountId
     val current = runCatching { accountController.currentCloudCredential() }.getOrNull()
     if (identity == null || identity.accountId.toString() != accountId || current == null ||
+        current.accountId != accountId || current.token != identity.token ||
         cloudAutomationServerCredential(current)?.id != task.credentialId) {
         reloadCloudAutomationState()
         showToast("账号已切换，请重新选择任务")
         return task.enabled
     }
     val store = ApiServerSettingsStore { activity.applicationContext }
-    val requestSettings = store.get().copy(hostAccountId = accountId)
+    val server = store.taskSnapshot(accountId)
+    val owner = cloudAutomationServerCheck
+    if (!checkCloudAutomationServer()) return task.enabled
+    if (!server.settings.enabled || server.settings.baseUrl.isBlank()) {
+        showToast("请先启用并配置 API 服务器")
+        return task.enabled
+    }
     cloudAutomationUpdatingTaskTypes = cloudAutomationUpdatingTaskTypes + spec.taskType
     com.reamicro.fix.reload.ModuleResources.thread {
         val result = runCatching {
-            check(AccountHostRuntime.isCurrent(identity, activity)) { "账号已切换，请重新选择任务" }
-            val manager = CloudTaskManager(ApiServerClient(store, requestSettings))
-            val updated = if (enabled) manager.resume(task.id) else manager.pause(task.id)
+            val updated = TaskCancellation {
+                owner === cloudAutomationServerCheck && AccountHostRuntime.isCurrent(identity, activity) && server.isCurrent()
+            }.run {
+                val manager = CloudTaskManager(ApiServerClient(store, server.settings))
+                if (enabled) manager.resume(task.id) else manager.pause(task.id)
+            }
+            check(updated.taskType == spec.taskType && updated.credentialId == task.credentialId) {
+                "云端返回的任务或账号不符，请刷新任务列表"
+            }
             updated.copy(
                 timeOfDay = updated.timeOfDay.ifBlank { task.timeOfDay },
                 durationMinutes = task.durationMinutes,
@@ -334,9 +376,19 @@ private fun ReaMicroSettingsHook.setCloudAutomationTaskEnabled(
             )
         }
         activity.runOnModuleUiThread {
-            if (cloudAutomationAccountId != accountId || cloudAutomationIdentity?.generation != identity.generation ||
-                !AccountHostRuntime.isCurrent(identity, activity)) return@runOnModuleUiThread
+            if (owner !== cloudAutomationServerCheck || cloudAutomationAccountId != accountId ||
+                cloudAutomationIdentity?.generation != identity.generation) {
+                return@runOnModuleUiThread
+            }
             cloudAutomationUpdatingTaskTypes = cloudAutomationUpdatingTaskTypes - spec.taskType
+            val accountIsCurrent = AccountHostRuntime.isCurrent(identity, activity)
+            if (!accountIsCurrent || !server.isCurrent()) {
+                updateChecked(task.enabled)
+                resetCloudAutomationState()
+                bumpCloudAutomationVersion()
+                if (accountIsCurrent) showToast("API 服务器设置已变更，请重新选择任务")
+                return@runOnModuleUiThread
+            }
             result.onSuccess { updated ->
                 cloudAutomationTasks = cloudAutomationTasks.map { current ->
                     if (current.id == updated.id) updated else current
@@ -379,8 +431,10 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
         return
     }
     val store = ApiServerSettingsStore { activity.applicationContext }
-    val serverSettings = store.get()
-    if (!serverSettings.enabled || serverSettings.baseUrl.isBlank()) {
+    val server = store.taskSnapshot(currentCredential.accountId)
+    val owner = cloudAutomationServerCheck
+    if (!checkCloudAutomationServer()) return
+    if (!server.settings.enabled || server.settings.baseUrl.isBlank()) {
         showToast("请先启用并配置 API 服务器")
         return
     }
@@ -407,15 +461,9 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
         ).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
         }
-        val books = apiServerEdit(
-            activity,
-            colors,
-            "自定义图书：每行 bookId|书名；留空读取最近阅读",
-            task?.books?.joinToString("\n") { "${it.bookId}|${it.name}" }.orEmpty(),
-        ).apply {
-            minLines = 3
-            setSingleLine(false)
-        }
+        val bookEntry = if (spec.autoRead) {
+            HostReadingBookEntry(this, activity, currentCredential, task?.books.orEmpty().map { LocalTaskBook(it.bookId, it.name) })
+        } else null
         val merchantAutoComplete = settingsDialogSwitchRow(activity, "自动完成行商", task?.merchantAutoComplete == true, colors)
 
         var blessingChoice = spec.resolveBlessingChoice(task?.blessingType)
@@ -451,9 +499,11 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
         if (spec.rewardTriggered) {
             card.addView(drawLimit, apiServerRowParams(activity))
         }
-        if (spec.autoRead) {
+        if (bookEntry != null) {
             card.addView(duration, apiServerRowParams(activity))
-            card.addView(books, apiServerRowParams(activity))
+            val form = HostForm(activity)
+            bookEntry.attach(form)
+            card.addView(form.body, apiServerRowParams(activity))
         }
         blessingButton?.let { card.addView(it, apiServerRowParams(activity)) }
         var merchantOptions: CloudTaskLocalRunner.MerchantOptionsFetch? = null
@@ -477,6 +527,25 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
             setPadding(24, 8, 24, 8)
         }
         card.addView(status, apiServerRowParams(activity))
+        fun canSave(): Boolean {
+            if (!AccountHostRuntime.isCurrent(identity, activity)) {
+                status.text = "账号已切换，请关闭后重新打开任务配置"
+                return false
+            }
+            if (!server.isCurrent()) {
+                status.text = "API 服务器设置已变更，请重新打开任务配置"
+                if (owner === cloudAutomationServerCheck) {
+                    resetCloudAutomationState()
+                    bumpCloudAutomationVersion()
+                }
+                return false
+            }
+            if (owner !== cloudAutomationServerCheck) {
+                status.text = "任务列表已更新，请重新打开任务配置"
+                return false
+            }
+            return true
+        }
         val actions = settingsDialogActions(activity)
         val saveButton = settingsDialogButton(activity, "保存", colors, SettingsDialogButtonRole.Primary)
         saveButton.setOnClickListener {
@@ -505,24 +574,14 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
             } else {
                 3
             }
-            val selectedBooks = if (spec.autoRead) {
-                runCatching { parseCloudReadingBooks(books.text.toString()) }
-                    .onFailure { status.text = it.message ?: "自定义图书格式无效" }
-                    .getOrNull() ?: return@setOnClickListener
-            } else {
-                JSONArray()
-            }
-            if (!AccountHostRuntime.isCurrent(identity, activity)) {
-                status.text = "账号已切换，请关闭后重新打开任务配置"
-                return@setOnClickListener
-            }
+            if (!canSave()) return@setOnClickListener
             val request = JSONObject()
             if (spec.rewardTriggered) request.put("dailyLimit", dailyDrawLimit)
-            if (spec.autoRead) {
+            if (bookEntry != null) {
                 request.put("durationMinutes", durationMinutes)
-                if (selectedBooks.length() > 0) {
-                    request.put("books", selectedBooks)
-                    request.put("bookLimit", selectedBooks.length())
+                if (bookEntry.books.isNotEmpty()) {
+                    request.put("books", bookEntry.books.toTaskBooksJson())
+                    request.put("bookLimit", bookEntry.books.size)
                 }
             }
             request.put("blessingType", blessingChoice)
@@ -540,45 +599,41 @@ private fun ReaMicroSettingsHook.openCloudAutomationTaskDialog(
                     merchantOptions?.transport(transport)?.let { request.put("merchantTransportRental", it.rentalUses != null) }
                 }
             }
-            val requestSettings = serverSettings.copy(hostAccountId = currentCredential.accountId)
             saveButton.isEnabled = false
             status.text = "正在验证账号并保存任务……"
             com.reamicro.fix.reload.ModuleResources.thread {
+                fun isCurrent() = owner === cloudAutomationServerCheck &&
+                    AccountHostRuntime.isCurrent(identity, activity) && server.isCurrent()
                 val result = runCatching {
-                    check(AccountHostRuntime.isCurrent(identity, activity)) { "账号已切换，任务未保存" }
-                    check(store.get().copy(hostAccountId = currentCredential.accountId) == requestSettings) { "API 服务器设置已变更，请重新打开任务配置" }
-                    val manager = CloudTaskManager(ApiServerClient(store, requestSettings))
-                    val credentialId = manager.uploadCredential(
-                        currentCredential.token,
-                        currentCredential.label.ifBlank { "阅微账号" },
-                        currentCredential.accountId,
-                    ).id
-                    check(AccountHostRuntime.isCurrent(identity, activity)) { "账号已切换，任务未保存" }
-                    val savedTask = manager.saveAutomation(
-                        taskType = spec.taskType,
-                        enabled = enableAfterSave ?: task?.enabled ?: false,
-                        credentialId = credentialId,
-                        timeOfDay = normalizedTime,
-                        request = request,
-                    )
-
-                    if (savedTask.enabled && AccountHostRuntime.isCurrent(identity, activity)) {
+                    // The account can change during list() or while the connection is opening.
+                    val savedTask = TaskCancellation(::isCurrent).run {
+                        val manager = CloudTaskManager(ApiServerClient(store, server.settings))
+                        val credential = manager.uploadCredential(
+                            currentCredential.token,
+                            currentCredential.label.ifBlank { "阅微账号" },
+                            currentCredential.accountId,
+                        )
+                        manager.saveAutomation(
+                            taskType = spec.taskType,
+                            enabled = enableAfterSave ?: task?.enabled ?: false,
+                            credentialId = credential.id,
+                            timeOfDay = normalizedTime,
+                            request = request,
+                        )
+                    }
+                    if (savedTask.enabled && isCurrent()) {
                         disableLocalAutomationTask(currentCredential.accountId, spec.taskType)
                     }
                     savedTask
                 }
                 activity.runOnModuleUiThread {
-                    if (!AccountHostRuntime.isCurrent(identity, activity)) {
-                        saveButton.isEnabled = true
-                        status.text = "账号已切换，请关闭后重新打开任务配置"
-                        return@runOnModuleUiThread
-                    }
+                    saveButton.isEnabled = true
+                    if (!canSave()) return@runOnModuleUiThread
                     result.onSuccess {
                         dialog.dismiss()
                         showToast(if (enableAfterSave == true) "已配置并启用${spec.title}" else "${spec.title}配置已保存")
                         reloadCloudAutomationState()
                     }.onFailure { error ->
-                        saveButton.isEnabled = true
                         status.text = error.message?.takeIf(String::isNotBlank) ?: "云端任务配置失败"
                         HookRuntime.log("$CLOUD_AUTOMATION_LOG_PREFIX save failed: ${error.stackTraceToString()}")
                     }
@@ -608,24 +663,6 @@ internal fun normalizeCloudAutomationTime(raw: String): String {
     val minute = parts[1].toIntOrNull()
     require(hour != null && hour in 0..23 && minute != null && minute in 0..59) { "执行时间格式应为 HH:mm" }
     return String.format(Locale.ROOT, "%02d:%02d", hour, minute)
-}
-
-private fun parseCloudReadingBooks(raw: String): JSONArray {
-    val text = raw.trim()
-    if (text.isBlank()) return JSONArray()
-    if (text.startsWith("[")) return JSONArray(text)
-    return JSONArray().apply {
-        text.lineSequence().map(String::trim).filter(String::isNotBlank).forEach { line ->
-            val parts = line.split('|', limit = 2)
-            val id = parts.first().trim().toLongOrNull() ?: error("自定义图书 ID 无效：${parts.first()}")
-            require(id > 0L) { "自定义图书 ID 必须大于 0" }
-            put(
-                JSONObject()
-                    .put("bookId", id)
-                    .put("name", parts.getOrNull(1)?.trim().orEmpty()),
-            )
-        }
-    }
 }
 
 private fun formatCloudAutomationTime(timestamp: Long): String =

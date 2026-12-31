@@ -54,12 +54,14 @@ internal object HostReaderLifecycleQueries {
         put("method:capture", capture.descriptor)
         val intentNames = "MarkJump BookmarkJump JumpChapter JumpProgress MarkUpsertHighlight Scroll Statistics ClearJump UpdateUIStatus".split(' ')
         for (name in intentNames) type("intent.$name", P + "ui.reader.ReaderUiIntent\$$name")
+        val dispatchUses by lazy(LazyThreadSafetyMode.NONE) { flow.typeReferenceCheck(dispatch.descriptor) }
         for (name in listOf("JumpNextChapter", "JumpPreviousChapter", "ReturnToOriginalPosition")) {
             val string = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(name)))
                 .filter { !Modifier.isStatic(it.modifiers) && it.paramCount == 0 && it.returnTypeName == "java.lang.String" }.one("$name intent")
             val cls = requireNotNull(string.declaredClass)
-            check(dispatch.usingFields.any { it.field.typeName == cls.name } ||
-                dispatch.descriptor in flow.referencingType(cls.descriptor)) { "$name is not used by Reader dispatch" }
+            check(dispatch.usingFields.any { it.field.typeName == cls.name } || dispatchUses(cls.descriptor)) {
+                "$name is not used by Reader dispatch"
+            }
             put("class:intent.$name", cls.descriptor); singleton("intent.$name")
         }
         singleton("intent.ClearJump")

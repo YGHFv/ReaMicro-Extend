@@ -96,9 +96,9 @@
     <string name="task_courtyard">庭院养护</string>
     <string name="task_courtyard_hint">浇灌与投食在北京时间 06:00 刷新，第七次刷新时成熟。启用 Root 后台增强后，到期检查售价并按设置续养。</string>
     <string name="task_courtyard_watering">浇灌花圃</string>
-    <string name="task_courtyard_watering_hint">可浇灌时自动执行</string>
+    <string name="task_courtyard_watering_hint">每天按设定时间浇灌</string>
     <string name="task_courtyard_feeding">投食锦鲤</string>
-    <string name="task_courtyard_feeding_hint">可投食时自动执行</string>
+    <string name="task_courtyard_feeding_hint">每天按设定时间投食</string>
     <string name="task_courtyard_renew_flowers">卖花补种</string>
     <string name="task_courtyard_renew_flowers_hint">成熟后整批出售，铜钱足够时补种</string>
     <string name="task_courtyard_renew_fish">卖鱼续养</string>
@@ -112,6 +112,7 @@
     <string name="blessing_safety">求安签</string>
     <string name="blessing_wealth">求财签</string>
     <string name="blessing_none">不祈禳</string>
+    <string name="merchant_blessing_hint">道观无签时求所选签，已有安签或财签直接沿用，求运签留给轶闻。</string>
     <string name="tab_records">记录</string>
     <string name="tab_tasks">任务</string>
     <string name="tab_settings">设置</string>
@@ -239,10 +240,10 @@
     <string name="auto_read_unit_minutes">分钟</string>
     <string name="auto_read_section_duration">阅读时长</string>
     <string name="auto_read_section_schedule">执行计划</string>
-    <string name="auto_read_section_books">指定图书（选填）</string>
-    <string name="auto_read_books_expanded_summary">%1$d 本</string>
-    <string name="auto_read_books_recent_summary">最近阅读</string>
-    <string name="auto_read_books_invalid_summary">格式有误</string>
+    <string name="auto_read_section_books">选择图书</string>
+    <string name="auto_read_books_expanded_summary">已选 %1$d 本</string>
+    <string name="auto_read_books_recent_summary">每次读最近看过的 1 本</string>
+    <string name="auto_read_books_loading">正在读取最近阅读记录…</string>
     <string name="field_fixed_read_duration">每本时长</string>
     <string name="field_min_read_duration">最短</string>
     <string name="field_max_read_duration">最长</string>
@@ -260,10 +261,10 @@
     <string name="task_auto_read_random_config">每本随机 %1$d–%2$d 分钟 · 每日 %3$s</string>
     <string name="detail_random_duration">随机时长</string>
     <string name="field_books">图书</string>
-    <string name="auto_read_books_custom_input_label">每行填写书ID或书ID|书名</string>
-    <string name="auto_read_books_custom_empty_note">留空自动读取最近看过的书</string>
-    <string name="auto_read_books_error_line">第 %1$d 行书 ID 须为正整数，格式：书ID|书名</string>
-    <string name="auto_read_books_clear">清空</string>
+    <string name="auto_read_books_hint">可从最近读过的 %1$d 本中多选，每次最多读 10 本。清空后跟随最近阅读。</string>
+    <string name="auto_read_books_empty">暂无最近阅读记录</string>
+    <string name="auto_read_books_error">读取最近阅读记录失败</string>
+    <string name="auto_read_books_retry">重新加载</string>
     <string name="field_draw_limit">每日祈愿上限</string>
     <string name="field_draw_limit_hint">填 0 表示每次用完全部彩筹</string>
     <string name="field_pawn">禁当期物</string>
@@ -444,6 +445,7 @@
     <string name="about_feedback">问题反馈</string>
     <string name="about_acknowledgements">开源致谢</string>
     <string name="about_ksu_credit">界面设计与视觉效果参考</string>
+    <string name="about_yukihook_credit">现代化的 Hook API 与 Xposed 模块解决方案</string>
     <string name="about_libxposed_credit">现代 Xposed 模块接口与框架服务规范</string>
     <string name="about_miuix_credit">HyperOS 风格的 Jetpack Compose 组件库</string>
     <string name="time_picker_hour">时</string>

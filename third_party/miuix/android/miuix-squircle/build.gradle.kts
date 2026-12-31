@@ -119,18 +119,20 @@ abstract class BakeSquircleSdfTask : DefaultTask() {
     }
 }
 
+val sdfPackage = "top.yukonga.miuix.kmp.squircle.internal"
+val sdfDirectory = layout.buildDirectory.dir("generated/baked-sdf")
 val bakeSquircleSdf = tasks.register<BakeSquircleSdfTask>("bakeSquircleSdf") {
     control.set(0.643f)
     size.set(512)
     halfRange.set(0.125f)
     bezierSamples.set(64)
-    packageName.set("top.yukonga.miuix.kmp.squircle.internal")
-    outputDir.set(layout.buildDirectory.dir("generated/baked-sdf"))
+    packageName.set(sdfPackage)
+    outputDir.set(sdfDirectory)
 }
 
-val generatedSources = bakeSquircleSdf.flatMap { it.outputDir }
+// The compiler needs the source path even before the first bake has run.
 val commonSources = extensions.extraProperties["miuixCommonSources"] as ConfigurableFileCollection
-commonSources.from(generatedSources.map { it.asFileTree.matching { include("**/*.kt") } })
+commonSources.from(sdfDirectory.map { it.file("${sdfPackage.replace('.', '/')}/BakedSquircleSdf.kt") })
 androidComponents.onVariants { variant ->
     variant.sources.kotlin?.addGeneratedSourceDirectory(bakeSquircleSdf) { it.outputDir }
 }

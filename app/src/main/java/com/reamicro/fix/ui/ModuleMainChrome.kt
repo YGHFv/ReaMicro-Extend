@@ -44,19 +44,21 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun ModuleBottomBarTransition(
     selectionActive: Boolean,
-    hasNavigationBar: Boolean = true,
-    selectionBar: @Composable () -> Unit,
+    hasNavigationBar: Boolean,
+    canDelete: Boolean,
+    backdrop: Backdrop?,
+    onDelete: () -> Unit,
     navigationBar: @Composable (visible: Boolean) -> Unit,
 ) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        navigationBar(!selectionActive)
-        ModuleSelectionDeleteBarHost(
+    // An empty bottom slot must measure 0 x 0 for Scaffold to apply the system inset.
+    Box(contentAlignment = Alignment.BottomCenter) {
+        if (hasNavigationBar) navigationBar(!selectionActive)
+        ModuleSelectionDeleteBar(
             visible = selectionActive,
+            canDelete = canDelete,
             enterDelayMs = if (hasNavigationBar) ModuleSelectionMotion.NAV_HANDOFF_DELAY_MS else 0L,
-            content = selectionBar,
+            backdrop = backdrop,
+            onDelete = onDelete,
         )
     }
 }

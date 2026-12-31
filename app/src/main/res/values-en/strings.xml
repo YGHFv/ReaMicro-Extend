@@ -112,6 +112,7 @@
     <string name="blessing_safety">Safety blessing</string>
     <string name="blessing_wealth">Wealth blessing</string>
     <string name="blessing_none">No blessing</string>
+    <string name="merchant_blessing_hint">Use active Safety or Wealth, save Luck for daily lore, and pray only when the temple shows no blessing.</string>
     <string name="tab_records">Records</string>
     <string name="tab_tasks">Tasks</string>
     <string name="tab_settings">Settings</string>
@@ -245,10 +246,10 @@
     <string name="auto_read_unit_minutes">min</string>
     <string name="auto_read_section_duration">Duration</string>
     <string name="auto_read_section_schedule">Schedule</string>
-    <string name="auto_read_section_books">Books (optional)</string>
-    <string name="auto_read_books_expanded_summary">%1$d books</string>
-    <string name="auto_read_books_recent_summary">Recent books</string>
-    <string name="auto_read_books_invalid_summary">Invalid format</string>
+    <string name="auto_read_section_books">Choose books</string>
+    <string name="auto_read_books_expanded_summary">%1$d selected</string>
+    <string name="auto_read_books_recent_summary">Use the last book read at each run</string>
+    <string name="auto_read_books_loading">Loading recent books…</string>
     <string name="field_fixed_read_duration">Per book</string>
     <string name="field_min_read_duration">Min</string>
     <string name="field_max_read_duration">Max</string>
@@ -266,10 +267,10 @@
     <string name="task_auto_read_random_config">Random %1$d–%2$d min / book · Daily %3$s</string>
     <string name="detail_random_duration">Random duration</string>
     <string name="field_books">Books</string>
-    <string name="auto_read_books_custom_input_label">One ID or ID|title per line</string>
-    <string name="auto_read_books_custom_empty_note">Leave blank to read recent books.</string>
-    <string name="auto_read_books_error_line">Line %1$d needs a positive integer book ID (format: bookId|title)</string>
-    <string name="auto_read_books_clear">Clear</string>
+    <string name="auto_read_books_hint">Choose from your %1$d most recent books. Each run reads up to 10. Clear the selection to use the last book read.</string>
+    <string name="auto_read_books_empty">No recent books</string>
+    <string name="auto_read_books_error">Couldn’t load recent books</string>
+    <string name="auto_read_books_retry">Reload</string>
     <string name="field_draw_limit">Daily wish limit</string>
     <string name="field_draw_limit_hint">0 = use all wish tokens</string>
     <string name="field_pawn">Protected items</string>
@@ -450,6 +451,7 @@
     <string name="about_feedback">Report an issue</string>
     <string name="about_acknowledgements">Acknowledgements</string>
     <string name="about_ksu_credit">UI design and visual effect reference</string>
+    <string name="about_yukihook_credit">A modern Hook API and Xposed module solution</string>
     <string name="about_libxposed_credit">Modern Xposed module API and framework service specification</string>
     <string name="about_miuix_credit">HyperOS-style Jetpack Compose component library</string>
     <string name="time_picker_hour">Hour</string>

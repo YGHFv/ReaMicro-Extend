@@ -15,7 +15,7 @@ internal object HostIntegrationQueries {
         value == expected || value is HostDexCalls.Call && value.arguments.any { contains(it, expected) }
 
     fun activity(bridge: DexKitBridge): Map<String, String> {
-        val activity = requireNotNull(bridge.getClassData("Lapp/zhendong/reamicro/MainActivity;"))
+        val activity = requireNotNull(bridge.getClassData(HostQuerySession.mainActivityDescriptor))
         val create = activity.methods.filter { it.name == "onCreate" &&
             it.paramTypeNames == listOf("android.os.Bundle") && it.returnTypeName == "void" &&
             !Modifier.isStatic(it.modifiers) }.one("main activity creation")

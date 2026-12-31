@@ -7,12 +7,6 @@ import android.widget.TextView
 import java.io.File
 import com.reamicro.fix.hook.reader.*
 
-internal data class ReaderHighlightSheetRequest(
-    val globalRules: Boolean,
-    val bookKey: String,
-    val bookTitle: String,
-)
-
 internal data class CatalogContext(
     val intentReceiver: Any?,
     val book: Any?,
@@ -198,14 +192,3 @@ internal class DialogColors(context: Context) {
     val actionText = palette.onPrimary
     val accent = palette.primary
 }
-
-internal data class ThemeColors(
-    val pageBackground: Int,
-    val cardBackground: Int,
-    val inputBackground: Int,
-    val primaryText: Int,
-    val secondaryText: Int,
-    val stroke: Int,
-    val chipBackground: Int,
-    val action: Int,
-)

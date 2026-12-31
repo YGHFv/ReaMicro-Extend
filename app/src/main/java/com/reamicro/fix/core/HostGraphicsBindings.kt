@@ -9,22 +9,22 @@ internal object HostGraphicsBindings {
     @Volatile var initializationAttempted = false; private set
     @Volatile var current: Contract? = null; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors(): Map<String, String>? = snapshot?.toMap()
+    fun boundDescriptors(): Map<String, String>? = snapshot
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            var contract: Contract? = null
             val result = session.query(KEY,
-                validate = { contract = restore(it, loader) }, find = { HostGraphicsQueries.query(it, apk) })
-            current = requireNotNull(contract); snapshot = result.values.toMap()
+                validate = { restore(it, loader) }, find = { HostGraphicsQueries.query(it, apk) })
+            current = result.binding
+            snapshot = result.values
             HookRuntime.log("ReaMicro $KEY ${if (result.cached) "cached" else "resolved"}")
         } }.onFailure { HookRuntime.logError("ReaMicro $KEY unavailable", it) }
     }
 
     fun rescan(session: HostQuerySession.Session, base: Map<String, String>): Map<String, String> =
         session.query(KEY, true, validate = { restore(it, session.loader) },
-            find = { HostGraphicsQueries.query(it, session.apk) }).values.toMap()
+            find = { HostGraphicsQueries.query(it, session.apk) }).values
 
     class Contract internal constructor(val values: Map<String, String>, val loader: ClassLoader) {
         private val members = HostRuntimeBindings.Members(values, loader)

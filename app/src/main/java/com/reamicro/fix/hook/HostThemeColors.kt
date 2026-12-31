@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
 import top.yukonga.miuix.kmp.theme.Colors
+import java.lang.ref.WeakReference
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -137,15 +139,15 @@ internal object HostThemeColors {
             // Capture the outer application MaterialTheme before its content runs. Reader
             // themes nested inside it must not replace the application's dialog palette.
             handles += HookRuntime.hookMethod(dialog.method("applicationTheme"), object : HookCallback() {
-                override fun before(param: Call) { applicationFrames.get().addLast(false) }
+                override fun before(param: Call) { checkNotNull(applicationFrames.get()).addLast(false) }
                 override fun after(param: Call) {
-                    val frames = applicationFrames.get()
+                    val frames = applicationFrames.get() ?: return
                     if (frames.isNotEmpty()) frames.removeLast()
                 }
             })
             handles += HookRuntime.hookMethod(dialog.method("theme"), object : HookCallback() {
                 override fun before(param: Call) {
-                    val frames = applicationFrames.get()
+                    val frames = applicationFrames.get() ?: return
                     if (frames.peekLast() != false) return
                     frames.removeLast()
                     frames.addLast(true)
@@ -158,7 +160,7 @@ internal object HostThemeColors {
             for (name in listOf("backgroundAuto", "backgroundDim", "backgroundBright")) {
                 handles += HookRuntime.hookMethod(r.ui.method(name), object : HookCallback() {
                     override fun after(param: Call) {
-                        if (resolving.get() || param.throwable != null) return
+                        if (param.throwable != null) return
                         acceptNativeScheme(param.args.firstOrNull() ?: return)
                     }
                 })
@@ -189,21 +191,23 @@ internal object HostThemeColors {
     }
     internal fun blocksApplicationDarkWrite(receiver: Any?, state: Any): Boolean =
         (applicationReadDepth.get() ?: 0) > 0 && receiver === state
-    private fun acceptNativeScheme(scheme: Any) {
-        if (resolving.get()) return
-        val r = reader ?: return
+    internal fun acceptNativeScheme(scheme: Any): Snapshot? {
+        val r = reader ?: return null
+        if (resolving.get() == true || !r.schemeType.isInstance(scheme)) return null
         resolving.set(true)
-        try {
-            if (!r.schemeType.isInstance(scheme)) return
+        return try {
             val next = r.read(scheme, "host/current-theme")
             if (next != captured) captured = next
-        } catch (e: Throwable) { warn(e) }
-        finally { resolving.set(false) }
+            next
+        } catch (error: Throwable) {
+            warn(error)
+            null
+        } finally { resolving.set(false) }
     }
 
     fun readerSnapshot(scheme: Any): Snapshot? {
         val r = reader ?: return null
-        if (!r.schemeType.isInstance(scheme) || resolving.get()) return null
+        if (!r.schemeType.isInstance(scheme) || resolving.get() == true) return null
         resolving.set(true)
         return try { r.read(scheme, "host/reader-theme") }
         catch (error: Exception) { warn(error); null }
@@ -214,7 +218,7 @@ internal object HostThemeColors {
     private fun acceptApplicationScheme(arguments: Array<Any?>): Boolean {
         val r = reader ?: return false
         val scheme = arguments.firstOrNull() ?: return false
-        if (!r.schemeType.isInstance(scheme) || resolving.get()) return false
+        if (!r.schemeType.isInstance(scheme) || resolving.get() == true) return false
         resolving.set(true)
         return try {
             val next = r.read(scheme, "host/application-theme")
@@ -287,12 +291,13 @@ internal object HostThemeColors {
             colors[i + 6] == 1, "host/reload")
     }
 
-    fun snapshot(context: Context, darkHint: Boolean): Snapshot {
-        captured?.let { return it }
-        return defaultSnapshot(context, darkHint)
-    }
+    fun snapshot(context: Context, darkHint: Boolean): Snapshot =
+        snapshotOrNull(context, darkHint) ?: unavailable(darkHint)
 
-    private fun defaultSnapshot(context: Context, darkHint: Boolean): Snapshot {
+    fun snapshotOrNull(context: Context, darkHint: Boolean): Snapshot? =
+        captured ?: applicationCaptured ?: defaultSnapshot(context, darkHint)
+
+    private fun defaultSnapshot(context: Context, darkHint: Boolean): Snapshot? {
         return try {
             val r = reader ?: synchronized(this) {
                 reader ?: Reader(hostLoader(context)).also { reader = it }
@@ -301,7 +306,7 @@ internal object HostThemeColors {
             try { r.defaultSnapshot(darkHint) } finally { resolving.set(false) }
         } catch (e: Throwable) {
             warn(e)
-            unavailable(darkHint)
+            null
         }
     }
 
@@ -331,8 +336,11 @@ internal object HostThemeColors {
         }
         private var lightDefault: Snapshot? = null
         private var darkDefault: Snapshot? = null
-        private var previousPacked: Map<String, Long>? = null
-        private var previousCurrent: Snapshot? = null
+        private val immutableRoles = roleAccessors.values.all { Modifier.isFinal(it.modifiers) }
+        private class Current(scheme: Any, val packed: Map<String, Long>, val snapshot: Snapshot) {
+            val scheme = WeakReference(scheme)
+        }
+        @Volatile private var previousCurrent: Current? = null
 
         private fun argb(packed: Long): Int = ui.call("colorToArgb", packed) as Int
 
@@ -347,9 +355,13 @@ internal object HostThemeColors {
         }
 
         fun read(scheme: Any, source: String): Snapshot {
+            // The host calls several background getters with the same immutable ColorScheme.
+            val previous = if (source == "host/current-theme") previousCurrent else null
+            if (immutableRoles && previous != null && previous.scheme.get() === scheme) return previous.snapshot
             val packed = roleAccessors.mapValues { (_, accessor) -> accessor.getLong(scheme) }
-            if (source == "host/current-theme" && packed == previousPacked) {
-                previousCurrent?.let { return it }
+            if (previous != null && packed == previous.packed) {
+                if (immutableRoles) previousCurrent = Current(scheme, previous.packed, previous.snapshot)
+                return previous.snapshot
             }
             fun helper(name: String) = argb(ui.call(name, scheme) as Long)
             val surfaceArgb = argb(packed.getValue("Surface"))
@@ -364,7 +376,7 @@ internal object HostThemeColors {
                 dark = !isLightSurface(surfaceArgb),
                 source = source,
             )
-            if (source == "host/current-theme") { previousPacked = packed; previousCurrent = value }
+            if (source == "host/current-theme") previousCurrent = Current(scheme, packed, value)
             return value
         }
 

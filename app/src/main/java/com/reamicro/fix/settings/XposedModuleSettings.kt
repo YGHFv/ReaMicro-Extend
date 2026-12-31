@@ -19,11 +19,7 @@ class XposedModuleSettings(
     @Volatile private var attachedContext: Context? = null
     private val snapshotCache = PreferenceSnapshotCache<ModuleSettingsSnapshot>()
     private val fontSettingsCache = PreferenceSnapshotCache<FontSettingsSnapshot>()
-    @Volatile private var cachedDialogueHighlightSettings: ReaderDialogueHighlightSettingsSnapshot? = null
-    @Volatile private var cachedDialogueHighlightSettingsAtMs: Long = 0L
-    @Volatile private var cachedHighlightSettings: ReaderHighlightSettingsSnapshot? = null
-    @Volatile private var cachedHighlightSettingsAtMs: Long = 0L
-    private val highlightConfigCache = HighlightConfigCache<ReaderHighlightSettingsSnapshot>()
+    @Volatile private var highlightCache: Pair<HighlightPreferences, ReaderHighlightSettingsSnapshot>? = null
     @Volatile private var observedPrefs: SharedPreferences? = null
     private val preferenceHandler = com.reamicro.fix.reload.ModuleResources.handler(android.os.Looper.getMainLooper())
     private val notifyPreferenceChange = Runnable { ReaderHighlightBookContext.refreshRequester?.invoke("highlight-preferences") }
@@ -62,6 +58,7 @@ class XposedModuleSettings(
         attachedContext = null
         snapshotCache.clear()
         fontSettingsCache.clear()
+        highlightCache = null
         onModuleEnabledChanged = null
         onModuleExecutionInvalidated = null
         onFontSettingsChanged = null
@@ -87,14 +84,10 @@ class XposedModuleSettings(
     }
 
     fun attachContext(context: Context) {
-        highlightConfigCache.clear()
+        highlightCache = null
         attachedContext = context.applicationContext ?: context
         snapshotCache.clear()
         fontSettingsCache.clear()
-        cachedDialogueHighlightSettings = null
-        cachedDialogueHighlightSettingsAtMs = 0L
-        cachedHighlightSettings = null
-        cachedHighlightSettingsAtMs = 0L
         publishModuleEnabled(snapshot().moduleEnabled)
     }
 
@@ -336,50 +329,35 @@ class XposedModuleSettings(
         )
     }
 
-    @Synchronized
     fun highlightSettings(): ReaderHighlightSettingsSnapshot {
-        val now = System.currentTimeMillis()
-        val prefs = prefs() ?: return ReaderHighlightSettingsSnapshot()
-        val input = listOf(
-            ModuleSettings.KEY_READER_HIGHLIGHT_STYLES, ModuleSettings.KEY_READER_HIGHLIGHT_RULES,
-            ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID, ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID,
-            ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES, ModuleSettings.KEY_READER_DIALOGUE_HIGHLIGHT_COLOR,
-            ModuleSettings.KEY_READER_DIALOGUE_HIGHLIGHT_FONT,
-        ).map { prefs.getString(it, null) }
-        // 比较实际配置而非时间，备份恢复、迁移和不同入口写入也不会永久命中旧快照。
-        return highlightConfigCache.get(input) {
-        val color = normalizeHighlightColor(
-            prefs.getString(
-                ModuleSettings.KEY_READER_DIALOGUE_HIGHLIGHT_COLOR,
-                ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_COLOR,
-            ).orEmpty(),
+        val store = prefs() ?: return ReaderHighlightSettingsSnapshot()
+        return synchronized(store) { readHighlightSettings(store) }
+    }
+
+    private fun readHighlightSettings(prefs: SharedPreferences): ReaderHighlightSettingsSnapshot {
+        fun read(key: String, fallback: String = "") = prefs.getString(key, fallback).orEmpty()
+        // Reading the actual values also catches preference restores and legacy writers.
+        val input = HighlightPreferences(
+            styles = read(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES),
+            rules = read(ModuleSettings.KEY_READER_HIGHLIGHT_RULES),
+            defaultLight = read(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID),
+            defaultDark = read(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID),
+            bookRules = read(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES),
+            color = read(ModuleSettings.KEY_READER_DIALOGUE_HIGHLIGHT_COLOR, ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_COLOR),
+            font = read(ModuleSettings.KEY_READER_DIALOGUE_HIGHLIGHT_FONT, ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_FONT),
         )
-        val fontFamily = prefs.getString(
-            ModuleSettings.KEY_READER_DIALOGUE_HIGHLIGHT_FONT,
-            ModuleSettings.DEFAULT_READER_DIALOGUE_HIGHLIGHT_FONT,
-        ).orEmpty()
-        val styles = readHighlightStyles(prefs, color, fontFamily)
-        val defaultLightStyleId = validHighlightStyleId(
-            prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_LIGHT_STYLE_ID, "").orEmpty(),
-            styles,
-            ModuleSettings.DEFAULT_READER_HIGHLIGHT_LIGHT_STYLE_ID,
-        )
-        val defaultDarkStyleId = validHighlightStyleId(
-            prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_DEFAULT_DARK_STYLE_ID, "").orEmpty(),
-            styles,
-            ModuleSettings.DEFAULT_READER_HIGHLIGHT_DARK_STYLE_ID,
-        )
-        ReaderHighlightSettingsSnapshot(
+        highlightCache?.let { if (it.first == input) return it.second }
+        val rules = if (input.rules.isBlank()) JSONArray() else runCatching { JSONArray(input.rules) }.getOrElse { JSONArray() }
+        val styles = readHighlightStyles(prefs, input, rules)
+        val snapshot = ReaderHighlightSettingsSnapshot(
             styles = styles,
-            rules = readHighlightRules(prefs, defaultLightStyleId, defaultDarkStyleId),
-            defaultLightStyleId = defaultLightStyleId,
-            defaultDarkStyleId = defaultDarkStyleId,
-            bookGlobalRules = readBookGlobalRules(prefs),
-        ).also {
-            cachedHighlightSettings = it
-            cachedHighlightSettingsAtMs = now
-        }
-        }
+            rules = readHighlightRules(rules),
+            defaultLightStyleId = validHighlightStyleId(input.defaultLight, styles, ModuleSettings.DEFAULT_READER_HIGHLIGHT_LIGHT_STYLE_ID),
+            defaultDarkStyleId = validHighlightStyleId(input.defaultDark, styles, ModuleSettings.DEFAULT_READER_HIGHLIGHT_DARK_STYLE_ID),
+            bookGlobalRules = readBookGlobalRules(input.bookRules),
+        )
+        highlightCache = input to snapshot
+        return snapshot
     }
 
     fun setReaderDialogueHighlightColor(color: String) {
@@ -431,6 +409,7 @@ class XposedModuleSettings(
     }
 
     fun setReaderHighlightRule(rule: ReaderHighlightRule) {
+        require(!rule.missingPattern) { "请填写匹配内容" }
         val current = highlightSettings()
         val sanitizedRule = rule.copy(
             styleId = normalizeHighlightRuleStyleId(
@@ -442,9 +421,9 @@ class XposedModuleSettings(
                 defaultReferenceId = ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID,
             ),
         )
-        val next = current.rules
-            .filterNot { it.id == sanitizedRule.id }
-            .plus(sanitizedRule)
+        val next = current.rules.toMutableList()
+        val index = next.indexOfFirst { it.id == sanitizedRule.id }
+        if (index < 0) next.add(sanitizedRule) else next[index] = sanitizedRule
         commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_RULES to encodeHighlightRules(next))
         notifyReaderHighlightChanged("highlight-rule")
     }
@@ -463,25 +442,23 @@ class XposedModuleSettings(
         notifyReaderHighlightChanged("highlight-default-dark")
     }
 
-    fun setReaderHighlightBookGlobalRuleEnabled(bookKey: String, ruleId: String, enabled: Boolean) {
+    fun setReaderHighlightBookGlobalRuleEnabled(bookKey: String, bookTitle: String, ruleId: String, enabled: Boolean) {
         require(bookKey.isNotBlank() && ruleId.isNotBlank())
         val current = highlightSettings()
-        val globalRuleIds = current.globalRules().map { it.id }.toSet()
-        check(ruleId in globalRuleIds) { "规则已不存在" }
-        val currentSet = current.globalRulesEnabledForBook(bookKey) ?: current.enabledGlobalRuleIds()
+        val rule = checkNotNull(current.rules.firstOrNull { it.bookKey.isBlank() && it.id == ruleId }) { "规则已不存在" }
+        // The user can toggle follow and tap an old switch before the host recomposes its list.
+        val currentSet = current.globalRulesEnabledForBook(bookKey, bookTitle)
+            ?: return setReaderHighlightRule(rule.copy(enabled = enabled))
         val nextSet = if (enabled) currentSet + ruleId else currentSet - ruleId
-        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES to encodeBookGlobalRules(current.bookGlobalRules + (bookKey to nextSet)))
+        val nextRules = current.updatedBookGlobalRules(bookKey, bookTitle, nextSet)
+        commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES to encodeBookGlobalRules(nextRules))
         notifyReaderHighlightChanged("highlight-book-global-rule")
     }
 
-    fun setReaderHighlightBookFollowsGlobalRules(bookKey: String, follows: Boolean) {
+    fun setReaderHighlightBookFollowsGlobalRules(bookKey: String, bookTitle: String, follows: Boolean) {
         require(bookKey.isNotBlank())
         val current = highlightSettings()
-        val nextRules = if (follows) {
-            current.bookGlobalRules - bookKey
-        } else {
-            current.bookGlobalRules + (bookKey to current.enabledGlobalRuleIds())
-        }
+        val nextRules = current.updatedBookGlobalRules(bookKey, bookTitle, if (follows) null else current.enabledGlobalRuleIds())
         commitSettings(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES to encodeBookGlobalRules(nextRules))
         notifyReaderHighlightChanged("highlight-book-global-follow")
     }
@@ -492,9 +469,8 @@ class XposedModuleSettings(
         val normalizedBookTitle = readableReaderBookTitle(bookTitle, *bookKey.split('|').toTypedArray())
         val current = highlightSettings()
         current.rules.firstOrNull {
-            it.appliesToBook(bookKey, normalizedBookTitle) &&
-                it.type == ReaderHighlightRuleType.FixedText &&
-                it.pattern == pattern
+            it.type == ReaderHighlightRuleType.FixedText && it.pattern == pattern &&
+                it.appliesToBook(bookKey, normalizedBookTitle)
         }?.let { existing ->
             val updated = existing.copy(
                 enabled = true,
@@ -505,7 +481,7 @@ class XposedModuleSettings(
             return updated
         }
         val rule = ReaderHighlightRule(
-            id = "book_${System.currentTimeMillis()}_${Integer.toHexString(pattern.hashCode())}",
+            id = "book_${java.util.UUID.randomUUID()}",
             name = pattern.take(24).ifBlank { "本书高亮" },
             type = ReaderHighlightRuleType.FixedText,
             styleId = ModuleSettings.READER_HIGHLIGHT_LIGHT_DEFAULT_REFERENCE_ID,
@@ -599,10 +575,6 @@ class XposedModuleSettings(
         prefs()?.edit()?.putString(key, value)?.commit()
         snapshotCache.clear()
         fontSettingsCache.clear()
-        cachedDialogueHighlightSettings = null
-        cachedDialogueHighlightSettingsAtMs = 0L
-        cachedHighlightSettings = null
-        cachedHighlightSettingsAtMs = 0L
         snapshot()
     }
 
@@ -1015,15 +987,16 @@ class XposedModuleSettings(
 
     private fun readHighlightStyles(
         prefs: SharedPreferences,
-        defaultColor: String,
-        defaultFontFamily: String,
+        input: HighlightPreferences,
+        rules: JSONArray,
     ): List<ReaderHighlightStyle> {
-        val raw = prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES, "").orEmpty()
+        val raw = input.styles
         val builtIns = ReaderHighlightStyle.builtIns().map { builtIn ->
             if (builtIn.id == ModuleSettings.DEFAULT_READER_HIGHLIGHT_STYLE_ID) {
-                builtIn.copy(color = defaultColor, fontFamily = defaultFontFamily)
+                builtIn.copy(color = normalizeHighlightColor(input.color), fontFamily = input.font)
             } else builtIn
         }
+        if (raw.isBlank()) return builtIns
         val decoded = runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -1035,17 +1008,15 @@ class XposedModuleSettings(
                     add(readSavedReaderHighlightStyle(item, builtIn))
                 }
             }
-        }.getOrDefault(emptyList())
-        val referencedStyleIds = readerHighlightReferencedStyleIds(prefs)
+        }.getOrElse { return builtIns }
         val finalStyles = dedupeReaderHighlightStyles(
             mergeReaderHighlightBuiltIns(builtIns, decoded),
-            referencedStyleIds.map(::normalizeHighlightStyleId).toSet(),
+            readerHighlightReferencedStyleIds(rules),
         )
         val encoded = encodeHighlightStyles(finalStyles)
-        if (raw.isNotBlank() && encoded != raw) {
-            prefs.edit()
-                .putString(ModuleSettings.KEY_READER_HIGHLIGHT_STYLES, encoded)
-                .apply()
+        if (encoded != raw) {
+            val key = ModuleSettings.KEY_READER_HIGHLIGHT_STYLES
+            if (prefs.getString(key, null) == raw) prefs.edit().putString(key, encoded).apply()
         }
         return finalStyles
     }
@@ -1076,23 +1047,14 @@ class XposedModuleSettings(
         return result
     }
 
-    private fun readerHighlightReferencedStyleIds(prefs: SharedPreferences): Set<String> {
-        val raw = prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_RULES, "").orEmpty()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildSet {
-                for (index in 0 until array.length()) {
-                    val styleId = array.optJSONObject(index)
-                        ?.optString("styleId")
-                        .orEmpty()
-                    if (styleId.isNotBlank()) add(normalizeHighlightStyleId(styleId))
-                    val darkStyleId = array.optJSONObject(index)
-                        ?.optString("darkStyleId")
-                        .orEmpty()
-                    if (darkStyleId.isNotBlank()) add(normalizeHighlightStyleId(darkStyleId))
-                }
-            }
-        }.getOrDefault(emptySet())
+    private fun readerHighlightReferencedStyleIds(rules: JSONArray): Set<String> = buildSet {
+        for (index in 0 until rules.length()) {
+            val item = rules.optJSONObject(index) ?: continue
+            val styleId = item.optString("styleId")
+            val darkStyleId = item.optString("darkStyleId")
+            if (styleId.isNotBlank()) add(normalizeHighlightStyleId(styleId))
+            if (darkStyleId.isNotBlank()) add(normalizeHighlightStyleId(darkStyleId))
+        }
     }
 
     private fun normalizeHighlightRuleStyleId(
@@ -1138,23 +1100,18 @@ class XposedModuleSettings(
             .digest(bytes)
             .joinToString("") { "%02X".format(it) }
 
-    private fun readHighlightRules(
-        prefs: SharedPreferences,
-        defaultLightStyleId: String,
-        defaultDarkStyleId: String,
-    ): List<ReaderHighlightRule> {
+    private fun readHighlightRules(array: JSONArray): List<ReaderHighlightRule> {
         val defaults = ReaderHighlightRule.defaults()
-        val raw = prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_RULES, "").orEmpty()
+        if (array.length() == 0) return defaults
         val decoded = runCatching {
-            val array = JSONArray(raw)
             buildList {
                 for (index in 0 until array.length()) {
                     val item = array.optJSONObject(index) ?: continue
                     val id = item.optString("id")
                     if (id.isBlank() || id.startsWith("rule_reeden_")) continue
-                    val type = runCatching {
+                    val type = defaults.firstOrNull { it.id == id }?.type ?: runCatching {
                         ReaderHighlightRuleType.valueOf(item.optString("type"))
-                    }.getOrNull() ?: defaults.firstOrNull { it.id == id }?.type ?: continue
+                    }.getOrNull() ?: continue
                     add(
                         ReaderHighlightRule(
                             id = id,
@@ -1169,7 +1126,7 @@ class XposedModuleSettings(
                                 defaultReferenceId = ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID,
                             ),
                             enabled = item.optBoolean("enabled", true),
-                            pattern = item.optString("pattern"),
+                            pattern = if (item.isNull("pattern")) "" else item.optString("pattern"),
                             bookKey = item.optString("bookKey"),
                             bookTitle = item.optString("bookTitle"),
 
@@ -1180,11 +1137,11 @@ class XposedModuleSettings(
             }
         }.getOrDefault(emptyList())
         return defaults.map { default -> decoded.firstOrNull { it.id == default.id } ?: default } +
-            decoded.filterNot { item -> defaults.any { it.id == item.id } }
+            decoded.filterNot { item -> defaults.any { it.id == item.id } }.distinctBy { it.id }
     }
 
-    private fun readBookGlobalRules(prefs: SharedPreferences): Map<String, Set<String>> {
-        val raw = prefs.getString(ModuleSettings.KEY_READER_HIGHLIGHT_BOOK_GLOBAL_RULES, "").orEmpty()
+    private fun readBookGlobalRules(raw: String): Map<String, Set<String>> {
+        if (raw.isBlank()) return emptyMap()
         return runCatching {
             val root = JSONObject(raw)
             buildMap {

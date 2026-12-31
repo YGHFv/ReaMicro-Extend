@@ -3,6 +3,7 @@ package com.reamicro.fix.core
 import java.lang.reflect.Modifier
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindMethod
+import org.luckypray.dexkit.query.enums.UsingType
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import org.luckypray.dexkit.result.MethodData
 
@@ -61,10 +62,11 @@ internal object HostTypographyQueries {
             (call.arguments[1] as? HostDexCalls.Call)?.descriptor == getter.descriptor }
             .mapNotNull { (it.arguments[0] as? HostDexCalls.Field)?.descriptor }.distinct().single()
         out["field:localDensity"] = local
-        val densityLocal = requireNotNull(bridge.getFieldData(local))
-        val consume = densityLocal.readers.flatMap { it.invokes }.filter {
-            it.className == composer && !Modifier.isStatic(it.modifiers) && it.paramCount == 1 && it.returnTypeName == "java.lang.Object"
-        }.one("composer consume")
+        val densityReader = MethodMatcher.create().addUsingField(local, UsingType.Read)
+        val consume = bridge.findMethod(FindMethod.create().matcher(
+            MethodMatcher.create().declaredClass(composer).paramCount(1).returnType("java.lang.Object")
+                .addCaller(densityReader),
+        )).filterNot { Modifier.isStatic(it.modifiers) }.one("composer consume")
         method("consume", consume)
         return out
     }

@@ -12,22 +12,24 @@ internal object HostAccountBindings {
     val preferences get() = contracts["preferences"]
     val advanced get() = contracts["advanced"]
     val ui get() = contracts["ui"]
-    fun boundDescriptors() = snapshots.mapValues { it.value.toMap() }
+    fun boundDescriptors() = snapshots.toMap()
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; contracts = emptyMap(); snapshots = emptyMap()
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val result = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
-            contracts = result.mapKeys { it.key.substringAfter('.') }.mapValues { (group, values) -> restore(group, values, loader) }
-            snapshots = result
+            val results = query(session, HostAutoScanner.queriedDescriptors().orEmpty(), false)
+            contracts = results.entries.associate { (key, result) -> key.substringAfter('.') to result.binding }
+            snapshots = results.mapValues { it.value.values }
         } }.onFailure { HookRuntime.logError("ReaMicro account query session unavailable", it) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, base, true)
-    private fun query(session: HostQuerySession.Session, base: Map<String, String>, force: Boolean): Map<String, Map<String, String>> {
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) =
+        query(session, base, true).mapValues { it.value.values }
+
+    private fun query(session: HostQuerySession.Session, base: Map<String, String>, force: Boolean): Map<String, HostQuerySession.Result<Contract>> {
         var discovery: HostAccountQueries.Discovery? = null
         return session.collect(QUERY_KEYS) { key ->
             val group = key.substringAfter('.')
             session.query(key, force, validate = { restore(group, it, session.loader) },
-                find = { bridge -> (discovery ?: HostAccountQueries.Discovery(bridge, session.apk, base).also { discovery = it }).query(group) }).values.toMap()
+                find = { bridge -> (discovery ?: HostAccountQueries.Discovery(bridge, session.apk, base).also { discovery = it }).query(group) })
         }
     }
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members,

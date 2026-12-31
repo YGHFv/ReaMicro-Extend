@@ -5,6 +5,7 @@ import com.reamicro.fix.BuildConfig
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.Collections
 import org.luckypray.dexkit.DexKitBridge
 
 /** Queries run during installation/rescan; callbacks use already bound members. */
@@ -13,20 +14,25 @@ internal object HostQuerySession {
     private val lock = Any()
     private val local = ThreadLocal<Session?>()
     private var active: Session? = null
-    private class Inputs(val loader: ClassLoader, val apk: String, val apks: List<String>) {
+    private class Inputs(val loader: ClassLoader, val apks: List<String>, val activity: String) {
+        val apk = apks.first()
         val identity = HostDexIdentity.Installed(apks.map(::File))
     }
-    private var inputs: Inputs? = null
+    @Volatile private var inputs: Inputs? = null
+    val mainActivityName: String get() = inputs?.activity ?: HostPackages.DEFAULT_ACTIVITY
+    val mainActivityDescriptor: String get() = "L" + mainActivityName.replace('.', '/') + ";"
 
     /** Called with the package lifecycle's ApplicationInfo before opening any query session. */
-    fun configure(loader: ClassLoader, apk: String, splitApks: List<String> = emptyList()) = synchronized(lock) {
+    fun configure(loader: ClassLoader, apk: String, splitApks: List<String>, activity: String) = synchronized(lock) {
         val paths = (listOf(apk) + splitApks).map { File(it).absolutePath }.distinct()
         require(apk.isNotBlank() && paths.all { File(it).isFile }) { "Host APK class path unavailable" }
         active?.let { session ->
-            require(session.loader === loader && session.apks == paths) { "Cannot replace an active host query class path" }
+            require(session.loader === loader && session.apks == paths && mainActivityName == activity) {
+                "Cannot replace an active host query class path"
+            }
         }
-        if (inputs?.let { it.loader === loader && it.apks == paths } != true) {
-            inputs = Inputs(loader, paths.first(), paths)
+        if (inputs?.let { it.loader === loader && it.apks == paths && it.activity == activity } != true) {
+            inputs = Inputs(loader, paths, activity)
         }
     }
     internal fun dexIndex(apk: String): HostDexIndex =
@@ -36,7 +42,8 @@ internal object HostQuerySession {
     /** 安装和重扫时共用本轮查询的缓存，结束后只保留已验证的成员。 */
     internal fun bindingMembers(): HostMembers = local.get()?.members ?: hostMembers()
 
-    data class Result(val values: Map<String, String>, val cached: Boolean)
+    /** Values are read-only snapshots, safe to share after the session closes. */
+    class Result<out T>(val values: Map<String, String>, val cached: Boolean, val binding: T)
 
     class Session internal constructor(
         val loader: ClassLoader,
@@ -45,6 +52,7 @@ internal object HostQuerySession {
         private val cache: HostQueryCache?,
         internal val apks: List<String> = listOf(apk),
     ) : AutoCloseable {
+        internal val startedAt = System.nanoTime()
         private data class Resolved(val values: Map<String, String>, val cached: Boolean)
         private var bridge: DexKitBridge? = null
         private var bridgeFailure: IllegalStateException? = null
@@ -68,10 +76,10 @@ internal object HostQuerySession {
             resolved.remove(key)
             cache?.remove(key)
         }
-        internal fun collect(
+        internal fun <T> collect(
             keys: Iterable<String>,
-            resolve: (String) -> Map<String, String>,
-        ): Map<String, Map<String, String>> = buildMap {
+            resolve: (String) -> T,
+        ): Map<String, T> = buildMap {
             keys.forEach { key ->
                 try {
                     put(key, resolve(key))
@@ -85,49 +93,43 @@ internal object HostQuerySession {
             check(!closed) { "Query session has been released" }
             return index ?: HostDexIndex(apks).also { index = it }
         }
-        fun query(key: String, force: Boolean = false,
-            validate: (Map<String, String>) -> Unit = {},
+        /** Validation resolves the members once. Only descriptors enter the shared cache. */
+        fun <T> query(key: String, force: Boolean = false,
+            validate: (Map<String, String>) -> T,
             find: (DexKitBridge) -> Map<String, String>,
-        ): Result {
+        ): Result<T> {
             check(!closed) { "Query session has been released" }
             require(key in registeredKeys) { "Unregistered query key: $key" }
             if (!force) {
                 failed[key]?.let { throw it }
-                // Keep the installation's working set even when the disk cache is
-                // unavailable/busy. Bootstrap and final coverage must not scan twice.
-                resolved[key]?.let { saved ->
-                    val values = saved.values.toMap()
-                    runCatching { validate(values) }.onSuccess {
-                        // Restorers also publish bound reflective members.
-                        return Result(values, saved.cached)
-                    }.onFailure {
+                val saved = resolved[key] ?: cache?.get(key)?.let { Resolved(it, true) }
+                if (saved != null) {
+                    try {
+                        if (saved.cached && key.startsWith("symbols.")) {
+                            val missing = HostScanCoverage.missingCachedRole(key, saved.values)
+                            check(missing == null) { "Missing cached symbol: $missing" }
+                        }
+                        val binding = validate(saved.values)
+                        resolved[key] = saved
+                        return Result(saved.values, saved.cached, binding)
+                    } catch (error: Throwable) {
                         resolved.remove(key)
                         cache?.remove(key)
-                        HookRuntime.logError("ReaMicro session binding rejected: $key", it)
-                    }
-                }
-                cache?.get(key)?.let { saved ->
-                    runCatching { validate(saved) }.onSuccess {
-                        failed.remove(key)
-                        resolved[key] = Resolved(saved.toMap(), true)
-                        return Result(saved, true)
-                    }.onFailure {
-                        cache.remove(key)
-                        HookRuntime.logError("ReaMicro query cache rejected: $key", it)
+                        HookRuntime.logError("ReaMicro query cache rejected: $key", error)
                     }
                 }
             }
             try {
                 val native = requireBridge()
                 freshQueries = true
-                val values = find(native).toMap()
-                validate(values)
+                val values = Collections.unmodifiableMap(LinkedHashMap(find(native)))
+                val binding = validate(values)
                 failed.remove(key)
-                resolved[key] = Resolved(values.toMap(), false)
+                resolved[key] = Resolved(values, false)
                 runCatching { cache?.put(key, values) }.onFailure {
                     HookRuntime.logError("ReaMicro query cache store failed: $key", it)
                 }
-                return Result(values, false)
+                return Result(values, false, binding)
             } catch (error: Throwable) {
                 recordFailure(key, error)
                 throw error
@@ -143,13 +145,26 @@ internal object HostQuerySession {
             }
         }
 
-        internal fun validateDescriptors(values: Map<String, String>) {
+        /** Bootstrap builds its initial and complete profiles from the same validated symbols. */
+        internal fun symbols(
+            key: String,
+            force: Boolean,
+            find: (DexKitBridge) -> Map<String, String>,
+        ): Map<String, String> {
             check(!closed) { "Query session has been released" }
-            values.forEach { (key, descriptor) -> members.bind(key, descriptor, loader) }
+            require(key.startsWith("symbols."))
+            if (!force) resolved[key]?.let { return it.values }
+            return query(key, force, validate = { values ->
+                values.forEach { (role, descriptor) -> members.bind(role, descriptor, loader) }
+            }, find = find).values
         }
-        fun cached(key: String): Map<String, String>? {
+        /** Dependent queries must use the validated result from this pass, including a forced rescan. */
+        fun dependency(key: String): Map<String, String> =
+            checkNotNull(resolved[key]?.values) { "Missing validated query dependency: $key" }
+
+        fun hasCached(key: String): Boolean {
             check(!closed) { "Query session has been released" }
-            return if (key in failed) null else resolved[key]?.values?.toMap() ?: cache?.get(key)
+            return key !in failed && (key in resolved || cache?.contains(key) == true)
         }
         override fun close() {
             if (closed) return
@@ -192,12 +207,19 @@ internal object HostQuerySession {
             val cache = if (held == null) null else {
                 // An uncached process opens the DEX through DexKit directly; hashing it
                 // beforehand serves no purpose when no cache lock is available.
-                val generation = "$SCHEMA:${BuildConfig.BUILD_TIME}:${Build.FINGERPRINT}:${Build.VERSION.SDK_INT}"
-                val key = configured?.identity?.key(generation) ?: HostDexIdentity.key(apks.map(::File), generation)
-                val file = File(directory, "queries.bin")
-                runCatching { HostQueryCache(file, key) }.getOrElse {
-                    HookRuntime.logError("ReaMicro query cache unreadable; rebuilding", it)
-                    if (!file.exists() || file.delete()) runCatching { HostQueryCache(file, key) }.getOrNull() else null
+                val generation = "$SCHEMA:${BuildConfig.BUILD_TIME}:${Build.FINGERPRINT}:${Build.VERSION.SDK_INT}:$mainActivityName"
+                val key = runCatching {
+                    configured?.identity?.key(generation) ?: HostDexIdentity.key(apks.map(::File), generation)
+                }.onFailure {
+                    HookRuntime.logError("ReaMicro query cache identity unavailable; using uncached queries", it)
+                }.getOrNull()
+                key?.let {
+                    val file = File(directory, "queries.bin")
+                    runCatching { HostQueryCache(file, it) }.getOrElse { error ->
+                        HookRuntime.logError("ReaMicro query cache unreadable; rebuilding", error)
+                        if (!file.exists() || file.delete()) runCatching { HostQueryCache(file, it) }.getOrNull()
+                        else null
+                    }
                 }
             }
             cache?.retain(registeredKeys)
@@ -207,8 +229,8 @@ internal object HostQuerySession {
                 try { block(session) } finally { local.remove(); active = null }
             }
         } finally {
-            runCatching { held?.release() }
-            runCatching { fileLock?.close() }
+            runCatching { held?.release() }.onFailure { HookRuntime.logError("ReaMicro cache unlock failed", it) }
+            runCatching { fileLock?.close() }.onFailure { HookRuntime.logError("ReaMicro cache lock close failed", it) }
         }
     }
 

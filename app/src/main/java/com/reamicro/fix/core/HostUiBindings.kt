@@ -15,21 +15,20 @@ internal object HostUiBindings {
     @Volatile var initializationAttempted = false
         private set
     @Volatile private var descriptors: Map<String, String>? = null
-    fun boundDescriptors(): Map<String, String>? = descriptors?.toMap()
+    fun boundDescriptors(): Map<String, String>? = descriptors
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
         var snapshot: Map<String, String>? = null
         current = runCatching {
             HostQuerySession.use(loader, apk, dataDir) { session ->
-                var symbols: Symbols? = null
                 val result = session.query(KEY,
-                    validate = { symbols = restore(it, loader) },
+                    validate = { restore(it, loader) },
                     find = { bridge -> HostNativeUiQueries.query(bridge, apk,
                         requireNotNull(HostReaderFeatures.boundDescriptors()), requireNotNull(HostSettingsFeatures.boundDescriptors())) })
-                snapshot = result.values.toMap()
+                snapshot = result.values
                 HookRuntime.log("ReaMicro native UI ${if (result.cached) "cached" else "resolved"}: ${result.values.size} members")
-                requireNotNull(symbols)
+                result.binding
             }
         }.onFailure { HookRuntime.logError("ReaMicro native UI queries unavailable", it) }.getOrNull()
         descriptors = snapshot.takeIf { current != null }

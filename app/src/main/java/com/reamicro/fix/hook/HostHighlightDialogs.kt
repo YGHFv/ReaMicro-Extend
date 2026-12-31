@@ -31,6 +31,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.reamicro.fix.reader.ReaderHighlightRegex
 import com.reamicro.fix.reader.ReaderHighlightCss
 import com.reamicro.fix.settings.ModuleSettings
+import com.reamicro.fix.settings.READER_HIGHLIGHT_CROSS_PARAGRAPH_TYPES
 import com.reamicro.fix.settings.READER_HIGHLIGHT_SELECTABLE_TYPES
 import com.reamicro.fix.settings.ReaderHighlightRule
 import com.reamicro.fix.settings.ReaderHighlightRuleType
@@ -75,9 +76,18 @@ private fun ReaMicroSettingsHook.resolveStyleColor(
 /** 沿用宿主阅读设置的全屏布局，合并浅色／深色编辑和阅读预览。 */
 internal fun ReaMicroSettingsHook.showHostHighlightStyleSheet(
     activity: Activity,
-    style: ReaderHighlightStyle,
+    styleId: String?,
 ) {
     val hook = this
+    val style = if (styleId == null) {
+        newReaderHighlightStyle()
+    } else {
+        settings.highlightSettings().styles.firstOrNull { it.id == styleId }
+    }
+    if (style == null) {
+        showToast("这个样式已删除")
+        return
+    }
     val initialHasDark = style.hasCustomDarkVariant()
     val dialog = HostComposeDialog(
         activity = activity,
@@ -107,7 +117,7 @@ internal fun ReaMicroSettingsHook.showHostHighlightStyleSheet(
         val snapshot = remember(defaultVersion) { hook.settings.highlightSettings() }
         val isLightDefault = snapshot.defaultLightStyleId == style.id
         val isDarkDefault = snapshot.defaultDarkStyleId == style.id
-        val canDelete = style.id !in BUILTIN_PROTECTED_STYLE_IDS
+        val isSaved = remember(snapshot) { snapshot.styles.any { it.id == style.id } }
         val fontSettingsVersion = hook.fontSettingsVersionValue()
         val lightFontSummary = remember(fontSelection, fontSettingsVersion) {
             hook.dialogueHighlightFontSummary(fontSelection)
@@ -156,6 +166,10 @@ internal fun ReaMicroSettingsHook.showHostHighlightStyleSheet(
         }
 
         fun saveStyle(asLightDefault: Boolean = false, asDarkDefault: Boolean = false): Boolean {
+            if (isSaved && hook.settings.highlightSettings().styles.none { it.id == style.id }) {
+                hook.showToast("这个样式已删除")
+                return false
+            }
             val lightUnsupported = ReaderHighlightCss.unsupported(cssText)
             val darkUnsupported = ReaderHighlightCss.unsupported(darkCssText)
             if (lightUnsupported.isNotEmpty() || darkUnsupported.isNotEmpty()) {
@@ -507,7 +521,7 @@ internal fun ReaMicroSettingsHook.showHostHighlightStyleSheet(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = ::saveAndClose,
             )
-            if (canDelete) {
+            if (isSaved && style.id !in BUILTIN_PROTECTED_STYLE_IDS) {
                 Spacer(Modifier.height(look.dp(12f)))
                 HostConfirmDeleteCard(
                     look = look,
@@ -525,15 +539,27 @@ internal fun ReaMicroSettingsHook.showHostHighlightStyleSheet(
     dialog.show()
 }
 
-/**
- * 仿宿主阅读页「更多设置」的全屏子页面：高亮规则配置页。
- */
+private fun highlightPatternError(type: ReaderHighlightRuleType, pattern: String): String? =
+    when (type) {
+        ReaderHighlightRuleType.FixedText -> if (pattern.isBlank()) "请输入要高亮的文字" else null
+        ReaderHighlightRuleType.Range -> if (pattern.isBlank()) "请输入区间界定符，例如【】" else null
+        ReaderHighlightRuleType.Regex -> if (pattern.isBlank()) "请输入正则表达式，最多 ${ReaderHighlightRegex.MAX_PATTERN} 个字符"
+            else ReaderHighlightRegex.validationError(pattern.trim())
+        else -> null
+    }
+
 internal fun ReaMicroSettingsHook.showHostHighlightRuleSheet(
     activity: Activity,
-    rule: ReaderHighlightRule,
+    initialRule: ReaderHighlightRule,
+    isNew: Boolean,
 ) {
     val hook = this
     val highlight = settings.highlightSettings()
+    val rule = if (isNew) initialRule else highlight.rules.firstOrNull { it.id == initialRule.id }
+    if (rule == null) {
+        showToast("这条规则已删除")
+        return
+    }
     val styles = highlight.styles
     val builtInRule = isDefaultReaderHighlightRule(rule.id)
 
@@ -560,12 +586,8 @@ internal fun ReaMicroSettingsHook.showHostHighlightRuleSheet(
         }
 
         val draft = remember(selectedType) { rule.copy(type = selectedType) }
-        val regexError = remember(selectedType, pattern) {
-            if (selectedType == ReaderHighlightRuleType.Regex && pattern.isNotBlank()) {
-                ReaderHighlightRegex.validationError(pattern.trim())
-            } else {
-                null
-            }
+        val patternError = remember(selectedType, pattern) {
+            if (pattern.isEmpty()) null else highlightPatternError(selectedType, pattern)
         }
         val lightStyleLabel = remember(selectedStyleId) {
             hook.readerHighlightLightStyleLabel(highlight, selectedStyleId)
@@ -581,20 +603,27 @@ internal fun ReaMicroSettingsHook.showHostHighlightRuleSheet(
         }
 
         fun saveAndClose() {
-            if (selectedType == ReaderHighlightRuleType.Regex) {
-                val err = ReaderHighlightRegex.validationError(pattern.trim())
-                if (err != null) {
-                    hook.showToast(err)
-                    return
-                }
+            highlightPatternError(selectedType, pattern)?.let { error ->
+                hook.showToast(error)
+                return
             }
-            val updated = rule.copy(
+            val saved = hook.settings.highlightSettings().rules.firstOrNull { it.id == rule.id }
+            val current = when {
+                !isNew -> saved
+                saved == null -> rule
+                else -> rule.copy(id = hook.uniqueReaderHighlightId("rule"))
+            }
+            if (current == null) {
+                hook.showToast("这条规则已删除")
+                return
+            }
+            val updated = current.copy(
                 name = if (builtInRule) rule.name else name.trim().ifBlank { rule.name },
                 type = selectedType,
                 styleId = selectedStyleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_LIGHT_DEFAULT_REFERENCE_ID },
                 darkStyleId = selectedDarkStyleId.ifBlank { ModuleSettings.READER_HIGHLIGHT_DARK_DEFAULT_REFERENCE_ID },
-                pattern = if (draft.needsPattern) pattern.trim() else "",
-                allowCrossParagraph = draft.supportsCrossParagraph && allowCrossParagraph,
+                pattern = if (builtInRule) "" else pattern.trim(),
+                allowCrossParagraph = selectedType in READER_HIGHLIGHT_CROSS_PARAGRAPH_TYPES && allowCrossParagraph,
             )
             if (!hook.saveSetting("highlight_rule") { hook.settings.setReaderHighlightRule(updated) }) {
                 return
@@ -697,7 +726,7 @@ internal fun ReaMicroSettingsHook.showHostHighlightRuleSheet(
                             singleLine = false,
                             minLines = 1,
                             maxLines = 6,
-                            error = regexError,
+                            error = patternError,
                         ) { pattern = it }
                     }
                     if (draft.supportsCrossParagraph) {
@@ -705,7 +734,7 @@ internal fun ReaMicroSettingsHook.showHostHighlightRuleSheet(
                         HostDialogSwitchRow(
                             look = look,
                             title = "允许跨段",
-                            subtitle = "允许高亮范围跨越自然段落边界",
+                            subtitle = "最多匹配 ${ModuleSettings.READER_HIGHLIGHT_CROSS_PARAGRAPH_LIMIT} 个自然段",
                             checked = allowCrossParagraph,
                             onCheckedChange = { allowCrossParagraph = it },
                         )
@@ -763,7 +792,7 @@ internal fun ReaMicroSettingsHook.showHostHighlightRuleSheet(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = ::saveAndClose,
             )
-            if (!builtInRule) {
+            if (!builtInRule && !isNew) {
                 Spacer(Modifier.height(look.dp(12f)))
                 HostConfirmDeleteCard(
                     look = look,

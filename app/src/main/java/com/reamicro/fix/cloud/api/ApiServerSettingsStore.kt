@@ -89,9 +89,31 @@ class ApiServerSettingsStore(private val contextProvider: () -> Context?) {
     private fun prefs(): SharedPreferences? =
         contextProvider()?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    internal class TaskSnapshot(
+        val settings: ApiServerSettings,
+        val accountBound: Boolean,
+        val isCurrent: () -> Boolean,
+    )
+
+    /** Bind and capture the request under one lock. Only the stored values outlive the request. */
+    internal fun taskSnapshot(accountId: String, bindAccount: Boolean = false): TaskSnapshot = synchronized(WRITE_LOCK) {
+        val stored = get()
+        val changed = stored.hostAccountId != accountId
+        val bind = bindAccount && changed && stored.enabled && stored.baseUrl.isNotBlank()
+        if (bind) bindHostAccount(accountId)
+        val request = if (changed) stored.copy(hostAccountId = accountId) else stored
+        val preferences = prefs()
+        val original = preferences?.all.orEmpty()
+        TaskSnapshot(request, bind) {
+            // HTTP checks run while streaming. Avoid reopening the keystore on each chunk.
+            val current = preferences?.all.orEmpty()
+            current == original || current - KEY_CACHED_META == original - KEY_CACHED_META
+        }
+    }
+
     /** 跨设备备份先解开本机 Keystore，外层账号信封负责传输加密。 */
     internal fun portableSyncValues(): Map<String, Any?> = synchronized(WRITE_LOCK) {
-        val values = prefs()?.all.orEmpty().filterKeys { it != KEY_CACHED_META }.toMutableMap()
+        val values = prefs()?.all.orEmpty().toMutableMap().apply { remove(KEY_CACHED_META) }
         for (name in listOf(KEY_API_KEY, KEY_ACCOUNT_PASSWORD)) {
             val encrypted = values[name] as? String ?: continue
             val plain = decrypt(encrypted)

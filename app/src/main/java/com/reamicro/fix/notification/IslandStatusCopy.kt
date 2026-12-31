@@ -1,6 +1,7 @@
 package com.reamicro.fix.notification
 
 import com.reamicro.fix.cloud.local.CourtyardCare
+import com.reamicro.fix.cloud.local.TaskRetryNotice
 
 /**
  * Super Island summary & expanded-card copy rules grounded in Xiaomi HyperOS 3 template budgets
@@ -164,9 +165,26 @@ internal object IslandStatusCopy {
         rawText: String,
         itemsJson: String = "",
     ): TaskResultPresentation {
-        val normalized = notificationResult(taskType, result.trim().lowercase(), rawText)
-        val text = if (taskType == "traveling_merchant") merchantNotificationText(rawText) else rawText
+        val retry = TaskRetryNotice.from(rawText)
+        val body = rawText.removePrefix(retry?.prefix.orEmpty())
+        val normalized = notificationResult(taskType, result.trim().lowercase(), body)
+        val text = if (taskType == "traveling_merchant") merchantNotificationText(body) else body
         val compact = text.replace(WHITESPACE_REGEX, " ").trim()
+        val summary = taskResultSummary(taskType, normalized, compact, itemsJson)
+        if (retry == null) return summary
+        val title = if (retry.stopped) "${retry.title}已达上限" else retry.title
+        val tag = if (retry.stopped) "已停止重试" else summary.shortText
+        return summary.copy(
+            content = retry.prefix + compact,
+            subContent = if (retry.stopped) "已停止重试" else summary.subContent,
+            shortText = retry.shortText,
+            hint = LiveNotificationRenderer.IslandHintSummary(title, tag, summary.accentHex),
+        )
+    }
+
+    private fun taskResultSummary(
+        taskType: String, normalized: String, compact: String, itemsJson: String,
+    ): TaskResultPresentation {
         if (taskType == CourtyardCare.TASK_TYPE && CourtyardCare.hasSale(compact)) {
             return presentCourtyardSale(compact, normalized)
         }
@@ -522,7 +540,7 @@ internal object IslandStatusCopy {
     }
 
     internal fun dailyLoreClaimed(text: String): Boolean {
-        val claim = text.substringBefore(" · ").substringBefore("（")
+        val claim = text.removePrefix(TaskRetryNotice.from(text)?.prefix.orEmpty()).substringBefore(" · ").substringBefore("（")
         return !claim.contains("未确认") && !claim.contains("尚未") && !claim.contains("领取失败") &&
             (claim.contains("已领取") || claim.contains("领取成功") || claim.contains("已领奖"))
     }

@@ -35,7 +35,10 @@ internal object HostScrollAnchorQueries {
             flow.casts(it.descriptor).any { cast -> cast.type == cfi.descriptor && cast.value == HostDexCalls.Parameter(1) }
         }.one("offset callback")
         put("method:scroll.anchor.offset", invoke.descriptor)
-        val registrations = flow.referencingType(record.descriptor).mapNotNull(bridge::getMethodData).filter {
+        // The registration callback must be constructed by a caller of the renderer.
+        val owners = render.callers.flatMap { it.invokes }.filter { it.isConstructor }
+            .mapNotNull { it.declaredClass }.distinctBy { it.descriptor }
+        val registrations = owners.flatMap { it.methods }.filter {
             it.isMethod && !Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf("java.lang.Object") &&
                 it.returnTypeName == "java.lang.Object" && flow.casts(it.descriptor).any { cast ->
                     cast.type == record.descriptor && cast.value == HostDexCalls.Parameter(1)
@@ -52,8 +55,6 @@ internal object HostScrollAnchorQueries {
             put("field:scroll.anchor.registration.$role", captured)
         }
         check(render.paramTypeNames.contains("kotlin.jvm.functions.Function1"))
-        val constructors = owner.methods.filter { it.isConstructor }.map { it.descriptor }.toSet()
-        check(render.callers.any { caller -> caller.invokes.any { it.descriptor in constructors } })
     }
 
     fun validate(c: HostEpubSourceBindings.Contract) {

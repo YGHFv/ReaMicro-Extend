@@ -1,39 +1,64 @@
 package com.reamicro.fix.hook
 
+import android.app.Application
+import android.content.pm.ApplicationInfo
+import com.highcapable.yukihookapi.YukiHook
+import com.highcapable.yukihookapi.annotation.xposed.YukiHookLibXposedEntry
+import com.highcapable.yukihookapi.hook.xposed.YukiHookXposedModule
+import com.highcapable.yukihookapi.hook.xposed.bridge.event.registerFrameworkEvents
+import com.highcapable.yukihookapi.hook.xposed.bridge.event.v101.onModuleLoaded
+import com.highcapable.yukihookapi.hook.xposed.bridge.event.v102.onHotReloaded
+import com.highcapable.yukihookapi.hook.xposed.bridge.event.v102.onHotReloading
 import com.reamicro.fix.association.provider.ExternalSourceLoader
 import com.reamicro.fix.core.HostPackages
-import com.reamicro.fix.xposed.HookRuntime
-import io.github.libxposed.api.XposedModule
-import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
-import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
-import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
-import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import com.reamicro.fix.reload.HostGeneration
 import com.reamicro.fix.reload.HotReloadContract
 import com.reamicro.fix.reload.ModuleResources
-import android.app.Application
-import android.content.pm.ApplicationInfo
+import com.reamicro.fix.xposed.HookRuntime
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
+import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 
-class ReaMicroLibXposedEntry : XposedModule() {
+@YukiHookLibXposedEntry(
+    entryClassName = "ReaMicroLibXposedEntry",
+    minApiVersion = 102,
+    targetApiVersion = 102,
+    scope = [HostPackages.PRIMARY, HostPackages.FIX],
+    staticScope = true,
+    hotReload = YukiHookLibXposedEntry.HotReload.MANUAL,
+)
+class ReaMicroModule : YukiHookXposedModule {
     private lateinit var hookEntry: ReaMicroHookEntry
-    private val startupLoaders = java.util.IdentityHashMap<ClassLoader, MutableSet<String>>()
-    private var processName: String? = null
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
-        if (param.isSystemServer || !HostPackages.contains(param.processName)) {
-            detach()
-            return
+    override fun onInit() {
+        YukiHook.configure { dataChannel = false }
+        registerFrameworkEvents {
+            onModuleLoaded { param ->
+                if (param.isSystemServer || !HostPackages.contains(HostPackages.processName(param.processName))) {
+                    (this as? XposedModule)?.detach()
+                } else {
+                    initializeGeneration(this)
+                }
+            }
+            onHotReloading { prepareReload(it) }
+            onHotReloaded { restoreGeneration(this, it) }
         }
-        initializeGeneration(param)
     }
 
-    private fun initializeGeneration(param: ModuleLoadedParam) {
-        check(!param.isSystemServer && HostPackages.contains(param.processName)) { "Unsupported host process" }
-        processName = param.processName
-        synchronized(startupLoaders) { startupLoaders.clear() }
+    override fun onHook() = YukiHook.encase {
+        loadApp(HostPackages.PRIMARY, HostPackages.FIX) {
+            if (!isFirstApplication || processName != packageName) return@loadApp
+            // YukiHook replays package declarations before onHotReloaded. Only cold starts await attach.
+            if (!::hookEntry.isInitialized) return@loadApp
+            observeStartup(packageName, requireNotNull(hostClassLoader), ApplicationInfo(appInfo))
+        }
+    }
+
+    private fun initializeGeneration(framework: XposedInterface) {
         ModuleResources.enable()
-        HookRuntime.attachFramework(this)
-        val moduleInfo = getModuleApplicationInfo()
+        HookRuntime.attachFramework(framework)
+        val moduleInfo = framework.moduleApplicationInfo
         com.reamicro.fix.core.InjectedModuleContext.configure(moduleInfo)
         ExternalSourceLoader.configure(moduleInfo.sourceDir)
         ReaderHighlightImageAssets.configure(moduleInfo.sourceDir)
@@ -41,17 +66,9 @@ class ReaMicroLibXposedEntry : XposedModule() {
         hookEntry = ReaMicroHookEntry()
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
-        if (!param.isFirstPackage || !HostPackages.contains(param.packageName) || param.packageName != processName) return
-        if (!synchronized(startupLoaders) {
-                startupLoaders.getOrPut(param.classLoader) { mutableSetOf() }.add(param.packageName)
-            }) return
+    private fun observeStartup(packageName: String, loader: ClassLoader, applicationInfo: ApplicationInfo) {
         val started = android.os.SystemClock.elapsedRealtime()
-        val startup = HostStartupBootstrap(param.packageName, param.classLoader, hookEntry)
-        val packageName = param.packageName
-        val loader = param.classLoader
-        val applicationInfo = ApplicationInfo(param.applicationInfo)
-        configureHostQueries(loader, applicationInfo)
+        val startup = HostStartupBootstrap(packageName, loader, hookEntry)
         startup.observe(
             accept = { application ->
                 val archive = HostPackages.inspect(application, applicationInfo.sourceDir)
@@ -59,6 +76,7 @@ class ReaMicroLibXposedEntry : XposedModule() {
                     HookRuntime.logAlways("ReaMicro skipped host: ${archive.reason}")
                     false
                 } else {
+                    configureHostQueries(application, loader, applicationInfo)
                     HookRuntime.setFeaturesEnabled(application.getSharedPreferences(
                         com.reamicro.fix.settings.ModuleSettings.PREFS_NAME, android.content.Context.MODE_PRIVATE)
                         .getBoolean(com.reamicro.fix.settings.ModuleSettings.KEY_MODULE_ENABLED,
@@ -80,7 +98,7 @@ class ReaMicroLibXposedEntry : XposedModule() {
             "${android.os.SystemClock.elapsedRealtime() - started} pid=${android.os.Process.myPid()}")
     }
 
-    override fun onHotReloading(param: HotReloadingParam): Boolean {
+    private fun prepareReload(param: HotReloadingParam): Boolean {
         // 拒绝旧桥接进程尚未结束的升级重试；框架自动更新已由 module.prop 关闭。
         if (param.extras?.getBoolean(HotReloadContract.PACKAGE_UPGRADE) == true) return false
         return HostGeneration.prepare(
@@ -89,13 +107,16 @@ class ReaMicroLibXposedEntry : XposedModule() {
         )
     }
 
-    override fun onHotReloaded(param: HotReloadedParam) {
+    private fun restoreGeneration(framework: XposedInterface, param: HotReloadedParam) {
         val started = android.os.SystemClock.elapsedRealtime()
         val state = param.savedInstanceState as? Array<*> ?: error("Missing neutral reload state")
         val application = state.getOrNull(0) as? Application ?: error("Missing host application")
         val loader = state.getOrNull(1) as? ClassLoader ?: error("Missing host classloader")
         val packageName = state.getOrNull(2) as? String ?: error("Missing host package")
-        check(HostPackages.contains(packageName) && packageName == param.processName) { "Unexpected reload target" }
+        check(!param.isSystemServer && HostPackages.contains(packageName) &&
+            packageName == HostPackages.processName(param.processName)) {
+            "Unexpected reload target"
+        }
         val composition = (state.getOrNull(3) as? Array<*>)?.takeIf { it.isNotEmpty() }
         // Version 92 handed off a foreground-only composition without this fifth value.
         val resumed = state.getOrNull(4) as? Boolean ?: (composition != null)
@@ -105,16 +126,17 @@ class ReaMicroLibXposedEntry : XposedModule() {
                 application, application.applicationInfo.sourceDir,
             )
             check(archive.accepted) { archive.reason }
-            initializeGeneration(param)
+            initializeGeneration(framework)
             HostThemeColors.restoreReloadState(state.getOrNull(5))
-            configureHostQueries(loader, application.applicationInfo)
+            configureHostQueries(application, loader, application.applicationInfo)
             hookEntry.attachStartupContext(application)
             HostCrashReportBlocker.attachExistingApplication(application)
             com.reamicro.fix.core.HostCrashBindings.initialize(loader,
                 application.applicationInfo.sourceDir, application.applicationInfo.dataDir)
             val guardMethods = requireNotNull(com.reamicro.fix.core.HostCrashBindings.current)
                 .guards.map { it.first }.toSet()
-            val previousPrivacy = param.oldHookHandles.filter {
+            val oldHandles = param.oldHookHandles
+            val previousPrivacy = oldHandles.filter {
                 it.id?.startsWith(HostCrashReportBlocker.GUARD_ID_PREFIX) == true ||
                     (it.id == null && it.executable in guardMethods)
             }
@@ -124,7 +146,8 @@ class ReaMicroLibXposedEntry : XposedModule() {
                 HostCrashReportBlocker.install(loader, packageName, previousPrivacy)
             }) { "Privacy guard replacement incomplete; previous guards retained" }
             var oldHookError: Throwable? = null
-            param.oldHookHandles.filterNot { it in previousPrivacy }.forEach { handle ->
+            for (handle in oldHandles) {
+                if (handle in previousPrivacy) continue
                 try {
                     handle.unhook()
                 } catch (error: Throwable) {
@@ -151,7 +174,7 @@ class ReaMicroLibXposedEntry : XposedModule() {
             }
             DexKitUpdateScan.finishStartup(application, com.reamicro.fix.core.HostAutoScanner.snapshot())
             HookRuntime.logAlways("ReaMicro API102 new generation ready pid=${android.os.Process.myPid()} " +
-                "oldHooks=${param.oldHookHandles.size} ${com.reamicro.fix.core.HookInstallReport.summaryLine()} " +
+                "oldHooks=${oldHandles.size} ${com.reamicro.fix.core.HookInstallReport.summaryLine()} " +
                 "prepareMs=${prepared - started} installMs=${android.os.SystemClock.elapsedRealtime() - prepared} " +
                 "activity=${composition?.getOrNull(0)?.let(System::identityHashCode)} resumed=$resumed")
         } catch (error: Throwable) {
@@ -168,14 +191,14 @@ class ReaMicroLibXposedEntry : XposedModule() {
     }
 
     private fun installPackage(packageName: String, classLoader: ClassLoader, applicationInfo: ApplicationInfo) {
-        configureHostQueries(classLoader, applicationInfo)
         com.reamicro.fix.core.HostQuerySession.use(classLoader, applicationInfo.sourceDir, applicationInfo.dataDir) {
             installWithQueries(packageName, classLoader, applicationInfo)
         }
     }
-    private fun configureHostQueries(classLoader: ClassLoader, applicationInfo: ApplicationInfo) {
+    private fun configureHostQueries(application: Application, classLoader: ClassLoader, applicationInfo: ApplicationInfo) {
         com.reamicro.fix.core.HostQuerySession.configure(
             classLoader, applicationInfo.sourceDir, applicationInfo.splitSourceDirs?.toList().orEmpty(),
+            HostPackages.mainActivity(application),
         )
     }
     private fun installWithQueries(packageName: String, classLoader: ClassLoader, applicationInfo: ApplicationInfo) {
@@ -196,9 +219,8 @@ class ReaMicroLibXposedEntry : XposedModule() {
                 DexKitUpdateScan.onUiReady()
             },
         )
-        HookRuntime.log("ReaMicro API102 entry ready: package=$packageName, " +
-            "symbols=${com.reamicro.fix.core.HostSymbols.summary()}, " +
-            "api=${getApiVersion()}, framework=$frameworkName $frameworkVersion($frameworkVersionCode)")
+        HookRuntime.log("ReaMicro YukiHook ${YukiHook.VERSION} API 102 ready: package=$packageName, " +
+            "symbols=${com.reamicro.fix.core.HostSymbols.summary()}")
         hookEntry.handleLoadedPackage(packageName, classLoader)
         com.reamicro.fix.core.HookInstallReport.install("Entry", "RootCompositionCallbacks") {
             com.reamicro.fix.reload.HostCompositionReload.prepareCallbacks()

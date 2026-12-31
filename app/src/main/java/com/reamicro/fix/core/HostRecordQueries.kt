@@ -106,8 +106,11 @@ internal object HostRecordQueries {
         if (instructions.size > 500 || body.tryBlocks.isNotEmpty() || instructions.any { it is OffsetInstruction }) return Unknown
         val registers = HashMap<Int, Value>()
         val types = (if (method.accessFlags and 8 == 0) listOf(method.definingClass) else emptyList()) + method.parameterTypes
-        var register = body.registerCount - types.sumOf { if (it.toString() in setOf("J", "D")) 2 else 1 }
-        types.forEachIndexed { index, type -> registers[register] = args.getOrElse(index) { Unknown }; register += if (type.toString() in setOf("J", "D")) 2 else 1 }
+        var register = body.registerCount - types.sumOf(::dexRegisterWidth)
+        types.forEachIndexed { index, type ->
+            registers[register] = args.getOrElse(index) { Unknown }
+            register += dexRegisterWidth(type)
+        }
         var result: Value = Unknown
         for (instruction in instructions) {
             val op = instruction.opcode.toString()
@@ -130,7 +133,7 @@ internal object HostRecordQueries {
                     var word = 0
                     val values = callTypes.map { type ->
                         val value = words.getOrNull(word)?.let { registers[it] } ?: Unknown
-                        word += if (type.toString() in setOf("J", "D")) 2 else 1
+                        word += dexRegisterWidth(type)
                         value
                     }
                     val builder = values.firstOrNull() as? Builder

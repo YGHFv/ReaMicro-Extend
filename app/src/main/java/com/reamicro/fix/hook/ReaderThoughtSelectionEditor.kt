@@ -118,7 +118,9 @@ internal class ReaderThoughtSelectionEditor(
 
         val revision = themeRevision
         val p = HostEmbeddedStyle.palette(activity, HostEmbeddedStyle.isDark(activity))
-        val typography = remember(revision, fonts) { HostEmbeddedStyle.typography(fonts.native, fonts.ui) }
+        val typography = remember(revision, fonts, EmbeddedHostUi.typographyStyles) {
+            HostEmbeddedStyle.typography(fonts.native, fonts.ui)
+        }
         val scale = EmbeddedHostUi.scale(activity)
         var text by rememberSaveable(stateSaver = TextFieldValue.Saver) {
             mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length)))

@@ -161,7 +161,6 @@ internal object HostSemanticCatalog {
         TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiIntent\$TapDirection", listOf("TapDirection(direction="), ""),
         TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiIntent\$UpdateBookEmbeddedFonts", listOf("UpdateBookEmbeddedFonts(mode="), ""),
         TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiIntent\$UpdateSearchHighlightColor", listOf("UpdateSearchHighlightColor(color="), ""),
-        TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiIntent\$UpdateUISheetStatus", listOf("UpdateUISheetStatus(status="), ""),
         TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiIntent\$UpdateUIStatus", listOf("UpdateUIStatus(status="), ""),
         TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiIntent\$UpdateWindowKey", listOf("UpdateWindowKey(key="), ""),
         TypeRule("app.zhendong.reamicro.ui.reader.ReaderUiState", listOf(", catalog="), ""),

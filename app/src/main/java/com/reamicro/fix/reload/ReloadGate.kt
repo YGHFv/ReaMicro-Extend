@@ -9,14 +9,14 @@ internal class ReloadGate {
     @Volatile var state = State.ACTIVE
         private set
     private var tasks = 0
-    private var idle = CountDownLatch(0)
+    // Only a reload waiting for active callbacks needs a latch.
+    private var idle: CountDownLatch? = null
     private var resolution = CountDownLatch(0)
     val activeTasks: Int
         @Synchronized get() = tasks
 
     @Synchronized fun enter(): Boolean {
         if (state != State.ACTIVE) return false
-        if (tasks == 0) idle = CountDownLatch(1)
         tasks++
         return true
     }
@@ -24,7 +24,10 @@ internal class ReloadGate {
     @Synchronized fun leave() {
         check(tasks > 0)
         tasks--
-        if (tasks == 0) idle.countDown()
+        if (tasks == 0) {
+            idle?.countDown()
+            idle = null
+        }
     }
 
     @Synchronized fun begin(): Boolean {
@@ -42,7 +45,7 @@ internal class ReloadGate {
             val pending = synchronized(this) {
                 if (state != State.ACTIVE) return false
                 if (tasks == 0) return true
-                idle
+                idle ?: CountDownLatch(1).also { idle = it }
             }
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0L || !pending.await(remaining, TimeUnit.NANOSECONDS)) return false

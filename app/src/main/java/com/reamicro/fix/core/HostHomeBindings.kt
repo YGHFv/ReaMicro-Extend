@@ -11,27 +11,29 @@ internal object HostHomeBindings {
     val preferences get() = contracts["preferences"]
     val bookshelf get() = contracts["bookshelf"]
     val header get() = contracts["header"]
-    fun boundDescriptors() = descriptors.mapValues { it.value.toMap() }
+    fun boundDescriptors() = descriptors.toMap()
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; contracts = emptyMap(); descriptors = emptyMap()
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, HostAutoScanner.queriedDescriptors().orEmpty(),
+            val results = query(session, HostAutoScanner.queriedDescriptors().orEmpty(),
                 HostUiBindings.boundDescriptors().orEmpty(), false)
-            contracts = values.mapKeys { it.key.substringAfter('.') }.mapValues { (group, result) -> restore(group, result, loader) }
-            descriptors = values
+            contracts = results.entries.associate { (key, result) -> key.substringAfter('.') to result.binding }
+            descriptors = results.mapValues { it.value.values }
         } }.onFailure { HookRuntime.logError("ReaMicro home query session unavailable", it) }
         bookshelf?.let { HostSymbols.installFeatureDescriptors(it.logicalDescriptors()) }
         preferences?.let { HostSymbols.installFeatureDescriptors(it.logicalDescriptors()) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>) = query(session, base, ui, true)
-    private fun query(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>, force: Boolean): Map<String, Map<String, String>> {
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>) =
+        query(session, base, ui, true).mapValues { it.value.values }
+
+    private fun query(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>, force: Boolean): Map<String, HostQuerySession.Result<Contract>> {
         var discovery: HostHomeQueries.Discovery? = null
         return session.collect(QUERY_KEYS) { key ->
             val group = key.substringAfter('.')
             session.query(key, force,
                 validate = { restore(group, it, session.loader) },
                 find = { bridge -> (discovery ?: HostHomeQueries.Discovery(bridge, session.apk, base, ui).also { discovery = it }).query(group) }
-            ).values.toMap()
+            )
         }
     }
 

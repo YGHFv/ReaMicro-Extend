@@ -122,6 +122,7 @@ internal object HttpClient {
         val target = URL(url)
         val connection = (network?.openConnection(target, Proxy.NO_PROXY) ?: target.openConnection()) as HttpURLConnection
         val cancellation = TaskCancellation.current()?.register(connection::disconnect)
+        var code = -1
         try {
             connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMs
@@ -142,7 +143,7 @@ internal object HttpClient {
                         output.write(body)
                     }
                 }
-                val code = connection.responseCode
+                code = connection.responseCode
                 TaskCancellation.checkCurrent()
                 if (youShuSession != null) {
                     val cookies = connection.headerFields.entries
@@ -169,6 +170,10 @@ internal object HttpClient {
             }
         } catch (error: Throwable) {
             TaskCancellation.rethrowIfCancelled(error)
+            // 已知认证失败、限流等状态时，读取错误正文断流也要交给原有 HTTP 错误处理。
+            if (error is IOException && code in 400..599) {
+                throw HttpResponseException(code, "").apply { initCause(error) }
+            }
             throw error
         } finally {
             cancellation?.close()

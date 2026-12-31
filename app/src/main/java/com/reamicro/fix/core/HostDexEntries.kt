@@ -1,5 +1,6 @@
 package com.reamicro.fix.core
 
+import java.io.DataInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import org.luckypray.dexkit.DexKitBridge
@@ -8,7 +9,7 @@ private val hostDexEntryName = Regex("classes(?:[0-9]+)?\\.dex")
 
 internal fun ZipFile.hostDexEntries(requireDex: Boolean = true): List<ZipEntry> {
     val candidates = entries().asSequence().filter {
-        !it.isDirectory && hostDexEntryName.matches(it.name)
+        it.name.startsWith("classes") && !it.isDirectory && hostDexEntryName.matches(it.name)
     }.toList()
     val byName = candidates.associateBy { it.name }
     require(byName.size == candidates.size) { "Host APK contains duplicate DEX entries" }
@@ -19,16 +20,25 @@ internal fun ZipFile.hostDexEntries(requireDex: Boolean = true): List<ZipEntry> 
     }
 }
 
+internal fun ZipFile.readHostDex(entry: ZipEntry): ByteArray {
+    require(entry.size in 1L..Int.MAX_VALUE.toLong()) { "Invalid DEX size for ${entry.name}" }
+    val bytes = ByteArray(entry.size.toInt())
+    DataInputStream(getInputStream(entry)).use { input ->
+        input.readFully(bytes)
+        check(input.read() == -1) { "Unexpected trailing data in ${entry.name}" }
+    }
+    return bytes
+}
+
 internal fun openHostDexBridge(apks: List<String>): DexKitBridge {
     require(apks.isNotEmpty()) { "Host APK path unavailable" }
-    fun ZipFile.readDex(entries: List<ZipEntry>) = entries.map { entry -> getInputStream(entry).use { it.readBytes() } }
     val bridge = ZipFile(apks.first()).use { zip ->
         val entries = zip.hostDexEntries()
         val splitDex = apks.drop(1).flatMap { path ->
-            ZipFile(path).use { split -> split.readDex(split.hostDexEntries(requireDex = false)) }
+            ZipFile(path).use { split -> split.hostDexEntries(requireDex = false).map(split::readHostDex) }
         }
         if (splitDex.isEmpty()) DexKitBridge.create(apks.first())
-        else DexKitBridge.create((zip.readDex(entries) + splitDex).toTypedArray())
+        else DexKitBridge.create((entries.map(zip::readHostDex) + splitDex).toTypedArray())
     }
     try {
         check(bridge.isValid && bridge.getDexNum() > 0) { "Host APK contains no readable DEX" }

@@ -3,19 +3,12 @@ package com.reamicro.fix.ui
 import android.content.Context
 import com.reamicro.fix.R
 
-internal data class ModulePawnOption(
-    val value: String,
-    val label: String,
-    val color: Int?,
-    val hint: String,
-)
-
-internal fun selectAllPawnOptions(options: List<ModulePawnOption>, picked: MutableList<String>) {
+internal fun selectAllOptions(options: List<MultiSelectOption>, picked: MutableList<String>) {
     // A backup can protect IDs absent from the current catalog.
     for (option in options) if (option.value !in picked) picked.add(option.value)
 }
 
-internal fun modulePawnSelectionSummary(context: Context, options: List<ModulePawnOption>, picked: Set<String>): String {
+internal fun modulePawnSelectionSummary(context: Context, options: List<MultiSelectOption>, picked: Set<String>): String {
     val locked = options.count { it.value in picked }
     return when {
         options.isEmpty() -> context.getString(R.string.pawn_empty)
@@ -24,8 +17,8 @@ internal fun modulePawnSelectionSummary(context: Context, options: List<ModulePa
     }
 }
 
-internal fun modulePawnOptionHint(context: Context, option: ModulePawnOption): String? {
-    if (option.hint.isBlank()) return null
+internal fun modulePawnOptionHint(context: Context, option: MultiSelectOption): String? {
+    if (option.detail.isBlank()) return null
     val hintRes = when (option.value) {
         "11", "13", "18" -> R.string.pawn_hint_inheritance
         "12", "14", "15" -> R.string.pawn_hint_blessing
@@ -34,5 +27,5 @@ internal fun modulePawnOptionHint(context: Context, option: ModulePawnOption): S
         "name:青圭" -> R.string.pawn_hint_recruitment
         else -> null
     }
-    return hintRes?.let { context.getString(it) } ?: option.hint
+    return hintRes?.let { context.getString(it) } ?: option.detail
 }

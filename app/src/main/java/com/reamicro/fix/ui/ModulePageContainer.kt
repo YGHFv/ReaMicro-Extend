@@ -11,21 +11,16 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.itos.coui.backdrop.couiBackdrop
 import com.itos.coui.backdrop.rememberCouiBackdrop
 import com.itos.coui.layout.CouiPageDefaults
@@ -40,7 +35,6 @@ import com.itos.coui.topappbar.LargeTopAppBar as CouiLargeTopAppBar
 import com.itos.coui.topappbar.TopAppBar as CouiCompactTopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
-import top.yukonga.miuix.kmp.basic.ToolbarPosition
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -139,19 +133,12 @@ internal fun ModulePageScaffold(
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     selectionToolbar: (@Composable () -> Unit)? = null,
-    selectionToolbarVisible: Boolean = false,
     content: @Composable (
         listPadding: PaddingValues,
         listModifier: Modifier,
         overscrollEffect: CouiOverscrollEffect?,
     ) -> Unit,
 ) {
-    var toolbarMounted by remember(selectionToolbar != null) {
-        mutableStateOf(selectionToolbar != null && selectionToolbarVisible)
-    }
-    val toolbarVisible = selectionToolbar != null && selectionToolbarVisible
-    val toolbarOccupiesSpace = toolbarVisible || toolbarMounted
-
     if (config.useCouiStyle) {
         val density = LocalDensity.current
         val useLarge = config.coui.topBarStyle == CouiTopBarStyle.Large
@@ -170,8 +157,10 @@ internal fun ModulePageScaffold(
                     else Modifier,
                 ),
             containerColor = colors.background,
-            // The top and bottom bars handle vertical insets. Cards share the dialog's safe width.
-            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+            windowInsets = WindowInsets.safeDrawing.only(
+                if (selectionToolbar == null) WindowInsetsSides.Horizontal
+                else WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+            ),
             topBar = {
                 CouiModuleTopBar(
                     title = title,
@@ -181,23 +170,7 @@ internal fun ModulePageScaffold(
                     actions = actions,
                 )
             },
-            floatingActionButton = if (selectionToolbar != null) {
-                {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = bottomPadding.calculateBottomPadding() + 12.dp),
-                        contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
-                    ) {
-                        ModuleSelectionDeleteBarHost(
-                            visible = toolbarVisible,
-                            enterDelayMs = 0L,
-                            onOccupiedChange = { toolbarMounted = it },
-                            content = selectionToolbar,
-                        )
-                    }
-                }
-            } else null,
+            bottomBar = { selectionToolbar?.invoke() },
         ) { innerPadding ->
             val topAdjusted = if (couiBehavior != null) {
                 remember(couiBehavior.state, innerPadding, density) {
@@ -206,11 +179,7 @@ internal fun ModulePageScaffold(
             } else {
                 innerPadding
             }
-            val listPadding = rememberModulePagePadding(
-                topAdjusted,
-                bottomPadding,
-                bottomGap = if (toolbarOccupiesSpace) ModuleSelectionToolbarBottomGap else 8.dp,
-            )
+            val listPadding = rememberModulePagePadding(topAdjusted, if (selectionToolbar == null) bottomPadding else innerPadding)
             content(
                 listPadding,
                 Modifier
@@ -239,27 +208,17 @@ internal fun ModulePageScaffold(
                 actions = actions,
             )
         },
-        floatingToolbarPosition = ToolbarPosition.BottomCenter,
-        floatingToolbar = {
+        bottomBar = {
             if (selectionToolbar != null) {
                 CompositionLocalProvider(
                     LocalModuleSelectionBarBackdrop provides if (recordBackdrop) pageBackdrop else null,
                 ) {
-                    ModuleSelectionDeleteBarHost(
-                        visible = toolbarVisible,
-                        enterDelayMs = 0L,
-                        onOccupiedChange = { toolbarMounted = it },
-                        content = selectionToolbar,
-                    )
+                    selectionToolbar()
                 }
             }
         },
     ) { innerPadding ->
-        val listPadding = rememberModulePagePadding(
-            innerPadding,
-            bottomPadding,
-            bottomGap = if (toolbarOccupiesSpace) ModuleSelectionToolbarBottomGap else 8.dp,
-        )
+        val listPadding = rememberModulePagePadding(innerPadding, if (selectionToolbar == null) bottomPadding else innerPadding)
         Box(
             Modifier
                 .fillMaxSize()

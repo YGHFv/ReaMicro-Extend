@@ -130,10 +130,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.reamicro.fix.BuildConfig
+import com.reamicro.fix.reload.TaskCancellation
 import com.reamicro.fix.cloud.local.CloudTaskLocalRunner
 import com.reamicro.fix.cloud.local.CourtyardCare
 import com.reamicro.fix.cloud.local.LocalTask
 import com.reamicro.fix.cloud.local.LocalTaskAccount
+import com.reamicro.fix.cloud.local.LocalTaskBook
+import com.reamicro.fix.cloud.local.RECENT_BOOK_COUNT
+import com.reamicro.fix.cloud.local.toTaskBooksJson
 import com.reamicro.fix.cloud.local.LocalTaskCredentials
 import com.reamicro.fix.cloud.local.localTaskAccount
 import com.reamicro.fix.cloud.local.AutoReadDuration
@@ -142,11 +146,10 @@ import com.reamicro.fix.cloud.local.LocalTaskRecord
 import com.reamicro.fix.cloud.local.LocalTaskRunner
 import com.reamicro.fix.cloud.local.LocalTaskStore
 import com.reamicro.fix.cloud.local.MerchantTransport
-import com.reamicro.fix.cloud.local.localTaskFromJson
+import com.reamicro.fix.cloud.local.mapLocalTasks
 import com.reamicro.fix.cloud.local.localTaskRecordFromJson
 import com.reamicro.fix.cloud.local.localTaskRuntimeState
 import com.reamicro.fix.cloud.local.nextLocalTaskAt
-import com.reamicro.fix.cloud.local.accountRequestPauseUntil
 import com.reamicro.fix.cloud.root.RootModuleStatus
 import com.reamicro.fix.cloud.root.RootTaskBridge
 import com.reamicro.fix.hook.LOCAL_AUTOMATION_TASKS
@@ -495,25 +498,22 @@ class ModuleMainActivity : ComponentActivity() {
     private fun consumeNavigationIntent(incoming: Intent?) {
         when (incoming?.action) {
             CloudTaskNotifications.ACTION_OPEN_RECORDS -> {
-                textDialog.value = null
-                editorDialog.value = null
-                accountsUi.close()
-                exitRecordSelection()
                 recordsAccount = incoming.getStringExtra(CloudTaskNotifications.EXTRA_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
                 tab.intValue = TAB_RECORDS
                 recordsNavigationRequest.intValue++
-                incoming.action = Intent.ACTION_MAIN
             }
             LiveNotificationRenderer.ACTION_OPEN_MODULE, CloudTaskNotifications.ACTION_OPEN_NOTIFICATION_RECORDS -> {
-                textDialog.value = null
-                editorDialog.value = null
-                accountsUi.close()
-                exitRecordSelection()
                 openNotificationRecords = incoming.action == CloudTaskNotifications.ACTION_OPEN_NOTIFICATION_RECORDS
                 homeNavigationRequest.intValue++
-                incoming.action = Intent.ACTION_MAIN
             }
+            else -> return
         }
+        pendingEditorState = null
+        textDialog.value = null
+        editorDialog.value = null
+        accountsUi.close()
+        exitRecordSelection()
+        incoming.action = Intent.ACTION_MAIN
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -644,10 +644,7 @@ class ModuleMainActivity : ComponentActivity() {
             val rawAccount = accounts.getJSONObject(accountId)
             val tasks = rawAccount.getJSONObject("tasks")
             val checkin = tasks.optJSONObject("yeshe_checkin") ?: JSONObject()
-            val pausedUntil = rawAccount.accountRequestPauseUntil()
-            tasks.keys().asSequence().mapNotNull { type ->
-                val rawTask = tasks.optJSONObject(type) ?: return@mapNotNull null
-                val task = localTaskFromJson(type, rawTask, pausedUntil).copy(accountGeneration = account.generation)
+            rawAccount.mapLocalTasks { task, rawTask ->
                 val state = localTaskRuntimeState(rawTask)
                 val spec = specOf(task.taskType)
                 val effectiveNext = nextLocalTaskAt(task, state, checkin, now) ?: 0L
@@ -656,7 +653,7 @@ class ModuleMainActivity : ComponentActivity() {
                     moduleTaskSubtitle(context, task, spec, state, accountRecords.getValue(accountId), effectiveNext),
                     effectiveNext,
                 )
-            }.toList()
+            }
         }
         val rootEnabled = RootTaskBridge.isEnabled(applicationContext)
         val next = rows.asSequence()
@@ -921,20 +918,15 @@ class ModuleMainActivity : ComponentActivity() {
             CouiIcons.Filled.Setting,
             CouiIcons.Filled.Info,
         ) else emptyList()
-        val recordSelectionToolbar: @Composable () -> Unit = {
-            ModuleSelectionDeleteBar(
-                canDelete = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
-                systemBottomInset = true,
-                backdrop = if (recordBackdrop) backdrop else null,
-                onDelete = { recordsDeleteConfirmation = true },
-            )
-        }
-        val couiBottomBar: @Composable () -> Unit = {
+        val mainBottomBar: @Composable () -> Unit = {
             ModuleBottomBarTransition(
                 selectionActive = currentPage == TAB_RECORDS && recordsSelecting,
                 hasNavigationBar = themeConfig.effectiveShowNavigation,
-                selectionBar = recordSelectionToolbar,
-                navigationBar = { navVisible ->
+                canDelete = selectedRecordKeys.isNotEmpty() && !recordsDeleting,
+                backdrop = if (recordBackdrop) backdrop else null,
+                onDelete = { recordsDeleteConfirmation = true },
+            ) { navVisible ->
+                if (coui) {
                     Box(modifier = Modifier.fillMaxWidth().moduleBottomNavShowHide(navVisible)) {
                         CouiModuleBottomBar(
                             titles = tabTitles,
@@ -942,11 +934,20 @@ class ModuleMainActivity : ComponentActivity() {
                             filledIcons = couiFilledIcons,
                             selectedIndex = currentPage,
                             onSelect = { if (navVisible) animateToTab(it) },
-                            visible = themeConfig.effectiveShowNavigation,
                         )
                     }
-                },
-            )
+                } else {
+                    ModuleBottomBar(
+                        titles = tabTitles,
+                        icons = TAB_ICONS,
+                        selectedIndex = currentPage,
+                        onSelect = animateToTab,
+                        config = themeConfig,
+                        backdrop = backdrop,
+                        visible = navVisible,
+                    )
+                }
+            }
         }
         val mainContent: @Composable (PaddingValues) -> Unit = { padding ->
             val pagerFling = flingBehavior(
@@ -1297,7 +1298,7 @@ class ModuleMainActivity : ComponentActivity() {
                         CouiScaffold(
                             containerColor = surface,
                             windowInsets = couiInsets,
-                            bottomBar = couiBottomBar,
+                            bottomBar = mainBottomBar,
                             content = mainContent,
                         )
                     } else {
@@ -1404,7 +1405,7 @@ class ModuleMainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     containerColor = surface,
                     windowInsets = couiInsets,
-                    bottomBar = { if (isMainRoute) couiBottomBar() },
+                    bottomBar = { if (isMainRoute) mainBottomBar() },
                     content = hostContent,
                 )
             } else {
@@ -1415,22 +1416,7 @@ class ModuleMainActivity : ComponentActivity() {
                     bottomBar = {
                         if (isMainRoute) {
                             Box(Modifier.then(if (recordBackdrop) Modifier.layerBackdrop(bottomBackdrop) else Modifier)) {
-                                ModuleBottomBarTransition(
-                                    selectionActive = currentPage == TAB_RECORDS && recordsSelecting,
-                                    hasNavigationBar = themeConfig.effectiveShowNavigation,
-                                    selectionBar = recordSelectionToolbar,
-                                    navigationBar = { navVisible ->
-                                        ModuleBottomBar(
-                                            titles = tabTitles,
-                                            icons = TAB_ICONS,
-                                            selectedIndex = currentPage,
-                                            onSelect = animateToTab,
-                                            config = themeConfig,
-                                            backdrop = backdrop,
-                                            visible = navVisible,
-                                        )
-                                    },
-                                )
+                                mainBottomBar()
                             }
                         }
                     },
@@ -2318,12 +2304,22 @@ class ModuleMainActivity : ComponentActivity() {
     }
 
     private fun restoreTaskEditor(rows: List<TaskRow>) {
-        val state = pendingEditorState ?: return
+        val state = pendingEditorState
         pendingEditorState = null
-        if (editorDialog.value != null) return
+        val editor = editorDialog.value
+        if (editor != null) {
+            if (rows.none { it.accountId == editor.accountId && it.task.taskType == editor.task.taskType &&
+                    it.task.accountGeneration == editor.task.accountGeneration }) {
+                editorDialog.value = null
+                toast(uiText(R.string.task_draft_unavailable))
+            }
+            return
+        }
+        if (state == null) return
         val row = rows.firstOrNull {
             it.accountId == state.getString("account") && it.task.taskType == state.getString("task") &&
-                it.task.accountGeneration == state.getString("generation")
+                it.task.accountGeneration == state.getString("generation") &&
+                state.getLong("configuration", it.task.configUpdatedAt) == it.task.configUpdatedAt
         }
         if (row == null) {
             toast(uiText(R.string.task_draft_unavailable))
@@ -2336,7 +2332,7 @@ class ModuleMainActivity : ComponentActivity() {
         val editor = TaskEditor(accountId, task, spec)
         fun put(label: String, value: String) {
             editor.values[label] = value
-            if (label in setOf(FIELD_DURATION, FIELD_READ_MIN, FIELD_READ_MAX, AutoReadGoal.MINUTES, FIELD_BOOKS, FIELD_DRAW_LIMIT)) {
+            if (label in setOf(FIELD_DURATION, FIELD_READ_MIN, FIELD_READ_MAX, AutoReadGoal.MINUTES, FIELD_DRAW_LIMIT)) {
                 editor.textFields[label] = TextFieldState(initialText = value)
             }
         }
@@ -2348,7 +2344,6 @@ class ModuleMainActivity : ComponentActivity() {
             put(FIELD_READ_MAX, task.maxReadDurationMinutes.toString())
             put(AutoReadGoal.ENABLED, task.stopAtReadGoal.toString())
             put(AutoReadGoal.MINUTES, task.dailyReadGoalMinutes.toString())
-            put(FIELD_BOOKS, task.books.joinToString("\n") { "${it.bookId}|${it.name}" })
         }
         if (spec?.rewardTriggered == true) {
             put(FIELD_DRAW_LIMIT, task.dailyDrawLimit.toString())
@@ -2362,7 +2357,7 @@ class ModuleMainActivity : ComponentActivity() {
         }
         if (spec?.taskType == "pawn") {
             put(FIELD_PAWN, task.forbiddenPawnPropIds.sorted().joinToString(","))
-            editor.multiOptions[FIELD_PAWN] = pawnOptionsFromState(accountId)
+            editor.pawnOptions = pawnOptionsFromState(accountId)
         }
         if (spec?.merchant == true) {
             put(FIELD_CITY, task.merchantCityCode)
@@ -2400,31 +2395,48 @@ class ModuleMainActivity : ComponentActivity() {
             }
         }
         if (restored?.getBoolean("pawnOpen") == true && task.taskType == "pawn") {
-            editor.pawnDraft.addAll(restored.getStringArrayList("pawnSelection").orEmpty())
+            editor.selectionDraft.addAll(restored.getStringArrayList("pawnSelection").orEmpty())
             editor.multiOpenLabel = FIELD_PAWN
         }
         // Recover in-progress input saved by the previous two-dialog editor.
         if (spec?.autoRead == true && restored != null) {
-            when (restored.getString("multiOpen")) {
-                FIELD_DURATION -> {
-                    restored.getString("durationFixedDraft")?.let { put(FIELD_DURATION, it) }
-                    restored.getString("durationMinDraft")?.let { put(FIELD_READ_MIN, it) }
-                    restored.getString("durationMaxDraft")?.let { put(FIELD_READ_MAX, it) }
-                }
-                FIELD_BOOKS -> restored.getString("booksDraft")?.let { put(FIELD_BOOKS, it) }
+            val open = restored.getString("multiOpen")
+            if (open == FIELD_DURATION) {
+                restored.getString("durationFixedDraft")?.let { put(FIELD_DURATION, it) }
+                restored.getString("durationMinDraft")?.let { put(FIELD_READ_MIN, it) }
+                restored.getString("durationMaxDraft")?.let { put(FIELD_READ_MAX, it) }
             }
+            val legacy = restored.getString("booksDraft")?.takeIf { open == FIELD_BOOKS }
+                ?: restored.getBundle("fields")?.getString(FIELD_BOOKS)
+            if (legacy != null) {
+                editor.books = legacyBookDraft(legacy) ?: task.books
+            }
+            restored.getString("selectedBooks")?.let(::savedBookDraft)?.let { editor.books = it }
+            restored.getString("bookSelection")?.let(::savedBookDraft)?.let(editor::openBooks)
         }
         editorDialog.value = editor
     }
 
-    private fun pawnOptionsFromState(accountId: String): List<ModulePawnOption> {
+    private fun fetchRecentBooks(editor: TaskEditor): List<LocalTaskBook> {
+        val store = LocalTaskStore { applicationContext }
+        val generation = editor.task.accountGeneration
+        val books = store.requestAccountData(editor.accountId, generation) {
+            val token = store.token(editor.accountId)
+            check(token.isNotBlank()) { uiText(R.string.error_credential_invalid) }
+            CloudTaskLocalRunner.fetchRecentBooks(token)
+        }
+        check(store.accountGeneration(editor.accountId) == generation) { uiText(R.string.task_draft_unavailable) }
+        return books
+    }
+
+    private fun pawnOptionsFromState(accountId: String): List<MultiSelectOption> {
         val state = LocalTaskStore { applicationContext }.runtimeState(accountId, "pawn")
         return CloudTaskLocalRunner.pawnPropChoices(state).map {
-            ModulePawnOption(it.propId, it.name, cloudTaskQualityColor(it.quality), it.hint)
+            MultiSelectOption(it.propId, it.name, cloudTaskQualityColor(it.quality), it.hint)
         }
     }
 
-    private fun fetchPawnOptions(accountId: String, generation: String): Pair<List<ModulePawnOption>, String?> {
+    private fun fetchPawnOptions(accountId: String, generation: String): Pair<List<MultiSelectOption>, String?> {
         val pawnStore = LocalTaskStore { applicationContext }
         val fetched = pawnStore.requestAccountData(accountId, generation) {
             val token = pawnStore.token(accountId)
@@ -2460,7 +2472,7 @@ class ModuleMainActivity : ComponentActivity() {
         if (editor.saving || editor.multiOpenLabel != null || editorDialog.value !== editor) return
         val values = editor.values.mapValues { (key, value) -> editor.textFields[key]?.text?.toString() ?: value }
         val fields = values.mapValues { (_, value) -> { value } }
-        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields, editor.merchantOptions?.transports)
+        val draft = applyModuleTaskEdits(editor.task, editor.spec, fields, editor.merchantOptions?.transports, editor.books)
         if (draft == null) {
             toast(uiText(R.string.error_invalid_fields))
             return
@@ -2936,7 +2948,7 @@ class ModuleMainActivity : ComponentActivity() {
         val autoRead = remember(editor) { if (spec?.autoRead == true) editor.autoReadDrafts() else null }
         val randomRead = editor.values[FIELD_READ_RANDOM] == "true"
         val stopAtGoal = editor.values[AutoReadGoal.ENABLED] == "true"
-        val valid = autoRead == null || (autoRead.validDuration(randomRead) && autoRead.parsedBooks.isValid &&
+        val valid = autoRead == null || (autoRead.validDuration(randomRead) &&
             (!stopAtGoal || autoRead.goalMinutes != null))
         val taskTextStyles = MiuixTheme.textStyles.copy(
             body2 = MiuixTheme.textStyles.body2.copy(fontSize = 14.sp, lineHeight = 20.sp),
@@ -2987,6 +2999,24 @@ class ModuleMainActivity : ComponentActivity() {
                         inputTransformation = editor.textInput,
                         onRandomChange = { if (!editor.saving) editor.values[FIELD_READ_RANDOM] = it.toString() },
                         onTimeChange = { if (!editor.saving) editor.values[FIELD_TIME] = it },
+                    )
+                    ModuleArrowPreference(
+                        title = uiText(R.string.auto_read_section_books),
+                        summary = if (editor.books.isEmpty()) uiText(R.string.auto_read_books_recent_summary)
+                            else editor.books.take(2).joinToString(
+                                if (uiContext.resources.configuration.locales[0].language == "zh") "、" else ", ",
+                            ) { it.choiceLabel() },
+                        insideMargin = taskEditorRowPadding(),
+                        enabled = !editor.saving,
+                        endActions = {
+                            if (editor.books.isNotEmpty()) {
+                                ModuleRowValueText(
+                                    text = uiText(R.string.auto_read_books_expanded_summary, editor.books.size),
+                                    enabled = !editor.saving,
+                                )
+                            }
+                        },
+                        onClick = { if (!editor.saving) editor.openBooks() },
                     )
                 }
                 if (autoRead == null && spec?.merchant != true && (spec?.rewardTriggered != true || customDrawTime)) {
@@ -3064,7 +3094,7 @@ class ModuleMainActivity : ComponentActivity() {
                 } else {
                     fields()
                 }
-                RetainedWindowContent(editor.multiOpenLabel.takeIf { show && it == FIELD_PAWN }) { label, pickerShown, pickerDismissed ->
+                RetainedWindowContent(editor.multiOpenLabel.takeIf { show }) { label, pickerShown, pickerDismissed ->
                     key(label) { MultiSelectOverlay(editor, label, pickerShown, pickerDismissed) }
                 }
             }
@@ -3100,7 +3130,7 @@ class ModuleMainActivity : ComponentActivity() {
 
     @Composable
     private fun PawnMultiSelectEntry(editor: TaskEditor) {
-        val options = editor.multiOptions[FIELD_PAWN].orEmpty()
+        val options = editor.pawnOptions
         val picked = CloudTaskLocalRunner.parseForbiddenPawnPropIds(editor.values[FIELD_PAWN].orEmpty())
         ModuleArrowPreference(
             title = uiText(R.string.field_pawn),
@@ -3115,8 +3145,8 @@ class ModuleMainActivity : ComponentActivity() {
             },
             onClick = {
                 if (!editor.saving) {
-                    editor.pawnDraft.clear()
-                    editor.pawnDraft.addAll(picked)
+                    editor.selectionDraft.clear()
+                    editor.selectionDraft.addAll(picked)
                     editor.multiOpenLabel = FIELD_PAWN
                 }
             },
@@ -3396,10 +3426,13 @@ class ModuleMainActivity : ComponentActivity() {
     @Composable
     private fun BlessingChooser(editor: TaskEditor, spec: CloudAutomationTaskSpec) {
         val options = spec.blessingOptions
+        val selected = editor.values[FIELD_BLESSING].orEmpty()
         ChoiceDropdownField(
             title = uiText(R.string.field_blessing),
-            summary = options.joinToString("/") { blessingLabel(it) },
-            value = editor.values[FIELD_BLESSING].orEmpty(),
+            summary = if (spec.merchant && selected.isNotBlank()) {
+                uiText(R.string.merchant_blessing_hint)
+            } else options.joinToString("/") { blessingLabel(it) },
+            value = selected,
             emptyLabel = blessingLabel(""),
             choices = options.map { DropdownChoice(it, blessingLabel(it)) },
             enabled = !editor.saving,
@@ -3409,17 +3442,16 @@ class ModuleMainActivity : ComponentActivity() {
 
     @Composable
     private fun MultiSelectOverlay(editor: TaskEditor, label: String, show: Boolean, onDismissFinished: () -> Unit) {
-        val options = editor.multiOptions[label].orEmpty()
-        val picked = editor.pawnDraft
-
+        val books = label == FIELD_BOOKS
+        val picked = editor.selectionDraft
         LaunchedEffect(editor, label) {
-            if (editor.pawnLoading || editor.pawnLoaded) return@LaunchedEffect
+            if (books || editor.pawnLoading || editor.pawnLoaded) return@LaunchedEffect
             editor.pawnLoading = true
             runBg(
                 work = { fetchPawnOptions(editor.accountId, editor.task.accountGeneration) },
                 then = { (updated, error) ->
                     if (editorDialog.value !== editor) return@runBg
-                    editor.multiOptions[label] = updated
+                    editor.pawnOptions = updated
                     editor.pawnLoaded = error == null
                     if (error != null) toast(uiText(R.string.toast_pawn_partial, error))
                 },
@@ -3428,7 +3460,7 @@ class ModuleMainActivity : ComponentActivity() {
         }
 
         AppWindowDialog(
-            title = uiText(R.string.field_pawn),
+            title = uiText(if (books) R.string.auto_read_section_books else R.string.field_pawn),
             show = show,
             onDismissFinished = onDismissFinished,
             dismissEnabled = !editor.saving,
@@ -3437,20 +3469,72 @@ class ModuleMainActivity : ComponentActivity() {
             primaryEnabled = !editor.saving,
             onPrimary = {
                 if (!editor.saving && editor.multiOpenLabel == label) {
-                    editor.values[label] = picked.sortedWith(compareBy({ it.toLongOrNull() ?: Long.MAX_VALUE }, { it }))
-                        .joinToString(",")
-                    editor.multiOpenLabel = null
+                    if (books) {
+                        editor.confirmBooks()
+                    } else {
+                        editor.values[label] = picked.sortedWith(compareBy({ it.toLongOrNull() ?: Long.MAX_VALUE }, { it }))
+                            .joinToString(",")
+                        editor.multiOpenLabel = null
+                    }
                 }
             },
         ) {
-            PawnProtectionDialogBody(
-                uiContext = uiContext,
-                options = options,
-                picked = picked,
-                refreshing = editor.pawnLoading,
-                enabled = !editor.saving,
+            if (books) {
+                ReadingBookList(editor, show)
+            } else {
+                val options = editor.pawnOptions
+                val count = options.count { it.value in picked }
+                val status = when {
+                    options.isEmpty() && editor.pawnLoading -> uiText(R.string.pawn_loading)
+                    options.isEmpty() -> uiText(R.string.pawn_empty)
+                    editor.pawnLoading -> uiText(R.string.pawn_status_count_syncing, count, options.size)
+                    else -> uiText(R.string.pawn_status_count, count, options.size)
+                }
+                MultiSelectDialogBody(
+                    options = options,
+                    picked = picked,
+                    enabled = !editor.saving,
+                    hint = uiText(R.string.pawn_protection_hint),
+                    statusText = status,
+                    emptyText = uiText(if (editor.pawnLoading) R.string.pawn_loading else R.string.pawn_empty_detail),
+                    optionHint = { modulePawnOptionHint(uiContext, it) },
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun ReadingBookList(editor: TaskEditor, show: Boolean) {
+        var reload by remember { mutableStateOf(0) }
+        var status by remember { mutableStateOf<Int?>(R.string.auto_read_books_loading) }
+        val cancellation = remember(editor, show, reload) { TaskCancellation() }
+        DisposableEffect(cancellation) { onDispose { cancellation.cancel() } }
+        LaunchedEffect(cancellation) {
+            if (!show) return@LaunchedEffect
+            status = R.string.auto_read_books_loading
+            val result = withContext(Dispatchers.IO) {
+                runCatching { cancellation.run { fetchRecentBooks(editor) } }
+            }
+            if (editorDialog.value !== editor || editor.multiOpenLabel != FIELD_BOOKS) return@LaunchedEffect
+            status = result.fold(
+                onSuccess = { recent ->
+                    editor.choices = ReadingBookChoices(recent, editor.books + editor.draftBooks())
+                    if (recent.isEmpty()) R.string.auto_read_books_empty else null
+                },
+                onFailure = { R.string.auto_read_books_error },
             )
         }
+        val picked = editor.selectionDraft
+        val canReload = status == R.string.auto_read_books_empty || status == R.string.auto_read_books_error
+        MultiSelectDialogBody(
+            options = editor.choices?.options.orEmpty(),
+            picked = picked,
+            enabled = show && !editor.saving,
+            hint = uiText(R.string.auto_read_books_hint, RECENT_BOOK_COUNT),
+            statusText = status?.let { uiText(it) } ?: uiText(R.string.auto_read_books_expanded_summary, picked.size),
+            emptyText = "",
+            onRetry = if (canReload) ({ reload++ }) else null,
+        )
     }
 
     private fun showPendingNotificationPermission() {
@@ -3660,7 +3744,7 @@ class ModuleMainActivity : ComponentActivity() {
         val textInput = InputTransformation { if (saving) revertAllChanges() }
 
         val textFields = mutableStateMapOf<String, TextFieldState>()
-        val multiOptions = mutableStateMapOf<String, List<ModulePawnOption>>()
+        var pawnOptions by mutableStateOf(emptyList<MultiSelectOption>())
         var pawnLoading by mutableStateOf(false)
         var pawnLoaded = false
 
@@ -3678,14 +3762,29 @@ class ModuleMainActivity : ComponentActivity() {
 
         var merchantLoading: Boolean by mutableStateOf(false)
 
-        val pawnDraft = mutableStateListOf<String>()
+        val selectionDraft = mutableStateListOf<String>()
         var multiOpenLabel: String? by mutableStateOf(null)
+        var books by mutableStateOf(task.books)
+        var choices by mutableStateOf<ReadingBookChoices?>(null)
+
+        fun openBooks(draft: List<LocalTaskBook> = books) {
+            choices = ReadingBookChoices(emptyList(), if (books === draft) books else books + draft)
+            selectionDraft.clear()
+            selectionDraft.addAll(draft.choiceIds())
+            multiOpenLabel = FIELD_BOOKS
+        }
+
+        fun draftBooks(): List<LocalTaskBook> = checkNotNull(choices).selected(selectionDraft)
+
+        fun confirmBooks() {
+            books = draftBooks()
+            multiOpenLabel = null
+        }
 
         fun autoReadDrafts(): AutoReadEditorDrafts = AutoReadEditorDrafts(
             fixedState = textFields.getValue(FIELD_DURATION),
             minState = textFields.getValue(FIELD_READ_MIN),
             maxState = textFields.getValue(FIELD_READ_MAX),
-            booksState = textFields.getValue(FIELD_BOOKS),
             goalState = textFields.getValue(AutoReadGoal.MINUTES),
         )
 
@@ -3693,11 +3792,18 @@ class ModuleMainActivity : ComponentActivity() {
             putString("account", accountId)
             putString("task", task.taskType)
             putString("generation", task.accountGeneration)
+            putLong("configuration", task.configUpdatedAt)
             putBundle("fields", Bundle().apply {
                 values.forEach { (key, value) -> putString(key, textFields[key]?.text?.toString() ?: value) }
             })
-            putBoolean("pawnOpen", multiOpenLabel == FIELD_PAWN)
-            putStringArrayList("pawnSelection", ArrayList(pawnDraft))
+            if (spec?.autoRead == true) {
+                putString("selectedBooks", books.toTaskBooksJson().toString())
+                if (multiOpenLabel == FIELD_BOOKS) putString("bookSelection", draftBooks().toTaskBooksJson().toString())
+            }
+            if (multiOpenLabel == FIELD_PAWN) {
+                putBoolean("pawnOpen", true)
+                putStringArrayList("pawnSelection", ArrayList(selectionDraft))
+            }
         }
     }
 

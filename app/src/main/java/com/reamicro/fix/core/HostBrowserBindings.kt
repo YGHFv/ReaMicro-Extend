@@ -8,7 +8,7 @@ internal object HostBrowserBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var descriptors: Map<String, String>? = null
-    fun boundDescriptors() = descriptors?.toMap()
+    fun boundDescriptors() = descriptors
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
@@ -16,12 +16,11 @@ internal object HostBrowserBindings {
         descriptors = null
         runCatching {
             HostQuerySession.use(loader, apk, dataDir) { session ->
-                var restored: Contract? = null
                 val result = session.query(KEY,
-                    validate = { restored = restore(it, loader) },
+                    validate = { restore(it, loader) },
                     find = { HostBrowserQueries.query(it, apk, requireNotNull(HostUiBindings.boundDescriptors())) })
-                current = requireNotNull(restored)
-                descriptors = result.values.toMap()
+                current = result.binding
+                descriptors = result.values
             }
         }.onFailure { HookRuntime.logError("ReaMicro native dictionary browser unavailable", it) }
     }
@@ -29,7 +28,7 @@ internal object HostBrowserBindings {
     fun rescan(session: HostQuerySession.Session, ui: Map<String, String>) =
         session.query(KEY, true,
             validate = { restore(it, session.loader) },
-            find = { HostBrowserQueries.query(it, session.apk, ui) }).values.toMap()
+            find = { HostBrowserQueries.query(it, session.apk, ui) }).values
 
     class Contract internal constructor(values: Map<String, String>, loader: ClassLoader) {
         private val members = HostRuntimeBindings.Members(values, loader)

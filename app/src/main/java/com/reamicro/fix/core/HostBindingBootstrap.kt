@@ -60,8 +60,8 @@ internal object HostBindingBootstrap {
             HookInstallReport.record("HostSymbols", "automaticScan", report?.functionalityComplete == true,
                 if (report?.functionalityComplete == true) null else IllegalStateException(
                     report?.runtimeFailures?.take(8)?.joinToString() ?: "Final host query report unavailable"))
-            val unavailable = missing().toSet()
-            HostQueryRegistry.keys.filterNot { it.startsWith("symbols.") }.forEach { key ->
+            val unavailable = HostAutoScanner.missingFeatures()
+            HostQueryRegistry.featureKeys.forEach { key ->
                 HookInstallReport.record("HostBindings", key, key !in unavailable,
                     if (key in unavailable) IllegalStateException("Queried binding unavailable") else null)
             }
@@ -114,9 +114,5 @@ internal object HostBindingBootstrap {
         putAll(HostEpubServicesBindings.boundDescriptors())
         add(HostWorkBindings.KEY, HostWorkBindings.boundDescriptors())
         add(HostSyncBindings.QUERY_KEY, HostSyncBindings.boundDescriptors())
-    }
-    @JvmStatic fun missing(): List<String> {
-        val expected = HostQueryRegistry.keys.filterNot { it.startsWith("symbols.") }.toSet()
-        return (expected - snapshots().keys).sorted()
     }
 }

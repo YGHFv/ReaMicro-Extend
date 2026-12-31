@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -294,9 +293,9 @@ internal fun NotificationRecordsScreen(
                 },
             )
         },
-        selectionToolbarVisible = selection.selecting,
         selectionToolbar = {
             ModuleSelectionDeleteBar(
+                visible = selection.selecting,
                 canDelete = selection.selectedKeys.isNotEmpty() && !selection.deleting,
                 onDelete = selection.requestDelete,
             )
@@ -497,9 +496,9 @@ internal fun ModuleLogsScreen(
                 },
             )
         },
-        selectionToolbarVisible = selection.selecting,
         selectionToolbar = {
             ModuleSelectionDeleteBar(
+                visible = selection.selecting,
                 canDelete = selection.selectedKeys.isNotEmpty() && !selection.deleting,
                 onDelete = selection.requestDelete,
             )

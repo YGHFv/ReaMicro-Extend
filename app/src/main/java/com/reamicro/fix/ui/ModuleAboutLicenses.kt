@@ -52,6 +52,14 @@ internal val OpenSourceCredits = listOf(
         url = "https://github.com/tiann/KernelSU",
     ),
     OpenSourceCredit(
+        id = "yukihook",
+        title = "YukiHook",
+        summaryRes = R.string.about_yukihook_credit,
+        licenseName = "Apache-2.0",
+        assetPath = "licenses/YukiHook-LICENSE.txt",
+        url = "https://github.com/HighCapable/YukiHook",
+    ),
+    OpenSourceCredit(
         id = "libxposed",
         title = "libxposed API",
         summaryRes = R.string.about_libxposed_credit,

@@ -10,7 +10,7 @@ object HostSymbols {
     private class Contracts(val values: Map<String, String>) {
         val methodsByOwnerAndName: Map<Pair<String, String>, List<String>> by lazy {
             values.entries.filter { it.key.startsWith("method:") }.groupBy(
-                { org.luckypray.dexkit.wrap.DexMethod(it.value).className to it.key.substringAfter('#') },
+                { HostMemberDescriptor(it.value, '(').className to it.key.substringAfter('#') },
                 { it.value },
             ).mapValues { (_, descriptors) -> descriptors.distinct() }
         }
@@ -25,9 +25,10 @@ object HostSymbols {
     @Volatile private var initializedSource: HostSource? = null
     @Volatile private var active: HostProfile.Parsed? = null
     @Volatile private var contracts = Contracts(emptyMap())
-    private var exactDescriptors: Map<String, String>
+    // Publishing a new set of contracts leaves earlier installation snapshots intact.
+    internal var exactDescriptors: Map<String, String>
         get() = contracts.values
-        set(values) { contracts = Contracts(values) }
+        private set(values) { contracts = Contracts(values) }
 
     val profileId: String get() = if (active != null) "automatic" else "identity"
     val isIdentity: Boolean get() = active == null
@@ -56,18 +57,13 @@ object HostSymbols {
             initializedSource = null
             active = null
             exactDescriptors = emptyMap()
-            HostAutoScanner.configure(classLoader)
-            val scan = HostAutoScanner.scan(hostApkPath, hostDataDir)
-            active = scan?.profile
+            active = HostAutoScanner.bootstrap(classLoader, hostApkPath, hostDataDir)
             exactDescriptors = HostAutoScanner.queriedDescriptors().orEmpty()
             if (active != null) initializedSource = source
-            HookInstallReport.record("HostSymbols", "automaticScan", scan?.complete == true,
-                if (scan?.complete == true) null else IllegalStateException(
-                    scan?.failures?.take(8)?.joinToString() ?: "当前 APK 动态符号扫描失败"))
             HookInstallReport.record("HostSymbols", "profile", active != null,
                 if (active != null) null else IllegalStateException("当前 APK 未产生可用的动态符号"))
             HookRuntime.logAlways("$LOG_PREFIX package=$hostPackage profile=$profileId " +
-                "mapped=${active?.classes?.size ?: 0} descriptors=${exactDescriptors.size} cached=${scan?.cached}")
+                "mapped=${active?.classes?.size ?: 0} descriptors=${exactDescriptors.size}")
         }
     }
 
@@ -75,25 +71,27 @@ object HostSymbols {
     internal fun installFeatureDescriptors(values: Map<String, String>) {
         synchronized(this) {
             val parsed = active ?: return
-            exactDescriptors = exactDescriptors + values
+            val previous = exactDescriptors
             val classes = parsed.classes.toMutableMap()
             val aliases = parsed.typeAliases.toMutableMap()
             val methods = parsed.methods.toMutableMap()
             val owners = parsed.methodOwners.toMutableMap()
             val fields = parsed.fields.toMutableMap()
             values.forEach { (key, descriptor) ->
+                if (!key.startsWith("class:") && previous[key] == descriptor) return@forEach
                 val logical = key.substringAfter(':')
                 when {
                     key.startsWith("class:") -> {
                         val actual = descriptor.removePrefix("L").removeSuffix(";").replace('/', '.')
                         if (logical in classes || actual !in classes.values) classes[logical] = actual else aliases[logical] = actual
                     }
-                    key.startsWith("method:") -> org.luckypray.dexkit.wrap.DexMethod(descriptor).let {
+                    key.startsWith("method:") -> HostMemberDescriptor(descriptor, '(').let {
                         methods[logical] = it.name; owners[logical] = it.className
                     }
-                    key.startsWith("field:") -> fields[logical] = org.luckypray.dexkit.wrap.DexField(descriptor).name
+                    key.startsWith("field:") -> fields[logical] = HostMemberDescriptor(descriptor, ':').name
                 }
             }
+            exactDescriptors = previous + values
             active = parsed.copy(classes = classes, typeAliases = aliases, methods = methods, methodOwners = owners, fields = fields)
         }
     }

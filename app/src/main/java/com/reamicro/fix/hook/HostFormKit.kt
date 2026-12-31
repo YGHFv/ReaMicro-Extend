@@ -90,7 +90,8 @@ internal data class HostFormColors(
         }
 
         fun of(context: Context): HostFormColors {
-            val host = EmbeddedHostUi.snapshot(context) ?: return of(ModuleDialogTheme.palette(context))
+            val host = EmbeddedHostUi.snapshot(context, preferApplication = true)
+                ?: return of(ModuleDialogTheme.fallback(context))
             fun role(name: String, fallback: Int) = host.roles[name] ?: fallback
             val text = role("OnBackground", Color.BLACK)
             val primary = role("Primary", text)

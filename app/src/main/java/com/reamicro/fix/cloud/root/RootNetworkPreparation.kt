@@ -40,6 +40,7 @@ internal class RootNetworkPreparation(
     private var recoveryBudgetMs = timeoutMs
     private var motionAttempted = false
     private var vendorWakeAttempted = false
+    private var oplusNetworkRestored = false
     private var uidNetworkRestoreAttempted = false
     private var idleExitAttempted = false
 
@@ -55,6 +56,7 @@ internal class RootNetworkPreparation(
         var state = RootNetworkState()
         var recoveryNeeded = false
         var firstProbe = true
+        var awaitingVendorWindow = false
         var pollDelay = pollMs
         var dns: RootDnsProbeResult? = null
         var dnsElapsedMs: Long? = null
@@ -75,13 +77,7 @@ internal class RootNetworkPreparation(
         try {
             while (remaining() >= MIN_PROBE_BUDGET_MS) {
                 checkCancelled()
-                state = try {
-                    probe(remaining())
-                } catch (error: InterruptedException) {
-                    throw error
-                } catch (error: Exception) {
-                    RootNetworkState(probeError = error.javaClass.simpleName)
-                }
+                state = attempt(remaining(), probe) { RootNetworkState(probeError = it) }
                 checkCancelled()
                 if (firstProbe) {
                     event("network_prepare")
@@ -90,19 +86,26 @@ internal class RootNetworkPreparation(
                 if (remaining() <= 0L) break
                 dns = null
                 dnsElapsedMs = null
-                if (state.ready) {
+                val requestWindow = checkVendorWindow(state)
+                // OPlus 的恢复广播异步处理。若首次复查仍处于逻辑断网，给厂商一次更新标志和路由的机会。
+                if (awaitingVendorWindow) {
+                    awaitingVendorWindow = false
+                    if (state.ready && state.oplusNeedsNetworkWindow && shouldWakeVendor(state, null) &&
+                        remaining() >= RECHECK_BUDGET_MS + pollMs
+                    ) {
+                        event("network_vendor_window_pending")
+                        checkCancelled()
+                        sleep(pollMs)
+                        continue
+                    }
+                }
+                if (state.ready && !requestWindow) {
                     val verify = verifyDns
                     if (verify != null) {
                         if (remaining() < MIN_PROBE_BUDGET_MS) break
                         checkCancelled()
                         val dnsStarted = clock()
-                        dns = try {
-                            verify(remaining())
-                        } catch (error: InterruptedException) {
-                            throw error
-                        } catch (error: Exception) {
-                            RootDnsProbeResult(errorType = error.javaClass.simpleName)
-                        }
+                        dns = attempt(remaining(), verify) { RootDnsProbeResult(errorType = it) }
                         dnsElapsedMs = clock() - dnsStarted
                         checkCancelled()
                         event("network_dns_result")
@@ -110,15 +113,18 @@ internal class RootNetworkPreparation(
                         if (remaining() <= 0L) break
                     }
                     if (verify == null || dns?.ready == true) {
+                        if (vendorWakeAttempted && state.oplusDisNetType == 0 && state.oplusUidDisconnected != true) {
+                            oplusNetworkRestored = true
+                        }
                         event("network_ready")
                         return dns
                     }
                 }
                 recoveryNeeded = true
                 if (remaining() < MIN_PROBE_BUDGET_MS) break
-                // 维护窗口和可用的飞行模式 Wi-Fi 都能直接执行。先验证业务域名，
-                // 确有阻塞再请求恢复，每个动作在本轮至多派发一次。
-                val requestVendor = wakeVendor != null && !vendorWakeAttempted && shouldWakeVendor(state, dns)
+                // 厂商深睡下的 UID 冻结先申请临时联网，其他情况按连通性和 DNS 结果恢复。
+                val requestVendor = wakeVendor != null && !vendorWakeAttempted &&
+                    (requestWindow || shouldWakeVendor(state, dns))
                 val vendorRestricted = state.oplusDeepSleep == true ||
                     state.oplusNetworkDisabled == true || state.xiaomiSleep == true
                 if (state.idle && state.airplaneMode != true && !motionAttempted && !(requestVendor && vendorRestricted)) {
@@ -126,7 +132,7 @@ internal class RootNetworkPreparation(
                     event("network_wake_requested")
                     checkCancelled()
                     if (remaining() < MIN_PROBE_BUDGET_MS) break
-                    val accepted = attemptWake(remaining(), exitIdle)
+                    val accepted = attempt(remaining(), exitIdle) { false }
                     event("network_wake_result", motionAccepted = accepted)
                     continue
                 }
@@ -135,7 +141,8 @@ internal class RootNetworkPreparation(
                     event("network_vendor_wake_requested")
                     checkCancelled()
                     if (remaining() < MIN_PROBE_BUDGET_MS) break
-                    val accepted = attemptWake(remaining(), wakeVendor)
+                    val accepted = attempt(remaining(), wakeVendor) { false }
+                    awaitingVendorWindow = requestWindow && accepted
                     event("network_vendor_wake_result", vendorWakeAccepted = accepted)
                     checkCancelled()
                 } else if (motionAttempted && state.idle && state.probeError.isEmpty() &&
@@ -156,12 +163,8 @@ internal class RootNetworkPreparation(
                     event("network_uid_restore_requested")
                     checkCancelled()
                     if (remaining() < MIN_PROBE_BUDGET_MS) break
-                    uidNetworkRestore = try {
-                        restoreUidNetwork.invoke(remaining())
-                    } catch (error: InterruptedException) {
-                        throw error
-                    } catch (error: Exception) {
-                        RootUidNetworkRestoreResult(errorType = error.javaClass.simpleName)
+                    uidNetworkRestore = attempt(remaining(), restoreUidNetwork) {
+                        RootUidNetworkRestoreResult(errorType = it)
                     }
                     event("network_uid_restore_result")
                     checkCancelled()
@@ -188,24 +191,34 @@ internal class RootNetworkPreparation(
         }
     }
 
-    private fun attemptWake(remainingMs: Long, action: (Long) -> Boolean): Boolean = try {
+    private fun checkVendorWindow(state: RootNetworkState): Boolean {
+        // 同批任务可能跨过临时联网窗口。仅在确认恢复后又进入限制时重新申请，共享原有超时预算。
+        if (oplusNetworkRestored && (state.oplusNeedsNetworkWindow || state.oplusNetworkRestricted)) {
+            vendorWakeAttempted = false
+            oplusNetworkRestored = false
+        }
+        return state.oplusNeedsNetworkWindow && !vendorWakeAttempted &&
+            wakeVendor != null && shouldWakeVendor(state, null)
+    }
+
+    private inline fun <T> attempt(remainingMs: Long, action: (Long) -> T, onFailure: (String) -> T): T = try {
         action(remainingMs)
     } catch (error: InterruptedException) {
         throw error
-    } catch (_: Exception) {
-        false
+    } catch (error: Exception) {
+        onFailure(error.javaClass.simpleName)
     }
 
     private fun timeoutMessage(state: RootNetworkState, dns: RootDnsProbeResult?): String = when {
         state.oplusNetworkRestricted ->
-            "Root 已唤醒，但 OPPO 深睡网络限制未解除；保留任务进度，等待重试"
+            "Root 已唤醒，但 OPPO 深睡网络限制未解除，已保留任务进度"
         state.xiaomiSleep == true ->
-            "Root 已唤醒，但小米睡眠网络策略尚未退出；保留任务进度，等待重试"
+            "Root 已唤醒，但小米睡眠网络策略尚未退出，已保留任务进度"
         dns?.errorType == "DnsDirectNetworkUnavailable" ->
-            "Root 已唤醒，但直连网络暂不可用；保留任务进度，等待重试"
+            "Root 已唤醒，但直连网络暂不可用，已保留任务进度"
         state.ready && dns?.ready == false ->
-            "Root 已唤醒，但业务域名 DNS 暂不可用；保留任务进度，等待重试"
-        else -> "Root 已唤醒，但网络准备超时；保留任务进度，等待重试"
+            "Root 已唤醒，但业务域名 DNS 暂不可用，已保留任务进度"
+        else -> "Root 已唤醒，但网络准备超时，已保留任务进度"
     }
 
     private companion object {

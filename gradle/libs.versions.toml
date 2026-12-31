@@ -3,6 +3,8 @@
 miuix = "0.9.5-rc06"
 agp = "9.5.3"
 kotlin = "2.5.0"
+ksp = "2.3.16"
+yukihook = "1.5.2"
 compose = "1.13.0"
 activity = "1.13.0"
 navigationevent = "1.2.0"
@@ -29,8 +31,12 @@ materialkolor-utilities = { module = "com.materialkolor:material-color-utilities
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenapibypass" }
 dexkit = { module = "org.luckypray:dexkit", version.ref = "dexkit" }
+yukihook-core = { module = "com.highcapable.yukihookapi:yukihook-core", version.ref = "yukihook" }
+yukihook-libxposed = { module = "com.highcapable.yukihookapi:yukihook-runtime-libxposed", version.ref = "yukihook" }
+yukihook-compiler = { module = "com.highcapable.yukihookapi:yukihook-compiler", version.ref = "yukihook" }
 
 [plugins]
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

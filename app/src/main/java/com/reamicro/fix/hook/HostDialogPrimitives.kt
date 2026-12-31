@@ -178,7 +178,7 @@ internal open class HostComposeDialog(
         val applicationTheme = if (useApplicationTheme) HostThemeColors.applicationSnapshot() else null
         val palette = applicationTheme?.let { HostEmbeddedStyle.Palette(it) } ?: HostEmbeddedStyle.palette(activity, dark)
         val scale = EmbeddedHostUi.scale(activity).takeIf { it.isFinite() && it > 0f } ?: 1f
-        val typography = remember(scale, epoch, LocalConfiguration.current) {
+        val typography = remember(scale, epoch, LocalConfiguration.current, EmbeddedHostUi.typographyStyles) {
             BookImageDialogStyle.typography(activity, scale)
         }
         val look = remember(palette, scale, typography) { HostDialogLook(palette, scale, typography) }

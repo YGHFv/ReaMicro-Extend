@@ -2,6 +2,7 @@
 
 package com.reamicro.fix.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -30,13 +31,13 @@ import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlurEffect
@@ -67,7 +68,6 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text as CouiText
 import com.itos.coui.theme.CouiTheme
 import com.reamicro.fix.R
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
@@ -84,9 +84,8 @@ import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.abs
-
-internal val ModuleSelectionToolbarBottomGap = 80.dp
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToLong
 
 /**
  * Page-level backdrop provided to [ModuleSelectionDeleteBar] so the floating glass pill samples
@@ -103,7 +102,8 @@ internal object ModuleSelectionMotion {
     const val NAV_HANDOFF_DELAY_MS: Long = GlassMotion.NAV_SHOW_DELAY_MS
     val BOTTOM_MENU_TRANSLATION_DP = 15.dp
     const val BOTTOM_MENU_FADE_MS: Int = 150
-    const val BOTTOM_MENU_SELF_BLUR_DP: Float = GlassMotion.NAV_HIDE_BLUR_DP
+    // DeskClock passes a raw radius to setMiSelfBlur on both bars.
+    const val SELF_BLUR_RADIUS_PX: Float = 50f
     const val CHECKBOX_HIDDEN_SCALE: Float = 0.8f
     const val DELETE_PILL_PRESSED_SCALE: Float = 0.95f
     const val DELETE_PILL_DISABLED_ALPHA: Float = 0.38f
@@ -121,6 +121,18 @@ internal object ModuleSelectionMotion {
     )
 }
 
+private suspend fun waitForOtherBar(delayMs: Long) {
+    val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+    delay((delayMs * scale).roundToLong())
+}
+
+private fun barBlur(alpha: Float): BlurEffect? {
+    val radius = (1f - alpha) * ModuleSelectionMotion.SELF_BLUR_RADIUS_PX
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && radius >= 1f) {
+        BlurEffect(radius, radius, TileMode.Decal)
+    } else null
+}
+
 /**
  * Shared selection-mode progress (`0f` = normal, `1f` = selecting) driven by DeskClock's
  * `ActionBarContextView` spring `(0.82, 0.3)` so every visible list item animates in lockstep
@@ -132,15 +144,11 @@ internal fun rememberSelectionModeProgress(
     enterDelayMs: Long = 0L,
 ): State<Float> {
     val progress = remember { Animatable(if (selecting) 1f else 0f) }
-    LaunchedEffect(selecting) {
-        if (selecting) {
-            if (enterDelayMs > 0L && progress.value < 0.05f) {
-                delay(enterDelayMs)
-            }
-            progress.animateTo(1f, ModuleSelectionMotion.bottomMenuSpring())
-        } else {
-            progress.animateTo(0f, ModuleSelectionMotion.bottomMenuSpring())
-        }
+    LaunchedEffect(selecting, enterDelayMs) {
+        val target = if (selecting) 1f else 0f
+        if (progress.value == target) return@LaunchedEffect
+        if (selecting && progress.value == 0f) waitForOtherBar(enterDelayMs)
+        progress.animateTo(target, ModuleSelectionMotion.bottomMenuSpring())
     }
     return progress.asState()
 }
@@ -154,25 +162,21 @@ internal fun rememberSelectionModeProgress(
  */
 internal fun Modifier.moduleBottomNavShowHide(visible: Boolean): Modifier = composed {
     val showScale = remember { Animatable(if (visible) 1f else GlassMotion.NAV_HIDE_SCALE) }
+    val drawn by remember { derivedStateOf { showScale.value > GlassMotion.NAV_HIDE_SCALE } }
     LaunchedEffect(visible) {
-        if (visible) {
-            delay(GlassMotion.NAV_SHOW_DELAY_MS)
-            showScale.animateTo(1f, GlassMotion.navShowHide())
-        } else {
-            showScale.animateTo(GlassMotion.NAV_HIDE_SCALE, GlassMotion.navShowHide())
-        }
+        val target = if (visible) 1f else GlassMotion.NAV_HIDE_SCALE
+        if (showScale.value == target) return@LaunchedEffect
+        // A quick cancellation reverses the moving bar immediately.
+        if (visible && !drawn) waitForOtherBar(ModuleSelectionMotion.NAV_HANDOFF_DELAY_MS)
+        showScale.animateTo(target, GlassMotion.navShowHide())
     }
-    val semanticsModifier = if (visible) Modifier else Modifier.clearAndSetSemantics {}
+    val semanticsModifier = if (visible && drawn) Modifier else Modifier.clearAndSetSemantics {}
     this
         .then(semanticsModifier)
         .layout { measurable, constraints ->
             val placeable = measurable.measure(constraints)
-            val visibility = ((showScale.value - GlassMotion.NAV_HIDE_SCALE) / (1f - GlassMotion.NAV_HIDE_SCALE))
-                .coerceIn(0f, 1f)
             layout(placeable.width, placeable.height) {
-                if (visible || visibility > 0.001f) {
-                    placeable.placeRelative(0, 0)
-                }
+                if (drawn) placeable.placeRelative(0, 0)
             }
         }
         .graphicsLayer {
@@ -182,101 +186,48 @@ internal fun Modifier.moduleBottomNavShowHide(visible: Boolean): Modifier = comp
             scaleX = show
             scaleY = show
             alpha = visibility
-            val blurPx = ((1f - visibility) * GlassMotion.NAV_HIDE_BLUR_DP).dp.toPx()
-            renderEffect = if (blurPx > 0.5f) BlurEffect(blurPx, blurPx, TileMode.Decal) else null
+            renderEffect = barBlur(visibility)
         }
 }
 
-/**
- * Replicates HyperOS `ActionBarContextView.makeContextViewsShowHideWithAnimation` for the bottom
- * selection delete bar:
- * - Enter: waits [enterDelayMs] (`100ms` when handing off from a bottom navigation bar), then
- *   translates `15.dp -> 0.dp` with `folmeSpring(0.82f, 0.3f)` while linearly fading `0 -> 1` and
- *   clearing self-blur `18.dp -> 0.dp` over `150ms`.
- * - Exit: starts immediately (`0ms`), translating `0.dp -> 15.dp` with `folmeSpring(0.82f, 0.3f)`
- *   while linearly fading `1 -> 0` and blurring `0.dp -> 18.dp` over `150ms`.
- */
-@Composable
-internal fun ModuleSelectionDeleteBarHost(
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-    enterDelayMs: Long = 0L,
-    onOccupiedChange: ((Boolean) -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    var mounted by remember { mutableStateOf(visible) }
-    val translationProgress = remember { Animatable(if (visible) 1f else 0f) }
-    val materialAlpha = remember { Animatable(if (visible) 1f else 0f) }
-
-    if (visible && !mounted) {
-        mounted = true
-    }
-
-    LaunchedEffect(mounted) {
-        onOccupiedChange?.invoke(mounted)
-    }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            mounted = true
-            if (enterDelayMs > 0L && materialAlpha.value < 0.05f) {
-                delay(enterDelayMs)
-            }
-            coroutineScope {
-                launch { translationProgress.animateTo(1f, ModuleSelectionMotion.bottomMenuSpring()) }
-                launch {
-                    materialAlpha.animateTo(
-                        1f,
-                        tween(ModuleSelectionMotion.BOTTOM_MENU_FADE_MS, easing = LinearEasing),
-                    )
-                }
-            }
-        } else if (mounted) {
-            coroutineScope {
-                launch { translationProgress.animateTo(0f, ModuleSelectionMotion.bottomMenuSpring()) }
-                launch {
-                    materialAlpha.animateTo(
-                        0f,
-                        tween(ModuleSelectionMotion.BOTTOM_MENU_FADE_MS, easing = LinearEasing),
-                    )
-                }
-            }
-            if (abs(materialAlpha.value) < 0.005f) {
-                mounted = false
-            }
-        }
-    }
-
-    if (!mounted) return
-
-    Box(
-        modifier = modifier
-            .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})
-            .graphicsLayer {
-                val alphaValue = materialAlpha.value.coerceIn(0f, 1f)
-                val offsetPx = (1f - translationProgress.value) * ModuleSelectionMotion.BOTTOM_MENU_TRANSLATION_DP.toPx()
-                translationY = offsetPx
-                alpha = alphaValue
-                val blurPx = ((1f - alphaValue) * ModuleSelectionMotion.BOTTOM_MENU_SELF_BLUR_DP).dp.toPx()
-                renderEffect = if (blurPx > 0.5f) BlurEffect(blurPx, blurPx, TileMode.Decal) else null
-            },
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        content()
-    }
-}
-
-/**
- * Floating centered single-action delete pill modeled on HyperOS DeskClock 18.33.0
- * `ResponsiveActionMenuView` (`SingleItemLayoutStrategy`, `mSuspendEnabled = true`,
- * `Pured_Thin_Glass`) + `ActionMenuItemViewChildren`, rendered with Miuix `0.9.5-rc06`
- * [glassPanel] and [GlassNavigationBarDefaults].
- */
+/** The menu fades independently of its spring. Only visible frames occupy the bottom slot. */
 @Composable
 internal fun ModuleSelectionDeleteBar(
+    visible: Boolean,
     canDelete: Boolean,
-    systemBottomInset: Boolean = false,
+    enterDelayMs: Long = 0L,
     backdrop: Backdrop? = null,
+    onDelete: () -> Unit,
+) {
+    val translation = remember { Animatable(if (visible) 1f else 0f) }
+    val opacity = remember { Animatable(if (visible) 1f else 0f) }
+    val drawn by remember { derivedStateOf { opacity.value > 0f } }
+    LaunchedEffect(visible, enterDelayMs) {
+        val target = if (visible) 1f else 0f
+        if (translation.value == target && opacity.value == target) return@LaunchedEffect
+        if (visible && !drawn) waitForOtherBar(enterDelayMs)
+        launch { translation.animateTo(target, ModuleSelectionMotion.bottomMenuSpring()) }
+        opacity.animateTo(target, tween(ModuleSelectionMotion.BOTTOM_MENU_FADE_MS, easing = LinearEasing))
+        if (!visible) translation.snapTo(0f)
+    }
+    if (!drawn) return
+
+    Box(
+        modifier = Modifier.graphicsLayer {
+            translationY = (1f - translation.value) * ModuleSelectionMotion.BOTTOM_MENU_TRANSLATION_DP.toPx()
+            alpha = opacity.value
+            renderEffect = barBlur(alpha)
+        },
+    ) {
+        SelectionDeleteButton(visible, canDelete, backdrop, onDelete)
+    }
+}
+
+@Composable
+private fun SelectionDeleteButton(
+    interactive: Boolean,
+    canDelete: Boolean,
+    backdrop: Backdrop?,
     onDelete: () -> Unit,
 ) {
     val deleteLabel = stringResource(R.string.accounts_delete_action)
@@ -303,11 +254,28 @@ internal fun ModuleSelectionDeleteBar(
         animationSpec = GlassMotion.navContentFloat(),
         label = "selectionDeleteAlpha",
     )
-    val bottomPadding = if (coui) navigationBarBottomPadding(systemBottomInset) else deskClockBottomBarPadding(systemBottomInset)
+    val bottomPadding = if (coui) navigationBarBottomPadding() else deskClockBottomBarPadding()
+    // A disabled clickable still consumes taps. Detach it when navigation starts returning.
+    val input = if (interactive) {
+        Modifier
+            .semantics {
+                role = Role.Button
+                contentDescription = deleteLabel
+                if (!canDelete) disabled()
+            }
+            .clickable(
+                enabled = canDelete,
+                interactionSource = interactions,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = deleteLabel,
+                onClick = onDelete,
+            )
+    } else Modifier.clearAndSetSemantics {}
     val surface = if (coui) {
         Modifier.clip(CouiCapsuleShape)
             .background(CouiTheme.colorScheme.card)
-            .couiButtonFeedback(dark = dark, interactionSource = interactions, enabled = canDelete)
+            .couiButtonFeedback(dark = dark, interactionSource = interactions, enabled = interactive && canDelete)
     } else {
         selectionDeleteGlass(backdrop, dark)
     }
@@ -315,7 +283,7 @@ internal fun ModuleSelectionDeleteBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(bottomBarHorizontalInsets(systemBottomInset))
+            .then(bottomBarHorizontalInsets(enabled = true))
             .then(bottomPadding)
             .padding(horizontal = ModuleDeskClockBarSpec.HorizontalScreenMargin),
         contentAlignment = Alignment.BottomCenter,
@@ -329,19 +297,7 @@ internal fun ModuleSelectionDeleteBar(
                     scaleY = pressScale
                 }
                 .then(surface)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = deleteLabel
-                    if (!canDelete) disabled()
-                }
-                .clickable(
-                    enabled = canDelete,
-                    interactionSource = interactions,
-                    indication = null,
-                    role = Role.Button,
-                    onClickLabel = deleteLabel,
-                    onClick = onDelete,
-                )
+                .then(input)
                 .padding(horizontal = ModuleDeskClockBarSpec.DeletePillHorizontalPadding, vertical = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -455,9 +411,8 @@ internal fun ModuleSelectionTrailingSlot(
                 .then(if (selecting) Modifier else Modifier.clearAndSetSemantics {})
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints)
-                    val p = progress().coerceIn(0f, 1f)
                     layout(placeable.width, placeable.height) {
-                        if (selecting || p > 0.001f) {
+                        if (selecting || progress() > 0.001f) {
                             placeable.placeRelative(0, 0)
                         }
                     }

@@ -6,6 +6,8 @@ import java.util.List;
 
 /** The exception boundary belongs to this invocation, rather than an emulated legacy API. */
 final class HookInvocation {
+    private static final Object[] NO_ARGUMENTS = new Object[0];
+
     interface FailureReporter {
         void report(String phase, Executable executable, Throwable error);
     }
@@ -19,7 +21,7 @@ final class HookInvocation {
     static Object intercept(HookCallback callback, XposedInterface.Chain chain) throws Throwable {
         List<Object> inputs = chain.getArgs();
         HookCallback.Call call = new HookCallback.Call(
-                chain.getExecutable(), chain.getThisObject(), inputs.toArray());
+                chain.getExecutable(), chain.getThisObject(), inputs.toArray(NO_ARGUMENTS));
         boolean argumentsChanged = false;
         try {
             callback.before(call);

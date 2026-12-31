@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -34,7 +33,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +40,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -71,8 +68,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.itos.coui.icon.Icon as CouiIcon
-import com.itos.coui.icons.CouiIcons
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.slider.CouiSliderDefaults
 import com.itos.coui.text.CouiTextKind
@@ -80,14 +75,10 @@ import com.itos.coui.text.rememberCouiTextStyle
 import com.itos.coui.theme.CouiTheme
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.AutoReadGoal
-import com.reamicro.fix.cloud.local.LocalTaskBook
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.RangeSlider
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -159,29 +150,6 @@ internal object AutoReadDurationScale {
 
 private val CouiSliderEdge = 14.dp
 
-internal data class AutoReadBooksParseResult(
-    val books: List<LocalTaskBook>,
-    val firstInvalidLine: Int? = null,
-) {
-    val isValid: Boolean get() = firstInvalidLine == null
-}
-
-internal fun parseAutoReadBooks(raw: String): AutoReadBooksParseResult {
-    val parsed = ArrayList<LocalTaskBook>()
-    var firstInvalidLine: Int? = null
-    raw.lineSequence().forEachIndexed { index, line ->
-        val trimmed = line.trim()
-        if (trimmed.isEmpty()) return@forEachIndexed
-        val id = trimmed.substringBefore('|').trim().toLongOrNull()
-        if (id == null || id <= 0L) {
-            if (firstInvalidLine == null) firstInvalidLine = index + 1
-            return@forEachIndexed
-        }
-        parsed += LocalTaskBook(id, trimmed.substringAfter('|', "").trim())
-    }
-    return AutoReadBooksParseResult(parsed, firstInvalidLine)
-}
-
 internal fun validateFixedDurationInput(raw: String): Int? =
     raw.trim().toIntOrNull()?.takeIf {
         it in AutoReadDurationScale.MIN_MINUTES..AutoReadDurationScale.MAX_MINUTES
@@ -197,10 +165,8 @@ internal class AutoReadEditorDrafts(
     val fixedState: TextFieldState,
     val minState: TextFieldState,
     val maxState: TextFieldState,
-    val booksState: TextFieldState,
     val goalState: TextFieldState = TextFieldState(AutoReadGoal.DEFAULT_MINUTES.toString()),
 ) {
-    val parsedBooks by derivedStateOf { parseAutoReadBooks(booksState.text.toString()) }
     val fixedMinutes: Int? get() = validateFixedDurationInput(fixedState.text.toString())
     val minMinutes: Int? get() = validateFixedDurationInput(minState.text.toString())
     val maxMinutes: Int? get() = validateFixedDurationInput(maxState.text.toString())
@@ -250,14 +216,6 @@ internal fun AutoReadTaskEditor(
             showSummary = true,
             syncMinimumToValue = false,
         )
-        Spacer(Modifier.height(if (coui) CouiTaskFieldSpacing else 12.dp))
-        AutoReadBooksField(
-            booksState = drafts.booksState,
-            invalidLine = drafts.parsedBooks.firstInvalidLine,
-            enabled = enabled,
-            inputTransformation = inputTransformation,
-        )
-        Spacer(Modifier.height(if (coui) 8.dp else 12.dp))
     }
 }
 
@@ -942,75 +900,5 @@ private fun CouiRangeSlider(
             drawCircle(color = colors.thumb, radius = thumbRadius, center = Offset(startX, centerY))
             drawCircle(color = colors.thumb, radius = thumbRadius, center = Offset(endX, centerY))
         }
-    }
-}
-
-@Composable
-private fun AutoReadBooksField(
-    booksState: TextFieldState,
-    invalidLine: Int?,
-    enabled: Boolean,
-    inputTransformation: InputTransformation?,
-) {
-    val coui = isModuleCouiStyle()
-    val haptic = LocalHapticFeedback.current
-    val empty = booksState.text.isEmpty()
-    val clearAction: (@Composable () -> Unit)? = if (empty) null else {
-        {
-            if (coui) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = enabled, role = Role.Button) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            booksState.setTextAndPlaceCursorAtEnd("")
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CouiIcon(
-                        imageVector = CouiIcons.Outlined.Close,
-                        contentDescription = stringResource(R.string.auto_read_books_clear),
-                        tint = if (enabled) moduleSecondaryTextColor() else moduleDisabledTextColor(),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            } else {
-                IconButton(
-                    enabled = enabled,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        booksState.setTextAndPlaceCursorAtEnd("")
-                    },
-                ) {
-                    Icon(
-                        painter = rememberSymbolPainter(ModuleActionIcon.Close.symbol),
-                        contentDescription = stringResource(R.string.auto_read_books_clear),
-                        tint = moduleSecondaryTextColor(),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-    }
-    ModuleDialogTextField(
-        state = booksState,
-        label = stringResource(R.string.auto_read_books_custom_input_label),
-        couiTitle = stringResource(R.string.field_books),
-        useLabelAsPlaceholder = true,
-        enabled = enabled,
-        inputTransformation = inputTransformation,
-        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 3),
-        modifier = Modifier.fillMaxWidth(),
-        trailingIcon = clearAction,
-    )
-    if (empty || invalidLine != null) {
-        Text(
-            text = if (invalidLine != null) stringResource(R.string.auto_read_books_error_line, invalidLine)
-                else stringResource(R.string.auto_read_books_custom_empty_note),
-            style = moduleFieldHintTextStyle(),
-            color = if (invalidLine != null) moduleDangerColor() else moduleSecondaryTextColor(),
-            modifier = Modifier.padding(top = 6.dp),
-        )
     }
 }

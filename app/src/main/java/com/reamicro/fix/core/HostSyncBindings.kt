@@ -13,27 +13,27 @@ internal object HostSyncBindings {
     @Volatile var initializationAttempted = false; private set
     @Volatile private var descriptors: Map<String, String>? = null
 
-    fun boundDescriptors(): Map<String, String>? = descriptors?.toMap()
+    fun boundDescriptors(): Map<String, String>? = descriptors
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
         current = null
         descriptors = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, false)
-            current = restore(values, loader)
-            descriptors = values.toMap()
+            val result = query(session, false)
+            current = result.binding
+            descriptors = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro WebDAV sync contract unavailable", it) }
     }
 
     fun rescan(session: HostQuerySession.Session, base: Map<String, String> = HostAutoScanner.queriedDescriptors().orEmpty()): Map<String, String> =
-        query(session, true, base)
+        query(session, true, base).values
     private fun query(session: HostQuerySession.Session, force: Boolean,
-        base: Map<String, String> = HostAutoScanner.queriedDescriptors().orEmpty()): Map<String, String> =
+        base: Map<String, String> = HostAutoScanner.queriedDescriptors().orEmpty()) =
         session.query(QUERY_KEY, force,
             validate = { restore(it, session.loader) },
             find = { HostSyncQueries.query(it, session.apk, base) },
-        ).values.toMap()
+        )
     class Contract internal constructor(private val members: HostRuntimeBindings.Members, private val values: Map<String, String>) {
         internal val configPositions = CONFIG_PROPERTIES.associateWith { values.getValue("value:config.$it").toInt() }
         fun type(key: String) = members.type(key)

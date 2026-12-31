@@ -79,9 +79,6 @@ class ReaderHook(
     @Volatile internal var onDemandJumpLease: ReaderRefreshCoordinator.Lease? = null
     // 当前页面定位失败时的一次性诊断日志去重键（选中文本编辑与全文搜索共用）。
     @Volatile internal var currentPageProbeLogKey: String = ""
-    @Volatile internal var pendingReaderHighlightSheet: ReaderHighlightSheetRequest? = null
-
-    @Volatile internal var readerHighlightScreenBackRef: WeakReference<Any>? = null
     internal val renderingHighlightScreenEntry = ThreadLocal.withInitial { false }
 
     internal val renderingEpubPage = ThreadLocal<Any?>()
@@ -103,7 +100,6 @@ class ReaderHook(
     @Volatile internal var activeSearchPageToken: Long = 0L
     @Volatile internal var activeSearchPageUpdate: ((SearchState, Boolean) -> Unit)? = null
     @Volatile internal var readerBottomMenuVisible: Boolean = false
-    @Volatile internal var cachedThemeColors: ThemeColors? = null
     @Volatile internal var readerSearchTheme: HostThemeColors.Snapshot? = null
     @Volatile internal var activeSearchHighlightSession: ReaderSearchHighlightSession? = null
     @Volatile internal var activeSearchHighlightId: Long? = null
@@ -175,7 +171,6 @@ class ReaderHook(
                 "readerBottomBar" to ::hookReaderBottomBar,
                 "inlineSearchIcon" to ::hookInlineSearchIcon,
                 "readerHighlightScreenEntry" to ::hookReaderHighlightScreenEntry,
-                "readerHighlightRuleSheet" to ::hookReaderHighlightRuleSheet,
                 "readerFamilySheetHeight" to ::hookReaderFamilySheetHeight,
                 "homeBookshelfScreen" to ::hookHomeBookshelfScreen,
             ),
@@ -234,8 +229,6 @@ class ReaderHook(
         currentSessionRef = null
         currentSelectionSourceRef = null
         currentReaderNavGraphScopeRef = null
-        pendingReaderHighlightSheet = null
-        readerHighlightScreenBackRef = null
         selectionWindow = null
         readerInlineSearchClick = null
         readerBottomMenuVisible = false
@@ -251,7 +244,6 @@ class ReaderHook(
         if (runningUnderPressure || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             searchDocumentCache.clear()
             searchIndexState = null
-            cachedThemeColors = null
             readerSearchTheme = null
         }
         when {

@@ -32,7 +32,7 @@ class ReaMicroHookEntry {
 
     internal val activityProvider: () -> Activity? = { currentActivityRef?.get() }
     private val settingsProvider: () -> ModuleSettingsSnapshot = moduleSettings::snapshot
-    private val installedFeatureIds = linkedSetOf<String>()
+    private val attemptedFeatureIds = linkedSetOf<String>()
     private val disabledFeatureIds = linkedSetOf<String>()
     private var bookshelfCompletion: BookshelfCompletionHook? = null
     private var coverFade: CoverFadeHook? = null
@@ -217,7 +217,7 @@ class ReaMicroHookEntry {
         val manualAssociationUiHook = ManualAssociationUiHook(classLoader, activityProvider, settingsProvider)
         manualAssociationUi = manualAssociationUiHook
         if (manualAssociationUiHook.install()) {
-            installedFeatureIds += "manual-edit"
+            attemptedFeatureIds += "manual-edit"
         }
         val profileBackgroundHook = ProfileBackgroundHook(
             activityProvider = activityProvider,
@@ -615,32 +615,34 @@ class ReaMicroHookEntry {
             onSearchSourceDisabled = ::disableSearchSource,
         )
         features.forEach { feature ->
-            if (feature.id in installedFeatureIds) return@forEach
-            val disabledReason = ExternalFeatureCompatibility.disabledReason(feature.id, feature.capabilities)
+            val id = feature.id
+            if (id in attemptedFeatureIds) return@forEach
+            val disabledReason = ExternalFeatureCompatibility.disabledReason(id, feature.capabilities)
             if (disabledReason != null) {
-                if (disabledFeatureIds.add(feature.id)) {
-                    HookInstallReport.record("ExternalFeature", feature.id, false,
+                if (disabledFeatureIds.add(id)) {
+                    HookInstallReport.record("ExternalFeature", id, false,
                         UnsupportedOperationException(disabledReason))
-                    HookRuntime.logAlways("$LOG_PREFIX external feature disabled: ${feature.id}, " +
+                    HookRuntime.logAlways("$LOG_PREFIX external feature disabled: $id, " +
                         "profile=${com.reamicro.fix.core.HostSymbols.profileId}, reason=$disabledReason")
                 }
                 return@forEach
             }
-            if (!installedFeatureIds.add(feature.id)) return@forEach
+            if (!attemptedFeatureIds.add(id)) return@forEach
             runCatching {
                 feature.install(api)
                 if (feature is com.reamicro.fix.association.provider.ReloadableFeatureProvider) {
                     com.reamicro.fix.reload.ModuleResources.blockWhile {
-                        if (feature.canHotReload()) null else "扩展源尚未就绪：${feature.id}"
+                        if (feature.canHotReload()) null else "扩展源尚未就绪：$id"
                     }
                     com.reamicro.fix.reload.ModuleResources.cleanup { feature.releaseForHotReload() }
                 } else {
-                    com.reamicro.fix.reload.HostGeneration.unsupportedExtension(feature.id)
+                    com.reamicro.fix.reload.HostGeneration.unsupportedExtension(id)
                 }
-                HookRuntime.log("$LOG_PREFIX external feature installed: ${feature.id} ${feature.displayName}")
+                HookRuntime.log("$LOG_PREFIX external feature installed: $id ${feature.displayName}")
             }.onFailure {
-                installedFeatureIds.remove(feature.id)
-                HookRuntime.log("$LOG_PREFIX external feature ${feature.id} install failed: ${it.stackTraceToString()}")
+                // install() may have registered callbacks before throwing. Retry on process restart.
+                com.reamicro.fix.reload.HostGeneration.unsupportedExtension(id)
+                HookRuntime.logError("$LOG_PREFIX external feature $id install failed", it)
             }
         }
     }

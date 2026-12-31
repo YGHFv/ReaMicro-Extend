@@ -8,19 +8,20 @@ internal object HostSelectionBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var descriptors: Map<String, String>? = null
-    fun boundDescriptors() = descriptors?.toMap()
+    fun boundDescriptors() = descriptors
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; descriptors = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, false, HostAutoScanner.queriedDescriptors().orEmpty(), requireNotNull(HostUiBindings.boundDescriptors()))
-            current = restore(values, loader); descriptors = values
+            val result = query(session, false, HostAutoScanner.queriedDescriptors().orEmpty(), requireNotNull(HostUiBindings.boundDescriptors()))
+            current = result.binding
+            descriptors = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro selection contract unavailable", it) }
         current?.let { HostSymbols.installFeatureDescriptors(it.logicalDescriptors()) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>) = query(session, true, base, ui)
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>) = query(session, true, base, ui).values
     private fun query(session: HostQuerySession.Session, force: Boolean, base: Map<String, String>, ui: Map<String, String>) =
         session.query(KEY, force, validate = { restore(it, session.loader) },
-            find = { HostSelectionQueries.query(it, session.apk, base, ui) }).values.toMap()
+            find = { HostSelectionQueries.query(it, session.apk, base, ui) })
 
     class Contract internal constructor(val values: Map<String, String>, private val members: HostRuntimeBindings.Members) {
         fun method(key: String) = members.method(key)

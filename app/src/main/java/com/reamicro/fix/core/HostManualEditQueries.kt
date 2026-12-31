@@ -60,9 +60,9 @@ internal object HostManualEditQueries {
             "publisher" -> {
                 val vm = requireNotNull(bridge.getClassData(association.getValue("class:vm")))
                 val scope = requireNotNull(bridge.getClassData(navigation.getValue("class:scope")))
-                val root = flow.referencingType(vm.descriptor).map(::method).filter {
+                val root = scaffold.callers.filter {
                     Modifier.isStatic(it.modifiers) && it.paramTypeNames == listOf(scope.name, "long", composer.name, "int") &&
-                        it.returnTypeName == "void" && it.invokes.any { call -> call.descriptor == scaffold.descriptor }
+                        it.returnTypeName == "void" && flow.typeReferenceCheck(it.descriptor)(vm.descriptor)
                 }.one("publisher page")
                 save("root", root); out["class:scope"] = scope.descriptor; out["class:vm"] = vm.descriptor
                 val constructors = vm.methods.filter { it.isConstructor }

@@ -41,13 +41,6 @@ internal object HostReaderGuardQueries {
                 .one("reader status $label").declaredClass!!
             out["class:status.$label"] = type.descriptor
         }
-        for (label in listOf("Hidden", "BuildInFamily", "EpubFamily", "UserFamily")) {
-            val type = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings(label)))
-                .filter { it.paramCount == 0 && it.returnTypeName == "java.lang.String" &&
-                    it.declaredClass?.interfaces.orEmpty().any { t -> t.name == sheet } }.one("reader sheet $label").declaredClass!!
-            out["class:sheet.$label"] = type.descriptor
-            out["field:sheet.$label"] = type.fields.single { Modifier.isStatic(it.modifiers) && it.typeName == type.name }.descriptor
-        }
         val snapshot = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create().usingEqStrings("SelectionSnapshot(anchor=")))
             .one("selection snapshot").declaredClass!!
         val begin = requireNotNull(bridge.getMethodData(base.getValue("method:org.epub.ui.EpubSelectionController#beginSelection-k-4lQ0M")))

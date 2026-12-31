@@ -18,8 +18,10 @@ internal object LocalTaskRuntimeMerge {
     fun drawScheduleContext(task: LocalTask): String =
         "${task.scheduleUpdatedAt}:${if (task.drawAtCustomTime) task.timeOfDay else ""}"
 
-    private fun drawScheduleContext(task: JSONObject): String =
-        drawScheduleContext(localTaskFromJson("yeshe_draw_card", task))
+    private fun drawScheduleContext(task: JSONObject): String {
+        val time = if (task.optBoolean("drawAtCustomTime")) task.optString("timeOfDay").ifBlank { "00:05" } else ""
+        return "${task.optLong(SCHEDULE_UPDATED_AT)}:$time"
+    }
 
     fun needsDrawTriggerInitialization(task: LocalTask, state: JSONObject): Boolean =
         task.taskType == "yeshe_draw_card" && task.scheduleUpdatedAt > 0L &&
@@ -71,7 +73,7 @@ internal object LocalTaskRuntimeMerge {
 
     private fun copyRuntime(
         target: JSONObject, source: JSONObject, includeNext: Boolean, replaceMissing: Boolean = false,
-        includeHistory: Boolean = true, includeDrawTrigger: Boolean = true,
+        includeHistory: Boolean = true, includeDrawTrigger: Boolean = true, includeRetry: Boolean = includeNext,
     ): Boolean {
         var written = false
         for (key in LocalTaskStore.RUNTIME_STATE_KEYS) {
@@ -80,6 +82,7 @@ internal object LocalTaskRuntimeMerge {
                     key == CourtyardCare.SCHEDULE_VERSION_KEY || key == CourtyardCare.MATURITY_CHECK_AT ||
                     key == AutoReadDuration.SCHEDULE_VERSION_KEY))) continue
             if (!includeDrawTrigger && key in drawTriggerKeys) continue
+            if (key == LocalTaskRetry.KEY && (!includeRetry || !includeHistory)) continue
             if (!includeHistory && key in setOf(LocalTaskStore.KEY_LAST_RUN_AT, LocalTaskStore.KEY_LAST_MESSAGE)) continue
             if (source.has(key)) {
                 target.put(key, source.get(key))
@@ -103,7 +106,7 @@ internal object LocalTaskRuntimeMerge {
         val sameDrawTrigger = current.optLong(LocalTaskStore.KEY_CONFIG_UPDATED_AT) <= configuration ||
             (state.has(DRAW_CONTEXT) && state.optString(DRAW_CONTEXT) == drawScheduleContext(current))
         val written = copyRuntime(current, state, includeNext, includeHistory = includeHistory,
-            includeDrawTrigger = sameDrawTrigger)
+            includeDrawTrigger = sameDrawTrigger, includeRetry = current.optLong(LocalTaskStore.KEY_CONFIG_UPDATED_AT) <= configuration)
         val disabled = disabledNext(current)
         // A supplied timestamp cannot turn an old state into a newly written runtime.
         if (written || disabled) stamp(current, now)
@@ -120,15 +123,16 @@ internal object LocalTaskRuntimeMerge {
 
     fun schedule(current: JSONObject, taskType: String, now: Long, previous: JSONObject? = null) {
         current.remove(LocalTaskRequests.HOST_CHECK_AT)
+        current.remove(LocalTaskRetry.KEY)
         val task = localTaskFromJson(taskType, current)
         val before = previous?.let { localTaskFromJson(taskType, it) }
         val sameSchedule = before != null && before.scheduleUpdatedAt == task.scheduleUpdatedAt &&
             !scheduleSettingsChanged(taskType, previous, current)
-        val keepPrevious = before?.enabled == true && before.nextRunAt > 0L &&
+        val keepPrevious = before?.enabled == true && before.nextRunAt > 0L && !LocalTaskRetry.stopped(previous) &&
             (sameSchedule || hasPendingWork(taskType, current, now))
         val candidate = when {
             !task.enabled -> 0L
-            keepPrevious -> before!!.nextRunAt
+            keepPrevious -> before.nextRunAt
             taskType == AutoReadTimeLock.TASK_TYPE ->
                 AutoReadDuration.nextDailyAt(task, now)
             taskType == "yeshe_draw_card" ->
@@ -186,8 +190,9 @@ internal object LocalTaskRuntimeMerge {
         if (newerConfiguration) {
             // A changed schedule belongs to its new configuration; option-only edits keep newer runtime deadlines.
             if (!newerRuntime) {
-                copyRuntime(merged, current, includeNext = sameSchedule, replaceMissing = true,
-                    includeDrawTrigger = sameDrawTrigger || current.optBoolean("drawPending"))
+                copyRuntime(merged, current, includeNext = sameSchedule && !LocalTaskRetry.stopped(current),
+                    replaceMissing = true, includeDrawTrigger = sameDrawTrigger || current.optBoolean("drawPending"),
+                    includeRetry = false)
                 merged.remove(UPDATED_AT)
                 if (current.has(UPDATED_AT)) merged.put(UPDATED_AT, current.get(UPDATED_AT))
             }

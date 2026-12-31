@@ -13,6 +13,23 @@ internal object HostScanCoverage {
     ) + listOf("Reader", "Menu", "Catalog", "Font", "Highlight", "MarginEditor", "Theme", "TypeSetting")
         .map { "class:app.zhendong.reamicro.ui.reader.UiStatus\$$it" }
 
+    val catalogKeys = buildSet {
+        HostSemanticCatalog.types().forEach { add("class:${it.id}") }
+        HostSemanticCatalog.relations().forEach { add("class:${it.id}") }
+        HostSemanticCatalog.methods().forEach { add("method:${it.id}") }
+    }
+
+    // Feature bindings supply some names only after bootstrap. A cached base group
+    // must cover its own roles, even if every remaining descriptor still resolves.
+    private val baseKeys = (catalogKeys + requiredLogicalKeys - HostSemanticFeatureExports.logicalKeys)
+        .groupBy { key ->
+            if (key.startsWith("class:")) "symbols.types"
+            else "symbols.${HostSemanticQueries.group(key.removePrefix("method:"))}"
+        }
+
+    fun missingCachedRole(group: String, values: Map<String, String>): String? =
+        baseKeys[group]?.firstOrNull { it !in values }
+
     fun failures(
         requiredGroups: Set<String>,
         availableGroups: Set<String>,

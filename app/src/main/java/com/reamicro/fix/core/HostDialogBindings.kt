@@ -18,7 +18,7 @@ internal object HostDialogBindings {
         private set
     @Volatile private var descriptors: Map<String, String>? = null
 
-    fun boundDescriptors() = descriptors?.toMap()
+    fun boundDescriptors() = descriptors
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
@@ -26,16 +26,16 @@ internal object HostDialogBindings {
         descriptors = null
         runCatching {
             HostQuerySession.use(loader, apk, dataDir) { session ->
-                val values = query(session, false, requireNotNull(HostUiBindings.boundDescriptors()),
+                val result = query(session, false, requireNotNull(HostUiBindings.boundDescriptors()),
                     requireNotNull(HostCompositionBindings.boundDescriptors()))
-                current = restore(values, loader)
-                descriptors = values
+                current = result.binding
+                descriptors = result.values
             }
         }.onFailure { HookRuntime.logError("ReaMicro native dialog query unavailable", it) }
     }
 
     fun rescan(session: HostQuerySession.Session, ui: Map<String, String>, composition: Map<String, String>) =
-        query(session, true, ui, composition)
+        query(session, true, ui, composition).values
 
     private fun query(
         session: HostQuerySession.Session,
@@ -43,7 +43,7 @@ internal object HostDialogBindings {
         ui: Map<String, String>,
         composition: Map<String, String>,
     ) = session.query(KEY, force, validate = { restore(it, session.loader) },
-        find = { HostDialogQueries.query(it, session.apk, ui, composition) }).values.toMap()
+        find = { HostDialogQueries.query(it, session.apk, ui, composition) })
 
     class Contract internal constructor(
         private val members: HostRuntimeBindings.Members,

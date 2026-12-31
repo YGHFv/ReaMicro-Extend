@@ -4,7 +4,14 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.IBinder
 import android.os.Process
+import com.reamicro.fix.reload.TaskCancellation
+import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.GeneralSecurityException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 internal data class RootDirectNetworkCandidate(
     val handle: Long,
@@ -27,34 +34,104 @@ internal fun rootDirectNetworkOrder(candidates: List<RootDirectNetworkCandidate>
                 .thenBy { it.handle },
         ).map { it.handle }
 
+internal class RootNetworkInterruption(
+    message: String, val routeChanged: Boolean, cause: IOException? = null,
+) : IOException(message, cause)
+
+/** 同一任务可能跨过深睡恢复或 Wi-Fi/移动网络切换。只在发出业务请求之前重选网络。 */
+internal class RootRequestNetwork(
+    private val ensureReady: () -> RootDnsProbeResult?,
+    private val available: () -> List<Network>,
+) {
+    private var prepared: Network? = null
+    private var preferredHandle = 0L
+    var requestCount = 0
+        private set
+
+    fun prepare(): Network {
+        requestCount = 0
+        return selectNetwork()
+    }
+
+    private fun selectNetwork(): Network {
+        prepared = null
+        // 子进程 DNS 回执返回期间也可能切网。仅允许再探测一次，禁止回退到未经验证的路由。
+        repeat(2) {
+            val result = ensureReady()
+            check(result?.ready == true) { "Root 直连 DNS 尚未就绪，已保留任务进度" }
+            val handle = result.networkHandle ?: throw IOException("Root 直连网络回执缺失，已保留任务进度")
+            val networks = available()
+            val preferred = networks.firstOrNull()?.networkHandle
+            val selected = networks.firstOrNull { it.networkHandle == handle }
+            // 区分探测时的主动回退与探测后才发生的切网，旧网络可能暂时仍在列表里。
+            if (selected != null && preferred != null && (preferred == handle || preferred == result.fallbackFromHandle)) {
+                preferredHandle = preferred
+                prepared = selected
+                return selected
+            }
+            RootTaskLog.networkChanged(handle, preferred)
+        }
+        val message = "直连网络仍在切换，已保留任务进度"
+        if (requestCount == 0) throw RootNetworkInterruption(message, routeChanged = true)
+        throw IOException(message)
+    }
+
+    fun forRequest(): Network {
+        val network = prepared ?: throw IOException("Root 直连网络尚未就绪，已保留任务进度")
+        val selected = if (routeChanged(network)) selectNetwork() else network
+        requestCount++
+        return selected
+    }
+
+    // 旧网络消失和新网络出现之间可能有空档。DNS 选中的备用线路升为首选时，出站网络仍是同一条。
+    fun routeChanged(network: Network): Boolean {
+        val networks = available()
+        val preferred = networks.firstOrNull()?.networkHandle
+        if (preferred == network.networkHandle) {
+            preferredHandle = preferred
+            return false
+        }
+        if (preferred == preferredHandle && networks.any { it.networkHandle == network.networkHandle }) return false
+        RootTaskLog.networkChanged(network.networkHandle, preferred)
+        return true
+    }
+}
+
 /** 只在 Root 运行器内保存本轮 DNS 验证过的网络，不绑定宿主进程或更改 VPN/系统代理设置。 */
 internal object RootDirectNetwork {
-    @Volatile private var prepared: Network? = null
-    @Volatile private var required = false
+    @Volatile private var current: RootRequestNetwork? = null
 
-    fun begin() {
+    fun begin(preparation: RootNetworkPreparation): RootRequestNetwork {
         check(Process.myUid() == 0)
-        prepared = null
-        required = true
+        return RootRequestNetwork(preparation::ensureReady) { available().first }.also { current = it }
     }
 
-    fun use(result: RootDnsProbeResult?) {
-        check(Process.myUid() == 0 && required)
-        prepared = null
-        check(result?.ready == true) { "Root 直连 DNS 尚未就绪；保留任务进度，等待重试" }
-        val handle = result.networkHandle ?: throw IOException("Root 直连网络回执缺失；保留任务进度，等待重试")
-        // DNS 探测在子进程完成；重新取得同一条仍可直连的网络，兼容 Android 8。
-        prepared = available().first.firstOrNull { it.networkHandle == handle }
-            ?: throw IOException("Root 直连网络已失效；保留任务进度，等待重试")
-    }
+    fun forRequest(): Network? = current?.forRequest()
 
-    fun forRequest(): Network? = if (required) {
-        prepared ?: throw IOException("Root 直连网络尚未就绪；保留任务进度，等待重试")
-    } else null
+    fun merchantQueryFailure(network: Network, error: IOException): IOException {
+        TaskCancellation.rethrowIfCancelled(error)
+        // 出发后的确认也使用行商查询接口，只有本轮开头的只读请求可以提前重试。
+        val route = current ?: return error
+        if (route.requestCount != 1) return error
+        val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
+        if (causes.any { it is GeneralSecurityException || it is SSLPeerUnverifiedException }) return error
+        val transient = causes.any {
+            it is EOFException || it is SocketException || it is SocketTimeoutException || it is UnknownHostException
+        }
+        if (!transient) return error
+        // 在耗时的故障采样之前，直接与本次 HTTP 使用的网络对比。
+        val changed = try {
+            route.routeChanged(network)
+        } catch (failure: Exception) {
+            TaskCancellation.rethrowIfCancelled(failure)
+            false
+        }
+        val message = if (changed) "查询行商时网络发生变化，连接中断" else "查询行商时连接中断，未收到完整回复"
+        return RootNetworkInterruption(message, changed, error)
+    }
 
     fun clear() {
-        prepared = null
-        required = false
+        current = null
     }
 
     /** app_process 没有 Application；直接读取 Connectivity Binder，避免初始化宿主。 */

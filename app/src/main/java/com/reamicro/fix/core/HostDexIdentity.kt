@@ -11,6 +11,8 @@ import java.util.zip.ZipFile
 internal object HostDexIdentity {
     fun key(apk: File, generation: String): String = key(listOf(apk), generation)
 
+    private const val STAMP_STABILITY_MS = 2_000L
+
     /** One configured class path. Only a full DEX hash is ever used as a disk cache key. */
     class Installed(private val apks: List<File>) {
         private data class Stamp(val device: Long, val inode: Long, val size: Long, val modified: FileTime, val changed: FileTime)
@@ -18,6 +20,7 @@ internal object HostDexIdentity {
         private var saved: Saved? = null
 
         @Synchronized fun key(generation: String): String {
+            val sampledAt = System.currentTimeMillis()
             val before = stamps()
             saved?.let { if (it.generation == generation && it.stamps == before) return it.key }
             saved = null
@@ -25,7 +28,10 @@ internal object HostDexIdentity {
             if (before != null) {
                 val after = stamps()
                 check(after == null || before == after) { "Host APK changed during DEX hashing" }
-                if (after != null) saved = Saved(generation, after, key)
+                // Same-size in-place changes can share one filesystem timestamp tick.
+                if (after != null && before.all { it.changed.toMillis() <= sampledAt - STAMP_STABILITY_MS }) {
+                    saved = Saved(generation, after, key)
+                }
             }
             return key
         }

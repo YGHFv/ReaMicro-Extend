@@ -3,6 +3,7 @@ package com.reamicro.fix.hook
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Typeface
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -76,10 +77,6 @@ class ReaMicroGlobalFontHook(
             })
             EmbeddedHostUi.bindUiFontResolver(::globalAndroidTypeface)
             EmbeddedHostUi.bindUiFontFamilyResolver(::globalComposeFontFamily)
-            EmbeddedHostUi.bindMaterialFontFamilyResolver { context, nativeFamily ->
-                val selection = if (settings.snapshot().canUseFontSettings) settings.fontSettings().globalFamily else ""
-                if (selection.isBlank()) nativeFamily else globalComposeFontFamily(context)
-            }
             com.reamicro.fix.reload.ModuleResources.cleanup {
                 readerTextDepth.remove(); fontPreviewDepth.remove(); invalidateGlobalFontCache()
                 synchronized(failedFontFamilyLogKeys) { failedFontFamilyLogKeys.clear() }
@@ -143,10 +140,12 @@ class ReaMicroGlobalFontHook(
         if (textView.tag == "reamicro-font-preview") return
         val current = textView.typeface
         if (current === Typeface.MONOSPACE || current == Typeface.MONOSPACE) return
-        val style = current?.style ?: Typeface.NORMAL
-        textView.typeface = if (nativeFollow && (style and Typeface.BOLD) != 0)
-            EmbeddedHostUi.nativeBoldTypeface(textView.context) ?: Typeface.create(baseTypeface, style)
-        else Typeface.create(baseTypeface, style)
+        val face = if (nativeFollow && current?.isBold == true) {
+            EmbeddedHostUi.nativeBoldTypeface(textView.context) ?: baseTypeface
+        } else baseTypeface
+        textView.typeface = if (Build.VERSION.SDK_INT >= 28 && current != null) {
+            Typeface.create(face, current.weight, current.isItalic)
+        } else Typeface.create(face, current?.style ?: Typeface.NORMAL)
     }
 
     private fun readerDepth(): Int =

@@ -128,7 +128,9 @@ internal class HostBookImageDialog(
     @Composable private fun ImageContent() {
         val palette = HostEmbeddedStyle.palette(activity, dark)
         val scale = EmbeddedHostUi.scale(activity).takeIf { it.isFinite() && it > 0f } ?: 1f
-        val typography = remember(scale, LocalConfiguration.current) { BookImageDialogStyle.typography(activity, scale) }
+        val typography = remember(scale, LocalConfiguration.current, EmbeddedHostUi.typographyStyles) {
+            BookImageDialogStyle.typography(activity, scale)
+        }
         val look = remember(palette, scale, typography) { HostDialogLook(palette, scale, typography) }
         val scope = rememberCoroutineScope()
         val focus = LocalFocusManager.current

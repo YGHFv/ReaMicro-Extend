@@ -107,11 +107,12 @@ internal fun runHostTaskBatch(
 }
 
 /** Cold starts have no timer. A wish still belongs to one confirmed reward on this account. */
-internal fun LocalTaskRepository.readyAtHostLaunch(accountId: String, task: LocalTask, now: Long): Boolean {
+internal fun readyAtHostLaunch(task: LocalTask, state: JSONObject, checkin: JSONObject, now: Long): Boolean {
     if (!task.enabled || task.taskType !in LocalTaskCredentials.taskTypes || task.requestPausedUntil > now) return false
-    val state = runtimeState(accountId, task.taskType)
+    if (LocalTaskRetry.stopped(state) &&
+        (task.taskType == "traveling_merchant" || task.nextRunAt <= 0L || task.nextRunAt > now)) return false
     if (task.taskType == "yeshe_draw_card") {
-        val loreId = claimedLoreIdToday(runtimeState(accountId, "yeshe_checkin"), now)
+        val loreId = claimedLoreIdToday(checkin, now)
         return loreId > 0L && state.optBoolean("drawPending") && state.optLong("drawRewardLoreId") == loreId &&
             task.nextRunAt <= now
     }
@@ -138,6 +139,7 @@ internal fun hostTaskCheckAt(task: LocalTask, outcome: CloudTaskLocalRunner.Outc
             minOf(override, recheck, end.takeIf { it > now } ?: Long.MAX_VALUE)
         }
         "pawn" -> minOf(state.optLong(LocalTaskRequests.HOST_CHECK_AT, recheck), nextDailyRunAt("00:00", now))
+        AutoReadTimeLock.TASK_TYPE -> if (override > 0L) candidate else 0L
         CourtyardCare.TASK_TYPE -> override.takeIf { it > 0L } ?: recheck
         else -> 0L
     }

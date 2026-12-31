@@ -1,6 +1,5 @@
 package com.reamicro.fix.ui
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -37,17 +36,19 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun PawnProtectionDialogBody(
-    uiContext: Context,
-    options: List<ModulePawnOption>,
+internal fun MultiSelectDialogBody(
+    options: List<MultiSelectOption>,
     picked: MutableList<String>,
-    refreshing: Boolean,
     enabled: Boolean,
+    hint: String,
+    statusText: String,
+    emptyText: String,
+    onRetry: (() -> Unit)? = null,
+    optionHint: (MultiSelectOption) -> String? = { it.detail },
 ) {
     val coui = isModuleCouiStyle()
     val darkTheme = modulePageBackgroundColor().luminance() < 0.5f
     val haptic = LocalHapticFeedback.current
-    val selectedCount = options.count { it.value in picked }
     val cardColor = if (coui) {
         moduleSecondaryContainerColor()
     } else {
@@ -58,7 +59,7 @@ internal fun PawnProtectionDialogBody(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = stringResource(R.string.pawn_protection_hint),
+            text = hint,
             style = moduleBodyTextStyle(),
             color = moduleSecondaryTextColor(),
         )
@@ -69,12 +70,6 @@ internal fun PawnProtectionDialogBody(
                 .padding(top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val statusText = when {
-                options.isEmpty() && refreshing -> stringResource(R.string.pawn_loading)
-                options.isEmpty() -> stringResource(R.string.pawn_empty)
-                refreshing -> stringResource(R.string.pawn_status_count_syncing, selectedCount, options.size)
-                else -> stringResource(R.string.pawn_status_count, selectedCount, options.size)
-            }
             Text(
                 text = statusText,
                 style = moduleFieldHintTextStyle().copy(
@@ -84,8 +79,17 @@ internal fun PawnProtectionDialogBody(
                 color = moduleSecondaryTextColor(),
                 modifier = Modifier.weight(1f),
             )
+            if (onRetry != null) {
+                Text(
+                    text = stringResource(R.string.auto_read_books_retry),
+                    color = moduleAccentColor(),
+                    style = moduleFieldValueTextStyle(),
+                    modifier = Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onRetry)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                )
+            }
             if (options.isNotEmpty()) {
-                val hasSelected = selectedCount > 0
+                val hasSelected = options.any { it.value in picked }
                 val actionLabel = stringResource(
                     if (hasSelected) R.string.pawn_clear_selection else R.string.pawn_select_all,
                 )
@@ -100,7 +104,7 @@ internal fun PawnProtectionDialogBody(
                             if (hasSelected) {
                                 picked.clear()
                             } else {
-                                selectAllPawnOptions(options, picked)
+                                selectAllOptions(options, picked)
                             }
                         }
                         .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -108,6 +112,7 @@ internal fun PawnProtectionDialogBody(
             }
         }
 
+        if (options.isEmpty() && emptyText.isEmpty()) return@Column
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,7 +121,7 @@ internal fun PawnProtectionDialogBody(
         ) {
             if (options.isEmpty()) {
                 Text(
-                    text = stringResource(if (refreshing) R.string.pawn_loading else R.string.pawn_empty_detail),
+                    text = emptyText,
                     style = moduleBodyTextStyle(),
                     color = moduleSecondaryTextColor(),
                     textAlign = TextAlign.Center,
@@ -137,10 +142,10 @@ internal fun PawnProtectionDialogBody(
                             )
                         }
                     }
-                    PawnOptionRow(
+                    MultiSelectRow(
                         option = option,
-                        hint = modulePawnOptionHint(uiContext, option),
-                        locked = option.value in picked,
+                        hint = optionHint(option),
+                        checked = option.value in picked,
                         enabled = enabled,
                         onToggle = { selected ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -159,10 +164,10 @@ internal fun PawnProtectionDialogBody(
 }
 
 @Composable
-private fun PawnOptionRow(
-    option: ModulePawnOption,
+private fun MultiSelectRow(
+    option: MultiSelectOption,
     hint: String?,
-    locked: Boolean,
+    checked: Boolean,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -172,7 +177,7 @@ private fun PawnOptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .toggleable(value = locked, enabled = enabled, role = Role.Checkbox, onValueChange = onToggle)
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onToggle)
             .heightIn(min = 52.dp)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -201,7 +206,7 @@ private fun PawnOptionRow(
         }
         Spacer(Modifier.width(12.dp))
         ModuleCheckbox(
-            checked = locked,
+            checked = checked,
             enabled = enabled,
             onCheckedChange = null,
         )

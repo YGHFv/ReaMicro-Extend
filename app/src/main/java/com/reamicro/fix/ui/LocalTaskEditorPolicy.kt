@@ -3,6 +3,23 @@ package com.reamicro.fix.ui
 import com.reamicro.fix.cloud.local.*
 import com.reamicro.fix.hook.CloudAutomationTaskSpec
 import java.util.Locale
+import org.json.JSONArray
+
+/** A truncated draft must never turn a confirmed selection into "follow recent". */
+internal fun savedBookDraft(raw: String): List<LocalTaskBook>? {
+    val array = runCatching { JSONArray(raw) }.getOrNull() ?: return null
+    val books = array.taskBooks()
+    return books.takeIf { it.size == array.length() && it.choiceIds().size == it.size }
+}
+
+/** Only activity state saved by the old text editor uses this format. */
+internal fun legacyBookDraft(raw: String): List<LocalTaskBook>? = buildList {
+    for (line in raw.lineSequence()) {
+        if (line.isBlank()) continue
+        val id = line.substringBefore('|').trim().toLongOrNull()?.takeIf { it > 0L } ?: return null
+        add(LocalTaskBook(id, line.substringAfter('|', "").trim()))
+    }
+}
 
 /** Only an explicit transport change resets a manually adjusted amount. */
 internal fun selectMerchantTransport(
@@ -27,6 +44,7 @@ internal fun applyModuleTaskEdits(
     spec: CloudAutomationTaskSpec?,
     fields: Map<String, () -> String>,
     merchantOptions: List<CloudTaskLocalRunner.MerchantTransportOption>? = null,
+    selectedBooks: List<LocalTaskBook> = task.books,
 ): LocalTask? {
     if (spec != null && spec.taskType != task.taskType) return null
     val text = { label: String -> fields[label]?.invoke()?.trim().orEmpty() }
@@ -64,9 +82,6 @@ internal fun applyModuleTaskEdits(
     val drawLimit = if (spec?.rewardTriggered == true) {
         text("dailyDrawLimit").toIntOrNull()?.takeIf { it in 0..20 } ?: return null
     } else task.dailyDrawLimit
-    val books = if (spec?.autoRead == true) {
-        parseAutoReadBooks(text("books")).takeIf { it.isValid }?.books ?: return null
-    } else task.books
     val blessing = if (spec != null && spec.blessingOptions.isNotEmpty()) {
         spec.resolveBlessingChoice(text("blessingType"))
     } else task.blessingType
@@ -89,7 +104,7 @@ internal fun applyModuleTaskEdits(
         dailyReadGoalMinutes = goalMinutes,
         dailyDrawLimit = drawLimit,
         drawAtCustomTime = drawAtCustomTime,
-        books = books,
+        books = if (spec?.autoRead == true) selectedBooks else task.books,
         forbiddenPawnPropIds = forbiddenPawnPropIds,
         blessingType = blessing,
         merchantCityCode = if (spec?.merchant == true) text("merchantCityCode") else task.merchantCityCode,

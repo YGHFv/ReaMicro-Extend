@@ -8,24 +8,24 @@ internal object HostDiscoverBindings {
     @Volatile var initializationAttempted = false; private set
     @Volatile var current: Contract? = null; private set
     @Volatile private var snapshot: Map<String, String>? = null
-    fun boundDescriptors(): Map<String, String>? = snapshot?.toMap()
+    fun boundDescriptors(): Map<String, String>? = snapshot
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true; current = null; snapshot = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
             val ui = requireNotNull(HostUiBindings.boundDescriptors())
-            var contract: Contract? = null
             val result = session.query(KEY,
-                validate = { contract = restore(it, loader, ui) }, find = { bridge -> HostDiscoverQueries.query(bridge, apk,
+                validate = { restore(it, loader, ui) }, find = { bridge -> HostDiscoverQueries.query(bridge, apk,
                     HostAutoScanner.queriedDescriptors().orEmpty(), ui, requireNotNull(HostGraphicsBindings.boundDescriptors())) })
-            current = requireNotNull(contract); snapshot = result.values.toMap()
+            current = result.binding
+            snapshot = result.values
             HookRuntime.log("ReaMicro $KEY ${if (result.cached) "cached" else "resolved"}")
         } }.onFailure { HookRuntime.logError("ReaMicro $KEY unavailable", it) }
     }
 
     fun rescan(session: HostQuerySession.Session, base: Map<String, String>, ui: Map<String, String>, graphics: Map<String, String>): Map<String, String> =
         session.query(KEY, true, validate = { restore(it, session.loader, ui) },
-            find = { HostDiscoverQueries.query(it, session.apk, base, ui, graphics) }).values.toMap()
+            find = { HostDiscoverQueries.query(it, session.apk, base, ui, graphics) }).values
 
     class Contract internal constructor(val values: Map<String, String>, val loader: ClassLoader) {
         private val members = HostRuntimeBindings.Members(values, loader)

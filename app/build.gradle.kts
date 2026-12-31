@@ -1,3 +1,4 @@
+import com.android.build.api.variant.BuildConfigField
 import org.apache.tools.ant.filters.FixCrLfFilter
 import org.gradle.api.tasks.Sync
 import java.io.File
@@ -7,6 +8,7 @@ plugins {
     id("dev.detekt")
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.ksp)
 }
 
 val bundledSourceFilesDir = rootProject.layout.projectDirectory.dir("source-files")
@@ -62,9 +64,13 @@ val rootModuleVersionCode: Int = Regex("^versionCode=(\\d+)$", RegexOption.MULTI
 val generatedRootModuleDir = layout.buildDirectory.dir("generated/reamicroModule")
 val generatedRootModuleRoot = generatedRootModuleDir.get().asFile
 val bundleModule by tasks.registering(Zip::class) {
+    // Capture only the task inputs, so the execution action can be cached by Gradle.
+    val moduleDir = rootModuleSourceDir
+    val expectedVersionCode = rootModuleVersionCode
+    val moduleProperties = rootModulePropText
     archiveFileName.set("ReaMicro-Automation-Root-$rootModuleVersion.zip")
     destinationDirectory.set(generatedRootModuleDir.map { it.dir("module") })
-    inputs.property("rootModuleVersionCode", rootModuleVersionCode)
+    inputs.property("rootModuleVersionCode", expectedVersionCode)
     outputs.dir(destinationDirectory).withPropertyName("rootModuleAssets")
     outputs.upToDateWhen {
         destinationDirectory.get().asFile.listFiles().orEmpty().none {
@@ -74,19 +80,19 @@ val bundleModule by tasks.registering(Zip::class) {
     }
 
     doFirst {
-        val moduleVersions = rootModulePropText.lineSequence()
+        val moduleVersions = moduleProperties.lineSequence()
             .filter { it.startsWith("versionCode=") }.map { it.substringAfter('=') }.toList()
-        check(rootModuleVersionCode > 0 && moduleVersions == listOf(rootModuleVersionCode.toString())) {
+        check(expectedVersionCode > 0 && moduleVersions == listOf(expectedVersionCode.toString())) {
             "Root module.prop 必须包含唯一的正整数 versionCode，且不能包含前导零"
         }
-        val runtimeVersions = rootModuleSourceDir.file("common.sh").asFile.readLines(Charsets.UTF_8)
+        val runtimeVersions = moduleDir.file("common.sh").asFile.readLines(Charsets.UTF_8)
             .filter { it.startsWith("REAMICRO_MODULE_VERSION=") }
             .map { it.substringAfter('=') }
-        check(runtimeVersions == listOf(rootModuleVersionCode.toString())) {
-            "Root 脚本与模块版本不匹配：module.prop versionCode=$rootModuleVersionCode，" +
+        check(runtimeVersions == listOf(expectedVersionCode.toString())) {
+            "Root 脚本与模块版本不匹配：module.prop versionCode=$expectedVersionCode，" +
                 "common.sh REAMICRO_MODULE_VERSION=$runtimeVersions；请同步版本后重新构建"
         }
-        val wakeHelper = rootModuleSourceDir.file("bin/wake-timer").asFile
+        val wakeHelper = moduleDir.file("bin/wake-timer").asFile
         check(wakeHelper.isFile && wakeHelper.length() > 0) {
             "Root wake helper missing: module/reamicro-automation/bin/wake-timer"
         }
@@ -163,7 +169,6 @@ android {
     }
 
     buildTypes.configureEach {
-        buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
         buildConfigField("int", "ROOT_MODULE_VERSION_CODE", "$rootModuleVersionCode")
     }
 
@@ -183,6 +188,9 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
     }
@@ -224,7 +232,14 @@ tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
     }
 }
 
+// A source edit changes the task input without invalidating the Gradle configuration cache.
+val buildTime = providers.gradleProperty("reamicroBuildTime")
+    .orElse(providers.fileContents(rootProject.layout.projectDirectory.file(".reamicro-build-time")).asText)
+    .orElse(System.currentTimeMillis().toString())
+    .map { BuildConfigField("long", "${it.trim().toLong()}L", null) }
+
 androidComponents.onVariants { variant ->
+    checkNotNull(variant.buildConfigFields).put("BUILD_TIME", buildTime)
     val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
     tasks.withType<dev.detekt.gradle.Detekt>().configureEach {
         if (name == "detekt$variantName" || (name == "detekt" && variant.name == "debug")) {
@@ -262,6 +277,10 @@ dependencies {
 
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
+    // The Android-adapted :kavaref project supplies core, extension and Android classes.
+    implementation(libs.yukihook.core) { exclude(group = "com.highcapable.kavaref") }
+    implementation(libs.yukihook.libxposed) { exclude(group = "com.highcapable.kavaref") }
+    ksp(libs.yukihook.compiler)
 
     // 从当前宿主 DEX 查询语义契约。
     implementation(libs.dexkit)

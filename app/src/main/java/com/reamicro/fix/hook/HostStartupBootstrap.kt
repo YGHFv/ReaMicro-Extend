@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import com.reamicro.fix.core.HookInstallReport
+import com.reamicro.fix.core.HostQuerySession
 import com.reamicro.fix.core.HostStartupTask
 import com.reamicro.fix.reload.HostCompositionReload
 import com.reamicro.fix.reload.HostGeneration
@@ -124,7 +125,7 @@ internal class HostStartupBootstrap(
     }
 
     private fun isHost(activity: Activity): Boolean =
-        activity.packageName == packageName && activity.javaClass.name == "app.zhendong.reamicro.MainActivity"
+        activity.packageName == packageName && activity.javaClass.name == HostQuerySession.mainActivityName
 
     private fun observe(activity: Activity, isResumed: Boolean) {
         if (!isHost(activity)) return
@@ -139,7 +140,12 @@ internal class HostStartupBootstrap(
             activity.isDestroyed || activity.isFinishing) return
         runCatching {
             entry.attachAfterStartup(activity, resumed)
-            ReaMicroSettingsHook.activeInstanceOrNull()?.consumeModuleSettingsIntent(activity, activity.intent)
+            ReaMicroSettingsHook.activeInstanceOrNull()?.let { hook ->
+                hook.consumeModuleSettingsIntent(activity, activity.intent)
+                // Activity.onCreate may have completed before DexKit finished installing its hooks.
+                runCatching { hook.consumeExternalSourceImportIntent(activity, activity.intent) }
+                    .onFailure { HookRuntime.logError("ReaMicro startup import failed", it) }
+            }
             if (created[activity] == true) HostCompositionReload.refresh(activity)
             attached[activity] = true
             HookInstallReport.record("Entry", "StartupComposition", true)

@@ -27,17 +27,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import com.reamicro.fix.hook.settings.*
 
-internal fun ReaMicroSettingsHook.beginHighlightScreenBuild(onClick: () -> Unit) {
-    highlightScreenEntryOnClick = onClick
-    highlightScreenBuildDepth.set((highlightScreenBuildDepth.get() ?: 0) + 1)
-    highlightEntryInjected.set(false)
-}
-
-internal fun ReaMicroSettingsHook.endHighlightScreenBuild() {
-    val depth = ((highlightScreenBuildDepth.get() ?: 0) - 1).coerceAtLeast(0)
-    highlightScreenBuildDepth.set(depth)
-}
-
 internal fun ReaMicroSettingsHook.renderReaderHighlightSettingsContent(innerPaddings: Any, composer: Any) {
     val listContent = functionProxy("ReaderHighlightSettingsList", FUNCTION1_CLASS) { args ->
         val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
@@ -54,7 +43,7 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightSettingsContent(innerPadd
             ActionRow(
                 key = "reader_highlight_text",
                 title = "\u9ad8\u4eae\u89c4\u5219",
-                subtitle = "${highlight.rules.count { it.enabled }} / ${highlight.rules.size} \u6761\u89c4\u5219",
+                subtitle = "${highlight.enabledRuleCount} / ${highlight.rules.size} \u6761\u89c4\u5219",
                 singleLineSubtitle = true,
                 onClick = { openNestedInjectedRoute(InjectedRoute.ReaderHighlightTextSettings) },
             ),
@@ -80,7 +69,7 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightConfigSettingsContent(inn
                     title = "\u6dfb\u52a0\u914d\u7f6e",
                     subtitle = "\u65b0\u589e\u4e00\u7ec4\u9ad8\u4eae\u6837\u5f0f",
                     singleLineSubtitle = true,
-                    onClick = { openReaderHighlightStyleDialog(newReaderHighlightStyle()) },
+                    onClick = { openReaderHighlightStyleDialog() },
                     onLongClick = ::openReaderHighlightStyleImportPicker,
                 ),
             )
@@ -92,7 +81,7 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightConfigSettingsContent(inn
                         subtitle = highlightStyleSummary(style),
                         trailing = readerHighlightStyleDefaultTrailing(highlight, style),
                         singleLineSubtitle = true,
-                        onClick = { openReaderHighlightStyleDialog(style) },
+                        onClick = { openReaderHighlightStyleDialog(style.id) },
                         onLongClick = { exportReaderHighlightStyle(style) },
                     ),
                 )
@@ -118,16 +107,16 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightTextSettingsContent(inner
                     title = "\u6dfb\u52a0\u914d\u7f6e",
                     subtitle = "\u65b0\u589e\u4e00\u6761\u56fa\u5b9a\u6587\u672c\u6216\u6b63\u5219\u9ad8\u4eae\u89c4\u5219",
                     singleLineSubtitle = true,
-                    onClick = { openReaderHighlightRuleDialog(newReaderHighlightRule()) },
+                    onClick = { openNewReaderHighlightRuleDialog() },
                 ),
             )
-            highlight.rules.filter { it.bookKey.isBlank() }.forEach { rule ->
+            highlight.globalRules().forEach { rule ->
                 add(
                     ActionRow(
                         key = "reader_highlight_rule_${rule.id}",
                         title = rule.name,
                         subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                        trailingContent = { itemComposer ->
+                        trailingContent = if (rule.missingPattern) null else { itemComposer ->
                             renderHostActionSwitch(
                                 key = "reader_highlight_rule_switch_${rule.id}",
                                 checked = rule.enabled,
@@ -195,11 +184,7 @@ internal fun ReaMicroSettingsHook.renderReaderBookHighlightRulesContent(route: I
                     title = "\u6dfb\u52a0\u914d\u7f6e",
                     subtitle = "\u65b0\u589e\u672c\u4e66\u56fa\u5b9a\u6587\u672c\u6216\u6b63\u5219\u9ad8\u4eae\u89c4\u5219",
                     singleLineSubtitle = true,
-                    onClick = {
-                        openReaderHighlightRuleDialog(
-                            newReaderHighlightRule(route.bookKey, route.bookTitle),
-                        )
-                    },
+                    onClick = { openNewReaderHighlightRuleDialog(route.bookKey, route.bookTitle) },
                 ),
             )
             highlight.bookRules(route.bookKey).forEach { rule ->
@@ -208,7 +193,7 @@ internal fun ReaMicroSettingsHook.renderReaderBookHighlightRulesContent(route: I
                         key = "reader_book_highlight_rule_${rule.id}",
                         title = rule.name,
                         subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                        trailingContent = { itemComposer ->
+                        trailingContent = if (rule.missingPattern) null else { itemComposer ->
                             renderHostActionSwitch(
                                 key = "reader_book_highlight_rule_switch_${rule.id}",
                                 checked = rule.enabled,
@@ -245,7 +230,7 @@ internal fun ReaMicroSettingsHook.renderReaderBookOnlyHighlightRulesContent(rout
                         key = "reader_book_only_highlight_rule_${rule.id}",
                         title = rule.name,
                         subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                        trailingContent = { itemComposer ->
+                        trailingContent = if (rule.missingPattern) null else { itemComposer ->
                             renderHostActionSwitch(
                                 key = "reader_book_only_highlight_rule_switch_${rule.id}",
                                 checked = rule.enabled,
@@ -285,8 +270,8 @@ internal fun ReaMicroSettingsHook.renderReaderBookGlobalHighlightRulesContent(ro
         readerHighlightVersionValue()
         val highlight = settings.highlightSettings()
         val globalRules = highlight.globalRules()
-        val followsGlobal = highlight.bookFollowsGlobalRules(route.bookKey)
-        val enabledIds = highlight.effectiveGlobalRuleIdsForBook(route.bookKey)
+        val enabledIds = highlight.globalRulesEnabledForBook(route.bookKey, route.bookTitle)
+        val followsGlobal = enabledIds == null
         val rows = buildList {
             add(
                 ActionRow(
@@ -299,7 +284,7 @@ internal fun ReaMicroSettingsHook.renderReaderBookGlobalHighlightRulesContent(ro
                             checked = followsGlobal,
                             composer = itemComposer,
                         ) { enabled ->
-                            settings.setReaderHighlightBookFollowsGlobalRules(route.bookKey, enabled)
+                            settings.setReaderHighlightBookFollowsGlobalRules(route.bookKey, route.bookTitle, enabled)
                             bumpReaderHighlightVersion()
                         }
                     },
@@ -312,21 +297,18 @@ internal fun ReaMicroSettingsHook.renderReaderBookGlobalHighlightRulesContent(ro
                         key = "reader_book_global_rule_${route.bookKey.hashCode()}_${rule.id}",
                         title = rule.name,
                         subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                        trailingContent = { itemComposer ->
+                        trailingContent = if (rule.missingPattern) null else { itemComposer ->
                             renderHostActionSwitch(
                                 key = "reader_book_global_rule_switch_${route.bookKey.hashCode()}_${rule.id}",
-                                checked = rule.id in enabledIds,
+                                checked = enabledIds?.contains(rule.id) ?: rule.enabled,
                                 composer = itemComposer,
                             ) { enabled ->
-                                if (followsGlobal) {
-                                    settings.setReaderHighlightRuleEnabled(rule.id, enabled)
-                                } else {
-                                    settings.setReaderHighlightBookGlobalRuleEnabled(route.bookKey, rule.id, enabled)
-                                }
+                                settings.setReaderHighlightBookGlobalRuleEnabled(route.bookKey, route.bookTitle, rule.id, enabled)
                                 bumpReaderHighlightVersion()
                             }
                         },
                         singleLineSubtitle = true,
+                        onClick = if (rule.missingPattern) ({ openReaderHighlightRuleDialog(rule) }) else null,
                     ),
                 )
             }
@@ -339,30 +321,14 @@ internal fun ReaMicroSettingsHook.renderReaderBookGlobalHighlightRulesContent(ro
     renderHostLazyColumn(innerPaddings, listContent, composer)
 }
 
-internal fun ReaMicroSettingsHook.renderReaderHighlightScreenContainer(
-    bookKey: String,
-    bookTitle: String,
-    composer: Any,
-    onEntryClick: () -> Unit,
-) {
-    readerHighlightVersionValue()
-    val plan = readerHighlightScreenPlanValue()
-    if (plan > 0) {
-        renderReaderHighlightScreenPlanPage(bookKey, bookTitle, composer)
-    } else {
-        renderReaderHighlightScreenEntryCard(bookKey, bookTitle, composer, onEntryClick)
-    }
-}
-
 internal fun ReaMicroSettingsHook.renderReaderHighlightScreenEntryCard(
     bookKey: String,
-    bookTitle: String,
     composer: Any,
     onClick: () -> Unit,
 ) {
     readerHighlightVersionValue()
     val highlight = settings.highlightSettings()
-    val enabled = highlight.rules.count { it.enabled }
+    val enabled = highlight.enabledRuleCount
     val rows = listOf(
         ActionRow(
             key = "reader_highlight_screen_entry_${bookKey.hashCode()}",
@@ -378,335 +344,13 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightScreenEntryCard(
         targetUnit()
     }
     val paddedModifier = nativeUi.padding(modifierInstance(), 0f, udp(12), 0f, udp(12))
-    readerHighlightColumn(
+    nativeUi.column(
         paddedModifier,
         arrangementTop(),
         alignmentStart(),
         content,
         composer,
     )
-}
-
-internal fun ReaMicroSettingsHook.addReaderHighlightScreenEntryLazyItem(
-    lazyListScope: Any,
-    bookKey: String,
-    bookTitle: String,
-    onClick: () -> Unit,
-) {
-    addLazyItem(lazyListScope, "reader_highlight_screen_entry_${bookKey.hashCode()}".hashCode()) { itemComposer ->
-        renderReaderHighlightScreenEntryCard(
-            bookKey = bookKey,
-            bookTitle = bookTitle,
-            composer = itemComposer,
-            onClick = onClick,
-        )
-    }
-}
-
-internal fun ReaMicroSettingsHook.renderReaderHighlightRulesSheetFromReader(
-    globalRules: Boolean,
-    bookKey: String,
-    bookTitle: String,
-    composer: Any,
-    onClose: () -> Unit,
-) {
-    val closeSheet: () -> Unit = {
-        setReaderHighlightSheetSubPage(0)
-        onClose()
-    }
-    val content = functionProxy("ReaderHighlightRulesSheetContent", FUNCTION3_CLASS) { args ->
-        val innerComposer = args?.getOrNull(1) ?: return@functionProxy targetUnit()
-
-        val subPage = readerHighlightSheetSubPageValue()
-
-        val onBack: () -> Unit = if (subPage == 1) {
-            { setReaderHighlightSheetSubPage(0) }
-        } else {
-            closeSheet
-        }
-        val title = if (subPage == 1) "\u9ad8\u4eae\u6837\u5f0f" else "\u9ad8\u4eae\u89c4\u5219"
-        renderReaderSheetBackHandler(innerComposer, onBack)
-        renderReaderSheetTopBar(title, innerComposer, onBack)
-        if (subPage == 1) {
-            renderReaderHighlightSheetStyleList(innerComposer)
-        } else {
-            renderReaderHighlightRulesSheetList(globalRules, bookKey, bookTitle, innerComposer)
-        }
-        targetUnit()
-    }
-    readerHighlightColumn(
-        readerHighlightSheetModifier(composer),
-        arrangementTop(),
-        alignmentStart(),
-        content,
-        composer,
-    )
-}
-
-internal fun ReaMicroSettingsHook.renderReaderHighlightSheetStyleList(composer: Any) {
-    val listContent = functionProxy("ReaderHighlightSheetStyleList", FUNCTION1_CLASS) { args ->
-        val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
-        readerHighlightVersionValue()
-        fontLibraryVersionValue()
-        val highlight = settings.highlightSettings()
-        val rows = buildList {
-            add(
-                ActionRow(
-                    key = "reader_sheet_style_add",
-                    title = "\u6dfb\u52a0\u914d\u7f6e",
-                    subtitle = "\u65b0\u589e\u4e00\u7ec4\u9ad8\u4eae\u6837\u5f0f",
-                    singleLineSubtitle = true,
-                    onClick = { openReaderHighlightStyleDialog(newReaderHighlightStyle()) },
-                    onLongClick = ::openReaderHighlightStyleImportPicker,
-                ),
-            )
-            highlight.styles.forEach { style ->
-                add(
-                    ActionRow(
-                        key = "reader_sheet_style_${style.id}",
-                        title = style.name,
-                        subtitle = highlightStyleSummary(style),
-                        trailing = readerHighlightStyleDefaultTrailing(highlight, style),
-                        singleLineSubtitle = true,
-                        onClick = { openReaderHighlightStyleDialog(style) },
-                        onLongClick = { exportReaderHighlightStyle(style) },
-                    ),
-                )
-            }
-        }
-        addLazyItem(lazyListScope, "reader_sheet_style_list".hashCode()) { itemComposer ->
-            renderHostActionCard(rows, itemComposer)
-        }
-        targetUnit()
-    }
-    readerHighlightLazyColumn(readerHighlightSheetListModifier(), spacedBy(12), listContent, composer)
-}
-
-internal fun ReaMicroSettingsHook.renderReaderHighlightScreenPlanPage(bookKey: String, bookTitle: String, composer: Any) {
-    val plan = readerHighlightScreenPlanValue()
-    val onBack: () -> Unit = when (plan) {
-        2 -> { { setReaderHighlightScreenPlan(1) } }
-        else -> { { setReaderHighlightScreenPlan(0) } }
-    }
-    renderReaderSheetBackHandler(composer, onBack)
-    readerHighlightVersionValue()
-
-    val content = functionProxy("ReaderHighlightPlanContent", FUNCTION3_CLASS) { args ->
-        val innerComposer = args?.getOrNull(1) ?: return@functionProxy targetUnit()
-        if (plan == 2) {
-            renderHostActionCard(readerHighlightPlanStyleRows(), innerComposer)
-        } else {
-            renderHostActionCard(readerHighlightSheetStyleRows(), innerComposer)
-            renderHostActionCard(readerHighlightSheetGlobalRows(bookKey), innerComposer)
-            renderHostActionCard(readerHighlightSheetBookRows(bookKey, bookTitle), innerComposer)
-        }
-        targetUnit()
-    }
-    readerHighlightColumn(
-        readerHighlightPlanColumnModifier(),
-        spacedBy(12),
-        alignmentStart(),
-        content,
-        composer,
-    )
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightPlanColumnModifier(): Any {
-    val filled = nativeUi.fillWidth(modifierInstance())
-    return readerHighlightHorizontalPadding(filled, udp(16), udp(8))
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightPlanStyleRows(): List<ActionRow> {
-    val highlight = settings.highlightSettings()
-    return buildList {
-        add(
-            ActionRow(
-                key = "reader_plan_style_add",
-                title = "\u6dfb\u52a0\u914d\u7f6e",
-                subtitle = "\u65b0\u589e\u4e00\u7ec4\u9ad8\u4eae\u6837\u5f0f",
-                singleLineSubtitle = true,
-                onClick = { openReaderHighlightStyleDialog(newReaderHighlightStyle()) },
-                onLongClick = ::openReaderHighlightStyleImportPicker,
-            ),
-        )
-        highlight.styles.forEach { style ->
-            add(
-                ActionRow(
-                    key = "reader_plan_style_${style.id}",
-                    title = style.name,
-                    subtitle = highlightStyleSummary(style),
-                    trailing = readerHighlightStyleDefaultTrailing(highlight, style),
-                    singleLineSubtitle = true,
-                    onClick = { openReaderHighlightStyleDialog(style) },
-                    onLongClick = { exportReaderHighlightStyle(style) },
-                ),
-            )
-        }
-    }
-}
-
-internal fun ReaMicroSettingsHook.renderReaderHighlightRulesSheetList(
-    globalRules: Boolean,
-    bookKey: String,
-    bookTitle: String,
-    composer: Any,
-) {
-    val listContent = functionProxy("ReaderHighlightRulesSheetList", FUNCTION1_CLASS) { args ->
-        val lazyListScope = args?.getOrNull(0) ?: return@functionProxy targetUnit()
-        readerHighlightVersionValue()
-
-        val styleRows = readerHighlightSheetStyleRows()
-        addLazyItem(lazyListScope, "reader_highlight_sheet_style_${bookKey}".hashCode()) { itemComposer ->
-            renderHostActionCard(styleRows, itemComposer)
-        }
-
-        val globalRuleRows = readerHighlightSheetGlobalRows(bookKey)
-        addLazyItem(lazyListScope, "reader_highlight_sheet_global_${bookKey}".hashCode()) { itemComposer ->
-            renderHostActionCard(globalRuleRows, itemComposer)
-        }
-
-        val bookRuleRows = readerHighlightSheetBookRows(bookKey, bookTitle)
-        addLazyItem(lazyListScope, "reader_highlight_sheet_book_${bookKey}".hashCode()) { itemComposer ->
-            renderHostActionCard(bookRuleRows, itemComposer)
-        }
-        targetUnit()
-    }
-    readerHighlightLazyColumn(readerHighlightSheetListModifier(), spacedBy(12), listContent, composer)
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightSheetStyleRows(): List<ActionRow> {
-    val highlight = settings.highlightSettings()
-    return listOf(
-        ActionRow(
-            key = "reader_sheet_style_entry",
-            title = "\u9ad8\u4eae\u6837\u5f0f",
-            subtitle = "${highlight.styles.size} \u4e2a\u6837\u5f0f",
-            trailing = "\u7ba1\u7406",
-            singleLineSubtitle = true,
-            onClick = { setReaderHighlightSheetSubPage(1) },
-        ),
-    )
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightSheetGlobalRows(bookKey: String): List<ActionRow> {
-    val highlight = settings.highlightSettings()
-    val rules = highlight.globalRules()
-    val followsGlobal = highlight.bookFollowsGlobalRules(bookKey)
-    val enabledIds = highlight.effectiveGlobalRuleIdsForBook(bookKey)
-    return buildList {
-        add(
-            ActionRow(
-                key = "reader_sheet_global_add_${bookKey.hashCode()}",
-                title = "\u6dfb\u52a0\u5168\u5c40\u89c4\u5219",
-                subtitle = "\u65b0\u589e\u4e00\u6761\u56fa\u5b9a\u6587\u672c\u6216\u6b63\u5219\u5168\u5c40\u9ad8\u4eae\u89c4\u5219",
-                singleLineSubtitle = true,
-                onClick = { openReaderHighlightRuleDialog(newReaderHighlightRule()) },
-            ),
-        )
-        add(
-            ActionRow(
-                key = "reader_sheet_follow_${bookKey.hashCode()}",
-                title = "\u8ddf\u968f\u5168\u5c40",
-                subtitle = if (followsGlobal) {
-                    "\u4fee\u6539\u4e0b\u65b9\u5f00\u5173\u65f6\u540c\u6b65\u4fee\u6539\u5168\u5c40\u89c4\u5219"
-                } else {
-                    "\u4fee\u6539\u4e0b\u65b9\u5f00\u5173\u65f6\u4ec5\u5f71\u54cd\u672c\u4e66"
-                },
-                trailingContent = { itemComposer ->
-                    renderHostActionSwitch(
-                        key = "reader_sheet_follow_switch_${bookKey.hashCode()}",
-                        checked = followsGlobal,
-                        composer = itemComposer,
-                    ) { enabled ->
-                        settings.setReaderHighlightBookFollowsGlobalRules(bookKey, enabled)
-                        bumpReaderHighlightVersion()
-                    }
-                },
-                singleLineSubtitle = true,
-            ),
-        )
-        if (rules.isEmpty()) {
-            add(
-                ActionRow(
-                    key = "reader_sheet_global_empty_${bookKey.hashCode()}",
-                    title = "\u6682\u65e0\u5168\u5c40\u89c4\u5219",
-                    subtitle = "\u53ef\u5728\u9ad8\u4eae\u7ba1\u7406\u4e2d\u6dfb\u52a0",
-                    singleLineSubtitle = true,
-                ),
-            )
-        }
-        rules.forEach { rule ->
-            add(
-                ActionRow(
-                    key = "reader_sheet_global_${bookKey.hashCode()}_${rule.id}",
-                    title = rule.name,
-                    subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                    trailingContent = { itemComposer ->
-                        renderHostActionSwitch(
-                            key = "reader_sheet_global_switch_${bookKey.hashCode()}_${rule.id}",
-                            checked = rule.id in enabledIds,
-                            composer = itemComposer,
-                        ) { enabled ->
-                            if (followsGlobal) {
-                                settings.setReaderHighlightRuleEnabled(rule.id, enabled)
-                            } else {
-                                settings.setReaderHighlightBookGlobalRuleEnabled(bookKey, rule.id, enabled)
-                            }
-                            bumpReaderHighlightVersion()
-                        }
-                    },
-                    singleLineSubtitle = true,
-                ),
-            )
-        }
-    }
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightSheetBookRows(bookKey: String, bookTitle: String): List<ActionRow> {
-    val highlight = settings.highlightSettings()
-    val rules = highlight.rules.filter { it.bookKey.isNotBlank() && it.appliesToBook(bookKey, bookTitle) }
-    return buildList {
-        add(
-            ActionRow(
-                key = "reader_sheet_book_add_${bookKey.hashCode()}",
-                title = "\u6dfb\u52a0\u672c\u4e66\u89c4\u5219",
-                subtitle = "\u65b0\u589e\u672c\u4e66\u56fa\u5b9a\u6587\u672c\u6216\u6b63\u5219\u9ad8\u4eae\u89c4\u5219",
-                singleLineSubtitle = true,
-                onClick = { openReaderHighlightRuleDialog(newReaderHighlightRule(bookKey, bookTitle)) },
-            ),
-        )
-        if (rules.isEmpty()) {
-            add(
-                ActionRow(
-                    key = "reader_sheet_book_empty_${bookKey.hashCode()}",
-                    title = "\u6682\u65e0\u5355\u4e66\u89c4\u5219",
-                    subtitle = "\u9009\u4e2d\u6587\u5b57\u540e\u53ef\u6dfb\u52a0\u672c\u4e66\u9ad8\u4eae",
-                    singleLineSubtitle = true,
-                ),
-            )
-        }
-        rules.forEach { rule ->
-            add(
-                ActionRow(
-                    key = "reader_sheet_book_${bookKey.hashCode()}_${rule.id}",
-                    title = rule.name,
-                    subtitle = "${highlightRuleSummary(rule)} / ${highlightRuleStyleSummary(highlight, rule)}",
-                    trailingContent = { itemComposer ->
-                        renderHostActionSwitch(
-                            key = "reader_sheet_book_switch_${bookKey.hashCode()}_${rule.id}",
-                            checked = rule.enabled,
-                            composer = itemComposer,
-                        ) { enabled ->
-                            settings.setReaderHighlightRuleEnabled(rule.id, enabled)
-                            bumpReaderHighlightVersion()
-                        }
-                    },
-                    singleLineSubtitle = true,
-                    onClick = { openReaderHighlightRuleDialog(rule) },
-                ),
-            )
-        }
-    }
 }
 
 internal fun ReaMicroSettingsHook.renderReaderHighlightColorPickerContent(innerPaddings: Any, composer: Any) {
@@ -735,11 +379,11 @@ internal fun ReaMicroSettingsHook.renderReaderHighlightColorPickerContent(innerP
     renderHostLazyColumn(innerPaddings, listContent, composer)
 }
 
-internal fun ReaMicroSettingsHook.openReaderHighlightStyleDialog(style: ReaderHighlightStyle) {
+internal fun ReaMicroSettingsHook.openReaderHighlightStyleDialog(styleId: String? = null) {
     val activity = activityProvider() ?: return
     activity.runOnModuleUiThread {
         runCatching {
-            showHostHighlightStyleSheet(activity, style)
+            showHostHighlightStyleSheet(activity, styleId)
         }.onFailure {
             HookRuntime.log("$LOG_PREFIX open highlight style dialog failed: ${it.stackTraceToString()}")
         }
@@ -1098,11 +742,11 @@ internal fun ReaMicroSettingsHook.uniqueHighlightImageFile(activity: Activity, d
     return target
 }
 
-internal fun ReaMicroSettingsHook.openReaderHighlightRuleDialog(rule: ReaderHighlightRule) {
+internal fun ReaMicroSettingsHook.openReaderHighlightRuleDialog(rule: ReaderHighlightRule, isNew: Boolean = false) {
     val activity = activityProvider() ?: return
     activity.runOnModuleUiThread {
         runCatching {
-            showHostHighlightRuleSheet(activity, rule)
+            showHostHighlightRuleSheet(activity, rule, isNew)
         }.onFailure {
             HookRuntime.log("$LOG_PREFIX open highlight rule dialog failed: ${it.stackTraceToString()}")
         }
@@ -1120,7 +764,7 @@ internal fun ReaMicroSettingsHook.dialogueHighlightColorSummary(value: String): 
 
 internal fun ReaMicroSettingsHook.readerHighlightSettingsSummary(): String {
     val highlight = settings.highlightSettings()
-    return "${highlight.styles.size} \u4e2a\u6837\u5f0f / ${highlight.rules.count { it.enabled }} \u6761\u89c4\u5219"
+    return "${highlight.styles.size} \u4e2a\u6837\u5f0f / ${highlight.enabledRuleCount} \u6761\u89c4\u5219"
 }
 
 internal fun ReaMicroSettingsHook.readerHighlightBookGroups(highlight: ReaderHighlightSettingsSnapshot): List<ReaderHighlightBookGroupRow> =
@@ -1186,6 +830,7 @@ internal fun ReaMicroSettingsHook.highlightRuleDescription(rule: ReaderHighlight
 
 internal fun ReaMicroSettingsHook.highlightRuleSummary(rule: ReaderHighlightRule): String {
     val base = highlightRuleTypeTitle(rule)
+    if (rule.missingPattern) return "$base · 请补充匹配内容"
     val pattern = rule.pattern.takeIf { rule.needsPattern }?.compactOnlineSourceLine()
     return if (pattern.isNullOrBlank()) base else "$base: $pattern"
 }
@@ -1236,10 +881,10 @@ internal fun ReaMicroSettingsHook.newReaderHighlightStyle(): ReaderHighlightStyl
     )
 }
 
-internal fun ReaMicroSettingsHook.newReaderHighlightRule(bookKey: String = "", bookTitle: String = ""): ReaderHighlightRule {
+internal fun ReaMicroSettingsHook.openNewReaderHighlightRuleDialog(bookKey: String = "", bookTitle: String = "") {
     val rules = settings.highlightSettings().rules
     val index = rules.count { it.bookKey == bookKey } + 1
-    return ReaderHighlightRule(
+    val rule = ReaderHighlightRule(
         id = uniqueReaderHighlightId("rule"),
         name = if (bookKey.isBlank()) "\u9ad8\u4eae\u89c4\u5219 $index" else "\u672c\u4e66\u89c4\u5219 $index",
         type = ReaderHighlightRuleType.FixedText,
@@ -1248,6 +893,7 @@ internal fun ReaMicroSettingsHook.newReaderHighlightRule(bookKey: String = "", b
         bookKey = bookKey,
         bookTitle = bookTitle,
     )
+    openReaderHighlightRuleDialog(rule, isNew = true)
 }
 
 internal fun ReaMicroSettingsHook.uniqueReaderHighlightId(prefix: String): String {
@@ -1287,22 +933,6 @@ internal fun ReaMicroSettingsHook.importExternalHighlight(activity: Activity, by
     }
 }
 
-internal fun ReaMicroSettingsHook.readerHighlightSheetModifier(composer: Any): Any {
-    val ui = requireNotNull(com.reamicro.fix.core.HostUiBindings.current)
-    val surface = ui.field("color.surface").getLong(ui.call("colorScheme", composer))
-    return nativeUi.background(nativeUi.height(modifierInstance(), udp(READER_RULE_SHEET_HEIGHT_DP)), surface)
-}
-internal fun ReaMicroSettingsHook.readerHighlightSheetListModifier(): Any =
-    readerHighlightHorizontalPadding(nativeUi.fillSize(modifierInstance()), udp(18), 0f)
-private fun ReaMicroSettingsHook.readerHighlightHorizontalPadding(
-    baseModifier: Any, horizontal: Float, vertical: Float,
-): Any = nativeUi.padding(baseModifier, horizontal, vertical, horizontal, vertical)
-private fun ReaMicroSettingsHook.readerHighlightColumn(
-    modifier: Any, arrangement: Any, alignment: Any, content: Any, composer: Any,
-) { nativeUi.column(modifier, arrangement, alignment, content, composer) }
-private fun ReaMicroSettingsHook.readerHighlightLazyColumn(
-    modifier: Any, arrangement: Any, content: Any, composer: Any,
-) { nativeUi.lazyColumn(modifier, arrangement, content, composer) }
 internal fun ReaMicroSettingsHook.readerHighlightVersionState(): Any {
     readerHighlightVersionUiState?.let { return it }
     return mutableState(0).also { readerHighlightVersionUiState = it }
@@ -1315,30 +945,4 @@ internal fun ReaMicroSettingsHook.bumpReaderHighlightVersion() {
     val state = readerHighlightVersionState()
     val value = (stateValue(state) as? Number)?.toInt() ?: 0
     setStateValue(state, value + 1)
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightSheetSubPageState(): Any {
-    readerHighlightSheetSubPageUiState?.let { return it }
-    return mutableState(0).also { readerHighlightSheetSubPageUiState = it }
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightSheetSubPageValue(): Int =
-    (stateValue(readerHighlightSheetSubPageState()) as? Number)?.toInt() ?: 0
-
-internal fun ReaMicroSettingsHook.setReaderHighlightSheetSubPage(page: Int) {
-    val state = readerHighlightSheetSubPageState()
-    setStateValue(state, page)
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightScreenPlanState(): Any {
-    readerHighlightScreenPlanUiState?.let { return it }
-    return mutableState(0).also { readerHighlightScreenPlanUiState = it }
-}
-
-internal fun ReaMicroSettingsHook.readerHighlightScreenPlanValue(): Int =
-    (stateValue(readerHighlightScreenPlanState()) as? Number)?.toInt() ?: 0
-
-internal fun ReaMicroSettingsHook.setReaderHighlightScreenPlan(page: Int) {
-    val state = readerHighlightScreenPlanState()
-    setStateValue(state, page)
 }

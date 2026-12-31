@@ -23,6 +23,7 @@ internal class HostLocalTaskEditor(
     account: String,
     pawnSummary: String,
     onPawnClick: () -> Unit,
+    bookEntry: HostReadingBookEntry?,
     colors: HostFormColors = HostFormColors.of(context),
 ) {
     val form = HostForm(context, colors)
@@ -32,7 +33,6 @@ internal class HostLocalTaskEditor(
     var minReadDuration: EditText? = null; private set
     var maxReadDuration: EditText? = null; private set
     var drawLimit: EditText? = null; private set
-    var books: EditText? = null; private set
     var readOncePerDay: HostSwitchRow? = null; private set
     var stopAtReadGoal: HostSwitchRow? = null; private set
     var readGoalMinutes: EditText? = null; private set
@@ -45,7 +45,6 @@ internal class HostLocalTaskEditor(
     var merchantPrincipal: EditText? = null; private set
     var merchantTransport: EditText? = null; private set
     var pawnSummaryView: TextView? = null; private set
-    var usesRecentBooks = task?.books.isNullOrEmpty(); private set
     var blessingChoice = spec.resolveBlessingChoice(task?.blessingType); private set
 
     init {
@@ -57,7 +56,10 @@ internal class HostLocalTaskEditor(
             spec.taskType == "courtyard_care" -> "打开阅微时检查庭院。浇灌与投食在北京时间 06:00 刷新，花卉和锦鲤在第七次刷新时成熟。"
             else -> "打开阅微时获取每日轶闻，可领取时自动领奖。"
         })
-        if (spec.autoRead) reading(task)
+        if (spec.autoRead) {
+            reading(task)
+            requireNotNull(bookEntry).attach(form)
+        }
         if (spec.taskType == "courtyard_care") {
             val card = form.card()
             courtyardWatering = form.switchRow(card, "浇灌花圃", "可浇灌时自动执行", task?.courtyardWateringEnabled == true)
@@ -122,15 +124,6 @@ internal class HostLocalTaskEditor(
             goalSection.visibility = if (enabled) View.VISIBLE else View.GONE
             form.clearError()
         }
-        lateinit var customBooks: LinearLayout
-        form.choices("阅读图书", listOf("recent" to "最近阅读", "custom" to "指定图书"),
-            if (usesRecentBooks) "recent" else "custom") { choice ->
-            usesRecentBooks = choice == "recent"
-            customBooks.visibility = if (usesRecentBooks) View.GONE else View.VISIBLE
-        }
-        customBooks = form.section(!usesRecentBooks)
-        books = form.field("图书清单", task?.books?.joinToString("\n") { "${it.bookId}|${it.name}" }.orEmpty(),
-            "图书 ID | 书名", "每行一本；书名可省略。", multiline = true, parent = customBooks)
     }
 
     private fun merchant(spec: CloudAutomationTaskSpec, task: LocalTask?) {
@@ -159,6 +152,9 @@ internal class HostLocalTaskEditor(
     }
 
     private fun blessing(spec: CloudAutomationTaskSpec, parent: LinearLayout = body) {
+        val hint = if (spec.merchant) {
+            "道观无签时求所选签，已有安签或财签直接沿用，求运签留给轶闻。"
+        } else "已有求运签直接沿用，安签和财签留给行商。"
         form.choices(if (spec.merchant) "出发前自动祈求" else "无签时自动祈求", spec.blessingOptions.map { value ->
             value to when (value) {
                 CloudTaskLocalRunner.BLESSING_LUCK -> "求运 · 轶闻"
@@ -166,8 +162,7 @@ internal class HostLocalTaskEditor(
                 CloudTaskLocalRunner.BLESSING_WEALTH -> "求财 · 行商"
                 else -> "不自动祈签"
             }
-        }, blessingChoice, (if (spec.merchant) "已有安签或财签直接沿用。确认今日轶闻已生成后，可将求运签换成所选行商签。"
-            else "已有运签直接沿用，其他签保留。") + "查询不明或祈签结果待确认时跳过。", parent) { blessingChoice = it }
+        }, blessingChoice, hint, parent) { blessingChoice = it }
     }
 }
 

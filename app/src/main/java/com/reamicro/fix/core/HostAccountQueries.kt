@@ -117,7 +117,7 @@ internal object HostAccountQueries {
             }
         }
         private fun MutableMap<String, String>.activityRepository() {
-            val activity = requireNotNull(bridge.getClassData("Lapp/zhendong/reamicro/MainActivity;"))
+            val activity = requireNotNull(bridge.getClassData(HostQuerySession.mainActivityDescriptor))
             val candidates = activity.fields.filter { !Modifier.isStatic(it.modifiers) && Modifier.isFinal(it.modifiers) }
                 .flatMap { field ->
                     field.readers.flatMap { reader -> flow.casts(reader.descriptor) }

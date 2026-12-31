@@ -43,11 +43,11 @@ internal enum class RootVendorNetworkPolicy(val id: String) {
     val probeScript: String
         get() = when (this) {
             OPLUS -> """
-                printf 'oplusDeepSleep='; /system/bin/settings --user 0 get system oplus_deep_sleep_status
                 printf 'oplusNetworkDisabled='; /system/bin/settings --user 0 get system deepsleep_network_disable_state
                 printf 'oplusNetworkType='; /system/bin/settings --user 0 get system oplus_deepsleep_network_type
                 printf 'oplusDisNetType='; /system/bin/settings --user 0 get system deep_sleep_dis_net_type
                 printf 'oplusUidDisconnected='; /system/bin/settings --user 0 get system oplus_deepsleep_uid_disconnet_network_status
+                printf 'oplusDeepSleep='; /system/bin/settings --user 0 get system oplus_deep_sleep_status
             """.trimIndent()
             // 地震预警分支可保留无线电并改网络白名单；睡眠状态来自厂商私有 provider，
             // 不是 Android settings 键。只输出 userConfigureStatus，不记录完整 Bundle。

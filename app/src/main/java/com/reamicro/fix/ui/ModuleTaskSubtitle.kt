@@ -4,6 +4,7 @@ import android.content.Context
 import com.reamicro.fix.R
 import com.reamicro.fix.cloud.local.LocalTask
 import com.reamicro.fix.cloud.local.LocalTaskRecord
+import com.reamicro.fix.cloud.local.LocalTaskRetry
 import com.reamicro.fix.cloud.local.LocalTaskStore
 import com.reamicro.fix.cloud.local.MerchantTransport
 import com.reamicro.fix.cloud.local.AutoReadTimeLock
@@ -29,6 +30,7 @@ internal fun moduleTaskSubtitle(
         SimpleDateFormat("MM-dd HH:mm:ss", context.resources.configuration.locales[0]).format(Date(at))
     val nextLine = when {
         !task.enabled -> text(R.string.status_not_enabled)
+        task.taskType == "traveling_merchant" && LocalTaskRetry.stopped(state) -> text(R.string.result_paused)
         task.taskType == "yeshe_draw_card" && !task.drawAtCustomTime && effectiveNextRunAt <= 0L ->
             text(R.string.task_wish_waiting_lore)
         else -> {

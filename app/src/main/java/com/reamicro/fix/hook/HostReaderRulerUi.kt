@@ -21,7 +21,7 @@ internal class HostReaderRulerUi(private val symbols: HostReaderFeatures.Symbols
         fun native(value: Float): Float = range.native(value)
         fun actual(value: Float): Float = range.actual(value)
     }
-    private val frames = ThreadLocal.withInitial { java.util.ArrayDeque<Frame>() }
+    private val frames = ThreadLocal<java.util.ArrayDeque<Frame>>()
     private val callbacks = Collections.synchronizedMap(WeakHashMap<Any, Frame>())
     private val captures = Collections.synchronizedMap(WeakHashMap<Any, Frame>())
     private val ui get() = requireNotNull(HostUiBindings.current)
@@ -29,11 +29,12 @@ internal class HostReaderRulerUi(private val symbols: HostReaderFeatures.Symbols
     fun install(register: (Executable, HookCallback) -> Unit) {
         fun enter(param: HookCallback.Call, frame: Frame?) {
             if (frame == null) return
-            frames.get().push(frame)
+            val stack = frames.get() ?: java.util.ArrayDeque<Frame>().also(frames::set)
+            stack.push(frame)
             param.setObjectExtra("reamicro.ruler.frame", true)
         }
         fun leave(param: HookCallback.Call) {
-            if (param.getObjectExtra("reamicro.ruler.frame") == true) frames.get().pop()
+            if (param.getObjectExtra("reamicro.ruler.frame") == true) frames.get()?.pop()
         }
         register(symbols["voice"], object : HookCallback() {
             override fun before(param: Call) {
@@ -45,7 +46,7 @@ internal class HostReaderRulerUi(private val symbols: HostReaderFeatures.Symbols
             register(symbols.constructor(role), object : HookCallback() {
                 override fun after(param: Call) {
                     if (param.throwable == null) {
-                        val frame = frames.get().peek() ?: return
+                        val frame = frames.get()?.peek() ?: return
                         param.thisObject?.let { captures[it] = frame }
                     }
                 }
@@ -58,9 +59,17 @@ internal class HostReaderRulerUi(private val symbols: HostReaderFeatures.Symbols
             })
             HookRuntime.deoptimize(symbols[role])
         }
+        HookRuntime.withThreadFilter({ frames.get()?.isNotEmpty() == true }) {
+            installRulerControls(register)
+        }
+        for (role in listOf("voice", "voiceSlider", "voiceDescription")) HookRuntime.deoptimize(symbols[role])
+        ModuleResources.cleanup { callbacks.clear(); captures.clear(); frames.remove() }
+    }
+
+    private fun installRulerControls(register: (Executable, HookCallback) -> Unit) {
         register(symbols["voiceSlider"], object : HookCallback() {
             override fun before(param: Call) {
-                val frame = frames.get().peek() ?: return
+                val frame = frames.get()?.peek() ?: return
                 // The host callback rounds speech speed to tenths; our controls use their own units.
                 param.args[1] = ui.callback(symbols["voice"].parameterTypes[2]) { args ->
                     (args?.firstOrNull() as? Number)?.toFloat()?.takeIf { it.isFinite() }?.let { frame.change(frame.actual(it)) }
@@ -71,7 +80,7 @@ internal class HostReaderRulerUi(private val symbols: HostReaderFeatures.Symbols
         })
         register(ui.method("text"), object : HookCallback() {
             override fun before(param: Call) {
-                val frame = frames.get().peek() ?: return
+                val frame = frames.get()?.peek() ?: return
                 val text = param.args.getOrNull(0) as? String ?: return
                 val replacement = when {
                     text.startsWith("语速 ") -> frame.label
@@ -85,11 +94,9 @@ internal class HostReaderRulerUi(private val symbols: HostReaderFeatures.Symbols
         })
         register(symbols["voiceDescription"], object : HookCallback() {
             override fun before(param: Call) {
-                frames.get().peek()?.let { param.args[1] = it.name }
+                frames.get()?.peek()?.let { param.args[1] = it.name }
             }
         })
-        for (role in listOf("voice", "voiceSlider", "voiceDescription")) HookRuntime.deoptimize(symbols[role])
-        ModuleResources.cleanup { callbacks.clear(); captures.clear(); frames.remove() }
     }
 
     fun render(name: String, current: Float, min: Float, max: Float, steps: Int,

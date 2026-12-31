@@ -398,6 +398,10 @@ class StateStore:
             return cursor.rowcount == 1
 
     def recover_interrupted_tasks(self, now: int) -> int:
+        recovered, _ = self.recover_and_load_tasks(now)
+        return recovered
+
+    def recover_and_load_tasks(self, now: int) -> tuple[int, dict[str, dict[str, Any]]]:
         """A running task without a live lease has an unknown external outcome."""
         self.initialize()
         with self.lock, self.connect() as connection:
@@ -406,7 +410,8 @@ class StateStore:
                 "SELECT task_id FROM task_locks WHERE expires_at > ?", (now,),
             )}
             recovered = 0
-            for key, task in self._read_namespace(connection, "tasks").items():
+            tasks = self._read_namespace(connection, "tasks")
+            for key, task in tasks.items():
                 if task.get("status") != "running" or key in live:
                     continue
                 task["status"] = "paused"
@@ -415,7 +420,7 @@ class StateStore:
                 task["lastMessage"] = "任务执行中断，结果未知；请核对后手动恢复"
                 self._write_document(connection, "tasks", key, task, datetime.now(timezone.utc).isoformat())
                 recovered += 1
-            return recovered
+            return recovered, tasks
 
     def save_admin_session(self, digest: str, actor: dict[str, Any], auth_version: str, now: int, expires_at: int) -> None:
         self.initialize()

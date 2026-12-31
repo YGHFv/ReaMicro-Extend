@@ -71,6 +71,7 @@ object RootDnsProbeMain {
                     return RootDnsProbeResult(
                         ready = true, networkHandle = networkHandle, vpnPresent = vpn,
                         ipv4Count = ipv4, ipv6Count = ipv6,
+                        fallbackFromHandle = networks.first().networkHandle.takeUnless { it == networkHandle },
                     )
                 } catch (error: UnknownHostException) {
                     lastFailure = error

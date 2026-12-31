@@ -1,14 +1,13 @@
 package com.reamicro.fix.core
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
+import java.nio.channels.Channels
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -24,7 +23,7 @@ internal class HostQueryCache(file: File, private val identity: String) {
     private var encodedBytes = 0
 
     init {
-        encodedBytes = 24 + checkString(identity, "identity", allowEmpty = false).size
+        encodedBytes = 24 + checkedSize(identity, "identity", allowEmpty = false)
         read()?.let { bytes ->
             val (savedIdentity, savedEntries) = decode(bytes)
             if (savedIdentity == identity) {
@@ -34,17 +33,20 @@ internal class HostQueryCache(file: File, private val identity: String) {
         }
     }
 
+    @Synchronized fun contains(key: String): Boolean = key in entries
+
+    // Entries own their maps and are replaced as a whole, including after a rescan.
     @Synchronized fun get(key: String): Map<String, String>? =
-        entries[key]?.values?.let { LinkedHashMap(it) }
+        entries[key]?.values?.let { java.util.Collections.unmodifiableMap(it) }
 
     /** Validation precedes mutation, including the size of the complete resulting snapshot. */
     @Synchronized fun put(key: String, values: Map<String, String>) {
-        var entryBytes = 8L + checkString(key, "feature key", allowEmpty = false).size
+        var entryBytes = 8L + checkedSize(key, "feature key", allowEmpty = false)
         if (values.size > MAX_VALUES_PER_ENTRY) throw IOException("Too many query values: ${values.size}")
         val snapshot = linkedMapOf<String, String>()
         values.forEach { (name, value) ->
-            entryBytes += 8L + checkString(name, "value key", allowEmpty = false).size +
-                checkString(value, "value", allowEmpty = true).size
+            entryBytes += 8L + checkedSize(name, "value key", allowEmpty = false) +
+                checkedSize(value, "value", allowEmpty = true)
             if (entryBytes > MAX_FILE_BYTES) throw IOException("Query cache exceeds $MAX_FILE_BYTES bytes")
             snapshot[name] = value
         }
@@ -83,7 +85,7 @@ internal class HostQueryCache(file: File, private val identity: String) {
     /** A failed write preserves both the old target and dirty in-memory state for a later retry. */
     @Synchronized fun flush() {
         if (!dirty) return
-        val bytes = encode(entries)
+        val bytes = encode()
         val parent = requireNotNull(file.parentFile)
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
             throw IOException("Cannot create query-cache directory: $parent")
@@ -103,103 +105,103 @@ internal class HostQueryCache(file: File, private val identity: String) {
     }
 
     private fun read(): ByteArray? {
-        val input = try { Files.newInputStream(file.toPath()) } catch (_: NoSuchFileException) { return null }
-        return input.use {
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = it.read(buffer)
-                if (count < 0) break
-                if (output.size() + count > MAX_FILE_BYTES) throw IOException("Query cache exceeds $MAX_FILE_BYTES bytes")
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
+        val path = file.toPath()
+        val channel = try { Files.newByteChannel(path) } catch (_: NoSuchFileException) { return null }
+        return channel.use {
+            val size = channel.size()
+            if (size < 24) throw IOException("Truncated query cache")
+            if (size > MAX_FILE_BYTES) throw IOException("Query cache exceeds $MAX_FILE_BYTES bytes")
+            val bytes = ByteArray(size.toInt())
+            val input = DataInputStream(Channels.newInputStream(channel))
+            input.readFully(bytes)
+            if (input.read() != -1) throw IOException("Query cache grew while reading")
+            bytes
         }
     }
 
-    private fun encode(values: Map<String, Entry>): ByteArray {
-        if (values.size > MAX_ENTRIES) throw IOException("Too many query-cache entries: ${values.size}")
-        val strings = HashMap<String, ByteArray>()
-        fun bytes(text: String, label: String, allowEmpty: Boolean): ByteArray = strings.getOrPut(text) {
-            checkString(text, label, allowEmpty)
-        }.also { if (!allowEmpty && it.isEmpty()) throw IOException("Empty $label") }
-        var size = 4L + 4L + 4L + bytes(identity, "identity", false).size + 4L + 8L
-        values.forEach { (key, entry) ->
-            size += 4L + bytes(key, "feature key", false).size + 4L
-            if (entry.values.size > MAX_VALUES_PER_ENTRY) throw IOException("Too many query values")
-            entry.values.forEach { (name, value) ->
-                size += 4L + bytes(name, "value key", false).size + 4L + bytes(value, "value", true).size
-                if (size > MAX_FILE_BYTES) throw IOException("Query cache exceeds $MAX_FILE_BYTES bytes")
-            }
-            if (size > MAX_FILE_BYTES) throw IOException("Query cache exceeds $MAX_FILE_BYTES bytes")
+    private fun encode(): ByteArray {
+        // Only put() and decode() supply entries. Both validate the text and count its UTF-8 bytes.
+        val data = ByteBuffer.allocate(encodedBytes)
+        fun string(text: String) {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            data.putInt(bytes.size)
+            data.put(bytes)
         }
-        if (size > MAX_FILE_BYTES) throw IOException("Query cache exceeds $MAX_FILE_BYTES bytes")
-        val output = ByteArrayOutputStream(size.toInt())
-        DataOutputStream(output).use { data ->
-            fun string(text: String) { val raw = strings.getValue(text); data.writeInt(raw.size); data.write(raw) }
-            data.writeInt(MAGIC)
-            data.writeInt(SCHEMA)
-            string(identity)
-            data.writeInt(values.size)
-            values.toSortedMap().forEach { (key, entry) ->
-                string(key)
-                data.writeInt(entry.values.size)
-                entry.values.toSortedMap().forEach { (name, value) -> string(name); string(value) }
+        data.putInt(MAGIC)
+        data.putInt(SCHEMA)
+        string(identity)
+        data.putInt(entries.size)
+        entries.toSortedMap().forEach { (key, entry) ->
+            string(key)
+            data.putInt(entry.values.size)
+            entry.values.toSortedMap().forEach { (name, value) ->
+                string(name)
+                string(value)
             }
-            val payload = output.toByteArray()
-            data.writeLong(CRC32().apply { update(payload) }.value)
         }
-        return output.toByteArray()
+        check(data.remaining() == 8) { "Query-cache size mismatch" }
+        val checksum = CRC32().apply { update(data.array(), 0, data.position()) }
+        data.putLong(checksum.value)
+        return data.array()
     }
 
     private fun decode(bytes: ByteArray): Pair<String, LinkedHashMap<String, Entry>> {
-        if (bytes.size < 24) throw IOException("Truncated query cache")
         val payloadSize = bytes.size - 8
-        val checksum = DataInputStream(ByteArrayInputStream(bytes, payloadSize, 8)).readLong()
+        val data = ByteBuffer.wrap(bytes)
+        val checksum = data.getLong(payloadSize)
         if (CRC32().apply { update(bytes, 0, payloadSize) }.value != checksum) throw IOException("Query-cache checksum mismatch")
-        return DataInputStream(ByteArrayInputStream(bytes, 0, payloadSize)).use { data ->
-            if (data.readInt() != MAGIC) throw IOException("Unknown query-cache format")
-            if (data.readInt() != SCHEMA) throw IOException("Unsupported query-cache schema")
-            val savedIdentity = readString(data, allowEmpty = false)
-            val count = data.readInt()
-            if (count !in 0..MAX_ENTRIES) throw IOException("Invalid query-cache entry count: $count")
-            val result = linkedMapOf<String, Entry>()
-            repeat(count) {
-                val remaining = data.available()
-                val key = readString(data, allowEmpty = false)
-                if (result.containsKey(key)) throw IOException("Duplicate query-cache feature key")
-                val valueCount = data.readInt()
-                if (valueCount !in 0..MAX_VALUES_PER_ENTRY) throw IOException("Invalid query value count: $valueCount")
-                val values = linkedMapOf<String, String>()
-                repeat(valueCount) {
-                    val name = readString(data, allowEmpty = false)
-                    val value = readString(data, allowEmpty = true)
-                    if (values.put(name, value) != null) throw IOException("Duplicate query-cache value key")
-                }
-                result[key] = Entry(values, remaining - data.available())
+        data.limit(payloadSize)
+        val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        fun readInt(): Int {
+            if (data.remaining() < 4) throw EOFException("Truncated query cache")
+            return data.int
+        }
+        fun readString(allowEmpty: Boolean): String {
+            val length = readInt()
+            if (length !in 0..MAX_STRING_BYTES || (!allowEmpty && length == 0) || length > data.remaining()) {
+                throw IOException("Invalid query-cache string length: $length")
             }
-            if (data.available() != 0) throw IOException("Trailing query-cache bytes")
-            savedIdentity to result
+            val start = data.position()
+            val end = start + length
+            data.position(end)
+            // Most entries are ASCII descriptors. Only non-ASCII text needs strict UTF-8 decoding.
+            for (index in start until end) {
+                if (bytes[index] < 0) return decoder.decode(ByteBuffer.wrap(bytes, start, length)).toString()
+            }
+            return String(bytes, start, length, Charsets.US_ASCII)
         }
+        if (readInt() != MAGIC) throw IOException("Unknown query-cache format")
+        if (readInt() != SCHEMA) throw IOException("Unsupported query-cache schema")
+        val savedIdentity = readString(allowEmpty = false)
+        val count = readInt()
+        if (count !in 0..MAX_ENTRIES) throw IOException("Invalid query-cache entry count: $count")
+        val result = linkedMapOf<String, Entry>()
+        repeat(count) {
+            val start = data.position()
+            val key = readString(allowEmpty = false)
+            if (result.containsKey(key)) throw IOException("Duplicate query-cache feature key")
+            val valueCount = readInt()
+            if (valueCount !in 0..MAX_VALUES_PER_ENTRY) throw IOException("Invalid query value count: $valueCount")
+            val values = linkedMapOf<String, String>()
+            repeat(valueCount) {
+                val name = readString(allowEmpty = false)
+                val value = readString(allowEmpty = true)
+                if (values.put(name, value) != null) throw IOException("Duplicate query-cache value key")
+            }
+            result[key] = Entry(values, data.position() - start)
+        }
+        if (data.hasRemaining()) throw IOException("Trailing query-cache bytes")
+        return savedIdentity to result
     }
 
-    private fun readString(data: DataInputStream, allowEmpty: Boolean): String {
-        val length = data.readInt()
-        if (length !in 0..MAX_STRING_BYTES || (!allowEmpty && length == 0) || length > data.available()) {
-            throw IOException("Invalid query-cache string length: $length")
-        }
-        val raw = ByteArray(length)
-        data.readFully(raw)
-        return Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(raw)).toString()
-    }
-
-    private fun checkString(value: String, label: String, allowEmpty: Boolean): ByteArray {
+    private fun checkedSize(value: String, label: String, allowEmpty: Boolean): Int {
         if ((!allowEmpty && value.isEmpty()) || value.length > MAX_STRING_BYTES) throw IOException("Invalid $label length")
+        if (value.all { it.code < 128 }) return value.length
         val encoded = Charsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).encode(CharBuffer.wrap(value))
         if (encoded.remaining() > MAX_STRING_BYTES) throw IOException("$label exceeds $MAX_STRING_BYTES bytes")
-        return ByteArray(encoded.remaining()).also { encoded.get(it) }
+        return encoded.remaining()
     }
 
     internal companion object {

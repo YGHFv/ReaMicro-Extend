@@ -8,21 +8,21 @@ internal object HostBookCoverBindings {
     @Volatile var current: Contract? = null; private set
     @Volatile var initializationAttempted = false; private set
     @Volatile private var descriptors: Map<String, String>? = null
-    fun boundDescriptors() = descriptors?.toMap()
+    fun boundDescriptors() = descriptors
 
     fun initialize(loader: ClassLoader, apk: String, dataDir: String) {
         initializationAttempted = true
         current = null; descriptors = null
         runCatching { HostQuerySession.use(loader, apk, dataDir) { session ->
-            val values = query(session, false, requireNotNull(HostAutoScanner.queriedDescriptors()))
-            current = restore(values, loader)
-            descriptors = values
+            val result = query(session, false, requireNotNull(HostAutoScanner.queriedDescriptors()))
+            current = result.binding
+            descriptors = result.values
         } }.onFailure { HookRuntime.logError("ReaMicro cover bindings unavailable", it) }
     }
-    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, true, base)
+    fun rescan(session: HostQuerySession.Session, base: Map<String, String>) = query(session, true, base).values
     private fun query(session: HostQuerySession.Session, force: Boolean, base: Map<String, String>) =
         session.query(KEY, force,
-            validate = { restore(it, session.loader) }, find = { HostBookCoverQueries.query(it, session.apk, base) }).values.toMap()
+            validate = { restore(it, session.loader) }, find = { HostBookCoverQueries.query(it, session.apk, base) })
 
     class Contract internal constructor(private val members: HostRuntimeBindings.Members, private val values: Map<String, String>) {
         fun type(key: String) = members.type(key)

@@ -115,66 +115,22 @@ internal fun ReaderHook.isReaderBottomBarDarkLightToggleClick(onClick: Any): Boo
         com.reamicro.fix.core.HostReaderMenuBindings.current?.themeMatches(onClick, currentSessionRef?.get()) == true
     }.getOrDefault(false)
 
-internal fun ReaderHook.sendReaderUiSheetStatus(receiver: Any, statusName: String): Boolean =
-    runCatching {
-        requireNotNull(com.reamicro.fix.core.HostHighlightUiBindings.current) { "Highlight UI contract unavailable" }
-            .send(receiver, statusName)
-        true
-    }.onFailure {
-        HookRuntime.log("$LOG_PREFIX update reader sheet status failed: ${it.stackTraceToString()}")
-    }.getOrDefault(false)
-
 internal fun ReaderHook.functionProxy(name: String, functionClassName: String, block: (Array<Any?>?) -> Any?): Any =
     composeInterop.functionProxy(name, functionClassName, block)
 
 internal fun ReaderHook.cacheThemeColors(composer: Any, captureSearchTheme: Boolean = false) {
     runCatching {
-        val colorScheme = hostColorScheme(composer)
-        cachedThemeColors = ThemeColors(
-            pageBackground = hostThemeColor("getBackgroundAuto", colorScheme),
-            cardBackground = hostThemeColor("getBackgroundBright", colorScheme),
-            inputBackground = hostThemeColor("getBackgroundBright", colorScheme),
-            primaryText = hostColorSchemeColor(colorScheme, "getOnBackground-0d7_KjU"),
-            secondaryText = hostThemeColor("getOnBackgroundVariant", colorScheme),
-            stroke = hostThemeColor("getBorderVariant", colorScheme),
-            chipBackground = hostThemeColor("getBackgroundDim", colorScheme),
-            action = hostColorSchemeColor(colorScheme, "getPrimary-0d7_KjU"),
-        )
-        latestThemeColors = cachedThemeColors
-        if (captureSearchTheme) HostThemeColors.readerSnapshot(colorScheme)?.let { snapshot ->
-            if (readerSearchTheme != snapshot) {
-                readerSearchTheme = snapshot
-                searchNavigationView?.updateTheme(snapshot)
-            }
+        val ui = com.reamicro.fix.core.HostUiBindings.current ?: return
+        val scheme = ui.call("colorScheme", composer) ?: return
+        val snapshot = HostThemeColors.acceptNativeScheme(scheme) ?: return
+        if (captureSearchTheme && readerSearchTheme != snapshot) {
+            readerSearchTheme = snapshot
+            searchNavigationView?.updateTheme(snapshot)
         }
     }.onFailure {
         HookRuntime.log("$LOG_PREFIX cache host theme colors failed: ${it.stackTraceToString()}")
     }
 }
-
-internal fun ReaderHook.hostColorScheme(composer: Any): Any =
-    requireNotNull(requireNotNull(com.reamicro.fix.core.HostUiBindings.current).call("colorScheme", composer))
-internal fun ReaderHook.hostThemeColor(methodName: String, colorScheme: Any): Int {
-    val role = when (methodName) {
-        "getBackgroundAuto" -> "backgroundAuto"
-        "getBackgroundBright" -> "backgroundBright"
-        "getBackgroundDim" -> "backgroundDim"
-        "getOnBackgroundVariant" -> "onBackgroundVariant"
-        "getBorderVariant" -> "borderVariant"
-        else -> error("Unknown reader theme role: $methodName")
-    }
-    return composeColorToArgb(requireNotNull(com.reamicro.fix.core.HostUiBindings.current).call(role, colorScheme) as Long)
-}
-internal fun ReaderHook.hostColorSchemeColor(colorScheme: Any, methodName: String): Int {
-    val role = when (methodName) {
-        "getOnBackground-0d7_KjU" -> "onBackground"
-        "getPrimary-0d7_KjU" -> "primary"
-        else -> error("Unknown reader scheme role: $methodName")
-    }
-    return composeColorToArgb(requireNotNull(com.reamicro.fix.core.HostUiBindings.current).field("color.$role").getLong(colorScheme))
-}
-internal fun ReaderHook.composeColorToArgb(color: Long): Int =
-    composeInterop.colorToArgb(color)
 
 internal fun ReaderHook.createNativeEditAction(icon: Any): Any? =
     createSelectionMenuAction(

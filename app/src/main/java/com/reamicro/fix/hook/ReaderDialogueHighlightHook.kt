@@ -38,6 +38,7 @@ import com.reamicro.fix.settings.ReaderHighlightRuleType
 import com.reamicro.fix.settings.ReaderHighlightStyle
 import com.reamicro.fix.settings.XposedModuleSettings
 import com.reamicro.fix.settings.enabledHighlightRulesForBook
+import com.reamicro.fix.core.declaredHostMethods
 import com.reamicro.fix.xposed.HookCallback
 import com.reamicro.fix.xposed.HookRuntime
 import java.io.File
@@ -183,19 +184,24 @@ class ReaderDialogueHighlightHook(
         }.getOrThrow()
     }
     private fun applyDialogueHighlight(contentDom: Any?) {
-        val expectedVersion = highlightMarkerToken()
-        checkHighlightRuntimeVersion()
         runCatching {
             contentDom ?: return
+            val bookKey = ReaderHighlightBookContext.bookKey
             val symbols = requireNotNull(com.reamicro.fix.core.HostHighlightDomBindings.current)
             val contentField = symbols.field("content")
-            val original = contentField.get(contentDom) ?: return
-            val content = repairHighlightOwnership(original) ?: original
-            val text = annotatedStringText(content)
-            val nextContent = highlightedAnnotatedString(content, contentDom) ?: return
-            if (highlightMarkerToken() != expectedVersion) return
-            contentField.set(contentDom, nextContent)
-            logApplied(text, highlightMarkerRanges(nextContent).size)
+            // Reading a legacy style can normalize preferences during the first measurement.
+            repeat(2) {
+                val expectedVersion = highlightMarkerToken()
+                if (bookKey != ReaderHighlightBookContext.bookKey) return
+                checkHighlightRuntimeVersion()
+                val original = contentField.get(contentDom) ?: return
+                val content = repairHighlightOwnership(original) ?: original
+                val nextContent = highlightedAnnotatedString(content, contentDom) ?: return
+                if (highlightMarkerToken() != expectedVersion) return@repeat
+                contentField.set(contentDom, nextContent)
+                logApplied(annotatedStringText(content), highlightMarkerRanges(nextContent).size)
+                return
+            }
         }.onFailure {
             HookRuntime.log("$LOG_PREFIX dialogue highlight apply failed: ${it.stackTraceToString()}")
         }
@@ -581,7 +587,8 @@ class ReaderDialogueHighlightHook(
                 HighlightDelimiterRangeFinder.findRanges(
                     text = target,
                     pattern = rule.pattern,
-                    maxParagraphs = crossParagraphLimit(rule),
+                    // The mapper counts actual paragraph boundaries after matching.
+                    maxParagraphs = if (rule.allowCrossParagraph) Int.MAX_VALUE else 1,
                 )
             }
         }
@@ -597,16 +604,10 @@ class ReaderDialogueHighlightHook(
         return CrossParagraphRangeMapper.mapToCurrentSegment(
             segments = context.segments,
             currentSegmentIndex = context.currentIndex,
+            maxParagraphs = ModuleSettings.READER_HIGHLIGHT_CROSS_PARAGRAPH_LIMIT,
             find = find,
         )
     }
-
-    private fun crossParagraphLimit(rule: ReaderHighlightRule): Int =
-        if (rule.allowCrossParagraph && rule.supportsCrossParagraph) {
-            ModuleSettings.READER_HIGHLIGHT_CROSS_PARAGRAPH_LIMIT
-        } else {
-            1
-        }
 
     private fun findDoubleQuoteDialogueRanges(
         text: String,
@@ -907,16 +908,17 @@ class ReaderDialogueHighlightHook(
     private fun hookActivityConfigurationChanges() {
         if (activityConfigurationHookInstalled) return
         runCatching {
-            HookRuntime.hookAllMethods(Activity::class.java, "onResume", object : HookCallback() {
+            val onResume = Activity::class.java.declaredHostMethods { name("onResume") }
+            val onConfigurationChanged = Activity::class.java.declaredHostMethods { name("onConfigurationChanged") }
+            check(onResume.isNotEmpty() && onConfigurationChanged.isNotEmpty())
+            val callback = object : HookCallback() {
                 override fun after(param: Call) {
                     (param.thisObject as? Activity)?.let(::handleReaderNightModeObserved)
                 }
-            })
-            HookRuntime.hookAllMethods(Activity::class.java, "onConfigurationChanged", object : HookCallback() {
-                override fun after(param: Call) {
-                    (param.thisObject as? Activity)?.let(::handleReaderNightModeObserved)
-                }
-            })
+            }
+            HookRuntime.installBatch {
+                (onResume + onConfigurationChanged).forEach { method(it, callback) }
+            }
             activityConfigurationHookInstalled = true
             logHighlightInfo("reader night-mode refresh hook installed")
         }.onFailure {
